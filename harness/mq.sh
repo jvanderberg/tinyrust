@@ -19,7 +19,7 @@
 # culprit is found and the rest land. The results go to ~/.cache/rsc-queue/log (one
 # line per head) and status.md (the latest round, with the gate's lines).
 # When the round changes runtime/*.c, the board's librsrt.a is rebuilt
-# in the container first (runtime/build.sh gcc), as pack-board needs.
+# in the container first (runtime/build.sh gcc), as the board's packaging needs.
 set -uo pipefail
 Q=${TINYRUST_QUEUE:-$HOME/.cache/rsc-queue}
 PLAN=${TINYRUST_PLAN:-main}
@@ -94,7 +94,7 @@ done < "$Q/round"
 head=$(git rev-parse HEAD)
 
 # the board's runtime (git ignores librsrt.a): built in the container when
-# the worktree has none or a runtime source is newer, as pack-board checks
+# the worktree has none or a runtime source is newer, as the board's packaging checks
 R=$WT/runtime
 if [ ! -f "$R/librsrt.a" ] || [ -n "$(find "$R" -maxdepth 1 \( -name '*.c' -o -name '*.h' -o -name build.sh \) -newer "$R/librsrt.a")" ]; then
 	(timeout 900 docker run --rm -v "$WT:/native/tinyrust" -v "${WORK_VOLUME:-rp2350-native-work}:/work" rp2350-native-tcc sh /native/tinyrust/runtime/build.sh gcc) > "$Q/runtime.log" 2>&1 || echo "mq.sh: the librsrt.a rebuild failed (runtime.log)" >&2

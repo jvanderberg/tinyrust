@@ -101,7 +101,7 @@ pub struct Remap {
     pub lazy_syms: Option<(u32, u32, alloc::vec::Vec<(u32, Sym)>)>,
     /// Host only (`-Z build-std`'s second pass, `Sema::std_tys_used`): the
     /// writer's type entries some reader asked for ([`ty`](Remap::ty)).
-    #[cfg(not(feature = "board"))]
+    #[cfg(not(feature = "small"))]
     pub touched: Option<core::cell::RefCell<alloc::vec::Vec<bool>>>,
 }
 
@@ -223,7 +223,7 @@ impl Remap {
     /// A type; one the writer couldn't write ([`rmeta::DEAD_TY`]) is an error.
     #[inline(never)]
     pub fn ty(&self, i: u32) -> R<TyId> {
-        #[cfg(not(feature = "board"))]
+        #[cfg(not(feature = "small"))]
         if let Some(u) = &self.touched {
             if let Some(x) = u.borrow_mut().get_mut(i as usize) {
                 *x = true;

@@ -11,7 +11,7 @@
 #   borrowck   harness/run.sh borrowck
 #   std        std-tests/run.sh
 #   llt        harness/lower-link-test.sh
-#   thumb      the board library (thumbv7m, --features board)
+#   thumb      the ports' library (thumbv7m, --features small,stack-limit)
 #   memcheck   harness/memcheck.sh: each run-pass program's board compile
 #              peak (armrun -atrans8: the grow-eighth kernel); one of
 #              200 lines or fewer fails over 2560 KiB, larger ones are
@@ -21,7 +21,7 @@
 #
 # full is: cargo test (default features), cargo test --no-default-features,
 # thumb, run-pass, v0, borrowck, std, llt, bench (reported, never fails)
-# armrun (armrun's own tests), pack (the board binary: its text against the 768 KiB budget) and
+# armrun (armrun's own tests), pack (the board binary, build.sh --board: its text against the 768 KiB budget) and
 # memcheck (the board compile's peak memory, small programs gated).
 #
 # Each step runs inside ~/.cache/rsc-heavy/heavy.sh when it is there (3
@@ -90,7 +90,7 @@ area() {
 	llt) step llt harness/lower-link-test.sh ;;
 	memcheck) step memcheck harness/memcheck.sh ;;
 	armrun) if [ -x harness/armrun/test.sh ]; then step armrun harness/armrun/test.sh; fi ;;
-	thumb) step thumb cargo build --lib --target thumbv7m-none-eabi --no-default-features --features board ;;
+	thumb) step thumb cargo build --lib --target thumbv7m-none-eabi --no-default-features --features small,stack-limit ;;
 	*) echo "gate.sh: unknown area $1" >&2; exit 2 ;;
 	esac
 }
@@ -104,7 +104,7 @@ full)
 	step cargo-test-nd cargo test --no-default-features
 	for a in thumb run-pass v0 borrowck std llt armrun; do area $a; done
 	step bench harness/bench.sh
-	step pack harness/pack-board.sh
+	step pack ./build.sh --board
 	area memcheck
 	;;
 fast)

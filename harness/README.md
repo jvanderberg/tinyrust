@@ -4,7 +4,7 @@ The tests of plan section 8 that need more than `cargo test`. Owner: the
 infra workstream (README.md). The corpus is in [`../tests/`](../tests/README.md).
 
 ```sh
-./build.sh                    # the board binary and tinyrust-host; text size; check-atrans.py
+./build.sh                    # the host tinyrust and the board binary (the port, harness/board-port.sh); text size; check-atrans.py
 harness/smoke.sh              # the board binary under qemu-arm: check-atrans, driver, spawn, allocator
 harness/run.sh                # run-pass and borrowck: oracle vs. candidate
 harness/run.sh run-pass --milestone M1
@@ -13,9 +13,6 @@ harness/run.sh run-pass --bless   # rewrite tests/run-pass/*.stdout, *.outcome f
 harness/run.sh run-pass --regalloc=off   # the candidate with -Z regalloc=off (lowering v0, the reference; host only)
 harness/run.sh borrowck
 CANDIDATE=harness/stub/candidate.sh harness/run.sh run-pass --only hello panic_bounds float_arith int_arith
-harness/pack-board.sh         # target/tinyrust-board.tar for the SD card
-harness/board-smoke.sh        # pack target/board-smoke/ (tinyrust, link object, runtime, cases)
-harness/board-smoke.sh --run [HOST]   # the coordinator only: copy to /mnt/sd/tinyrust-smoke and run it
 harness/fetch-rustc-tests.sh [--volume]   # rustc's tests/ui/borrowck and tests/ui/nll
 ```
 
@@ -68,8 +65,8 @@ The runtime archive: `runtime/librsrt.a` (`build.sh gcc`, the board's)
 while it is newer than the runtime's sources, else
 `runtime/build-native/librsrt.a`, which `runtime/build.sh native`
 (arm-none-eabi-gcc for the atrans gcc's target and ABI) makes in a second
-when needed. That one is never copied to `librsrt.a`: `pack-board.sh`
-ships only the atrans gcc's.
+when needed. That one is never copied to `librsrt.a`: the board's
+packaging ships only the atrans gcc's.
 
 Still in a container: `runtime/build.sh gcc` (the board's librsrt.a: the
 atrans gcc is a Linux program), `fetch-rustc-tests.sh --volume`, and the
@@ -97,7 +94,7 @@ wasn't needed.
 
 ## The candidate
 
-`tinyrust-host --emit=obj -o NAME.o NAME.rs` on the host, then, in the
+`tinyrust --emit=obj -o NAME.o NAME.rs` on the host, then, in the
 container, `armv7m-tcc -B/work/tcc-cross-board/B -g -o NAME NAME.o
 librsrt.a` (the board's sysroot is built into that tcc) and `qemu-arm
 NAME`. `RSRT=path` (under the repository) chooses the runtime archive;
@@ -105,7 +102,7 @@ the default is `runtime/librsrt.a`, and without it the candidate is
 linked against libc alone. While `tinyrust` can't compile, it says
 "not implemented" and every test is a SKIP.
 
-`stub/candidate.sh` stands in for `tinyrust-host` to test this path: for the
+`stub/candidate.sh` stands in for `tinyrust` to test this path: for the
 four tests with a C twin in `stub/` it builds an object with
 `arm-none-eabi-gcc`, which the cross tcc links and qemu-arm runs. Three
 pass (one prints its floats with C's `%.17g`, one panics in the runtime's
@@ -131,7 +128,7 @@ The expected results are committed beside each test (`NAME.stdout`,
 `NAME.outcome`, written by `--bless`). Each run also checks that the
 oracle still agrees with them, so a toolchain change shows up.
 
-**borrowck**: `rustc --emit=metadata` and `tinyrust-host --emit=metadata` on
+**borrowck**: `rustc --emit=metadata` and `tinyrust --emit=metadata` on
 the host; each test's `//@ expect:` line (`accept`, `reject` for an error
 without a code, or the codes) must match the oracle, and the candidate is
 compared with it. A false reject fails the run (plan 8: they block CI); a
@@ -149,35 +146,10 @@ scratch is `/work/rsc-infra-run` in the volume.
 
 ## On the board
 
-`board-run.sh` runs the run-pass corpus on the board from the SD card, as
-`/usr/libexec/atrans-tests/run-tests.sh` runs its tests: compile with `tinyrust
--Z time-passes` (times and peak memory go to its log), run, and compare
-the same way (the float comparison is an awk version, to f32 precision).
-`pack-board.sh` makes `target/tinyrust-board.tar`; unpack it in
-`/mnt/sd/extras/` and run `/mnt/sd/extras/tinyrust/tests/board-run.sh
-[--milestone M1] [NAME...]`. Scratch is `TINYRUST_TMP`, default
-`/mnt/sd/.tinyrust-tmp`, never `/tmp`. It hasn't been run on the board; it
-has been run under qemu-arm with the board's own busybox (sh and awk)
-and a fake `tinyrust` that returns the oracle's programs: 73 PASS, the planted
-FAIL and SKIP.
-
-## The board smoke test
-
-`board-smoke.sh` packs `target/board-smoke/`: the board `tinyrust`, the codegen
-link test's `link.o` with `c_helper.c`, the runtime's sources and
-`build.sh`, the runtime cases hello, dbg, casts and panics (33 runs), and
-an on-board `smoke.sh` in POSIX sh. On the board, in a few seconds, it
-checks the driver (version, report, errors, spawn), links `link.o` with
-the board's `cc` (exit 42), rebuilds `librsrt.a` with `cc`, and runs each
-case: stdout byte for byte against the text between `--- stdout\n` and
-`\n--- end` of the case's `.expected` (so a final line without a newline
-counts), the exit status, and a panic's `LINE:COL`. No alloc-stress: its
-peak is too much for the board's free memory. `--run [HOST]` copies it to
-`/mnt/sd/tinyrust-smoke` over ssh and runs it; board runs are the
-coordinator's (README.md). Off the board it has been run under
-qemu-arm with the board's busybox (`EMU=qemu-arm`, and `cc` the board's tcc
-under qemu-arm): all PASS, and a planted stdout and panic-location error
-each FAIL.
+The board binary is the board's port of tinyrust, `tinyrust-board/` in
+rp2350-native-linux, built against this tree by `board-port.sh`
+(`./build.sh --board`). Its packaging for the SD card, the on-board
+run-pass runner and the board smoke test are there too.
 
 ## rustc's borrowck tests
 

@@ -18,7 +18,7 @@ the example) fit the user's 2.5 MB ceiling. Short answer:
 
 All figures are from `harness/memcheck.sh` (armrun -atrans: the board
 kernel's ATRANS block, emulated) and, for where the heap goes, the heapsnap
-interposer on tinyrust-host (host sizes, 64-bit). The board's heap peaks are
+interposer on tinyrust (host sizes, 64-bit). The board's heap peaks are
 within a few percent of the host's live peaks on these programs.
 
 ## 1. Where the 24 over-budget programs' memory goes

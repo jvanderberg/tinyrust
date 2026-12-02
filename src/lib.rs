@@ -16,5 +16,6 @@ pub mod driver;
 pub mod sema;
 pub mod sys;
 pub mod syntax;
+pub mod target;
 pub mod ty;
 pub mod util;

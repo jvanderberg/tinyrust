@@ -8,8 +8,8 @@
 #   1. the oracle: host rustc, as harness/run.sh builds it
 #      (armv7-unknown-linux-musleabi, static, edition 2021,
 #      overflow checks on);
-#   2. the candidate: tinyrust-host --emit=obj, with the M6 std as the board has
-#      it (tinyrust-host -Z build-std -o DIR, then TINYRUST_LIB=DIR);
+#   2. the candidate: tinyrust --emit=obj, with the M6 std as the board has
+#      it (tinyrust -Z build-std -o DIR, then TINYRUST_LIB=DIR);
 #   3. the runner (harness/runner.sh; TINYRUST_RUNNER=native|docker): by
 #      default harness/native.sh, on the host, runs the oracle under
 #      armrun (Unicorn), links each candidate object with the host-built
@@ -29,15 +29,15 @@
 # writes NAME.tsv and NAME.md instead. The work directory is
 # target/coverage/run-ID (ignored by git).
 #
-# TINYRUST_TREE=DIR takes tinyrust-host, std and librsrt.a from another tinyrust/
+# TINYRUST_TREE=DIR takes tinyrust, std and librsrt.a from another tinyrust/
 # directory (a preview merge of worker branches, say); its runtime is
 # found (or built natively) as runner.sh does. With TINYRUST_RUNNER=docker, DIR
 # must be under this repository. The probes and the oracle are this
 # tree's.
 #
-# On the shared Mac, run each heavy step (an tinyrust-host build, a run) in a
+# On the shared Mac, run each heavy step (an tinyrust build, a run) in a
 # slot of ~/.cache/rsc-heavy/heavy.sh, one at a time:
-#   HEAVY_LABEL=A ~/.cache/rsc-heavy/heavy.sh sh -c 'cd tinyrust && cargo build --release --bin tinyrust-host'
+#   HEAVY_LABEL=A ~/.cache/rsc-heavy/heavy.sh sh -c 'cd tinyrust && cargo build --release --bin tinyrust'
 #   HEAVY_LABEL=A ~/.cache/rsc-heavy/heavy.sh tests/coverage/run.sh
 # (run.sh's own cargo build is then a no-op).
 #
@@ -89,15 +89,15 @@ probes() {
 }
 
 rustup target list --installed --toolchain "$TC" | grep -qx $T || rustup target add --toolchain "$TC" $T
-(cd "$RT" && cargo build --release --quiet --bin tinyrust-host)
-TINYRUST_HOST=$RT/target/release/tinyrust-host
+(cd "$RT" && cargo build --release --quiet --bin tinyrust)
+TINYRUST_HOST=$RT/target/release/tinyrust
 echo "run.sh: tinyrust from $RT ($(git -C "$RT" log -1 --format=%h))"
 
 rm -rf "$OUT"/run-*
 run=run-$(date +%s)-$$
 W=$OUT/$run
 mkdir -p "$W/oracle" "$W/cand" "$W/in" "$W/std"
-"$TINYRUST_HOST" -Z build-std -o "$W/std" > /dev/null || echo "run.sh: tinyrust-host -Z build-std failed" >&2
+"$TINYRUST_HOST" -Z build-std -o "$W/std" > /dev/null || echo "run.sh: tinyrust -Z build-std failed" >&2
 export TINYRUST_LIB=$W/std TC T TINYRUST_HOST W C CTIMEOUT
 export ORACLE_FLAGS="--edition 2021 --target $T -C overflow-checks=on -C debuginfo=0 -A warnings"
 export LINK_FLAGS="-C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes -C target-feature=+crt-static"

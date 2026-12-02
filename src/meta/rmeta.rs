@@ -703,7 +703,7 @@ pub struct Rmeta<P: Pread> {
     adt_ix: u64,
     body_ix: u64,
     /// Host only: the import's Remap records the types read ([`Remap::touched`]).
-    #[cfg(not(feature = "board"))]
+    #[cfg(not(feature = "small"))]
     pub record: bool,
 }
 
@@ -761,7 +761,7 @@ impl<P: Pread> Rmeta<P> {
             fn_ix,
             adt_ix,
             body_ix,
-            #[cfg(not(feature = "board"))]
+            #[cfg(not(feature = "small"))]
             record: false,
         })
     }
@@ -907,10 +907,10 @@ impl<P: Pread> Rmeta<P> {
 
     /// `lazy`: the fns, the files' line tables and the strings are read on
     /// demand (`m` has the strings' and prefixes' sources).
-    #[cfg_attr(feature = "board", allow(unused_variables, unused_mut))]
+    #[cfg_attr(feature = "small", allow(unused_variables, unused_mut))]
     fn import_with(&mut self, tcx: &mut Tcx, sy: &mut Interner, mut m: Remap, lazy: Option<alloc::rc::Rc<dyn crate::ty::LazyLines>>) -> R<(Remap, FnSum)> {
         // each section is dropped once decoded: the next is read only then
-        #[cfg(not(feature = "board"))]
+        #[cfg(not(feature = "small"))]
         if lazy.is_none() {
             let s = self.section(Sec::Strings)?;
             let mut r = Rd::new(&s);
@@ -940,7 +940,7 @@ impl<P: Pread> Rmeta<P> {
             ps.shrink_to_fit();
         }
         // (the board imports std lazily only)
-        #[cfg(feature = "board")]
+        #[cfg(feature = "small")]
         if lazy.is_none() {
             return Err(bad(Error::Corrupt));
         }
@@ -952,9 +952,9 @@ impl<P: Pread> Rmeta<P> {
             let off = r.pos as u32;
             let (line_starts, lib) = match &lazy {
                 // (the board imports std lazily only)
-                #[cfg(not(feature = "board"))]
+                #[cfg(not(feature = "small"))]
                 None => (line_starts(&mut r)?, None),
-                #[cfg(feature = "board")]
+                #[cfg(feature = "small")]
                 None => return Err(bad(Error::Corrupt)),
                 Some(src) => {
                     for _ in 0..r.count()? {
@@ -984,7 +984,7 @@ impl<P: Pread> Rmeta<P> {
             m.rank = Some(r);
             m.tys = Vec::new();
         }
-        #[cfg(not(feature = "board"))]
+        #[cfg(not(feature = "small"))]
         if self.record {
             let n = m.rank.as_ref().map_or(m.tys.len(), |r| r.len());
             m.touched = Some(core::cell::RefCell::new(alloc::vec![false; n]));
@@ -1016,7 +1016,7 @@ impl<P: Pread> Rmeta<P> {
             tcx.adt_regions.push(AdtRegions { adt, count, fields, bounds });
         }
         drop(s);
-        #[cfg(not(feature = "board"))]
+        #[cfg(not(feature = "small"))]
         if lazy.is_none() {
             let s = self.section(Sec::Fns)?;
             let mut r = Rd::new(&s);
@@ -1064,7 +1064,7 @@ impl<P: Pread> Rmeta<P> {
                 data.push(r.pos as u32);
             }
             let _d = get_data(&mut r, &m)?;
-            #[cfg(not(feature = "board"))]
+            #[cfg(not(feature = "small"))]
             if lazy.is_none() {
                 tcx.data.push(_d);
             }
@@ -1161,7 +1161,7 @@ pub fn data_at(b: &[u8], k: usize, m: &Remap) -> R<DataDef> {
 }
 
 /// A file's line starts, from their count and deltas.
-#[cfg(not(feature = "board"))]
+#[cfg(not(feature = "small"))]
 fn line_starts(r: &mut Rd) -> R<Vec<u32>> {
     let k = r.count()?;
     let mut v = Vec::with_capacity(k);

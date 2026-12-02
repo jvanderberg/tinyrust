@@ -90,9 +90,9 @@ impl Parser {
 
     /// Whether attributes `attrs` keep their item or statement: each
     /// `#[cfg(..)]` holds (G83), as rustc's cfg-stripping before name
-    /// resolution, for the board's target (linux, arm, 32-bit, little
-    /// endian, unix, debug_assertions); `test`, a `feature` and the rest
-    /// don't.
+    /// resolution: the target's values ([`crate::target::Target`]:
+    /// `target_os`, `unix`, ...) and debug_assertions hold; `test`, a
+    /// `feature` and the rest don't.
     pub(super) fn cfg_on(&self, attrs: List<Attr>) -> bool {
         !self.strip_cfg || self.ast.list(attrs).iter().all(|a| match a.kind {
             AttrKind::Normal { path, meta: Some(m), .. } if self.path_word(path) == Some(b"cfg") => self.cfg_list(m).unwrap_or(true),
@@ -100,7 +100,7 @@ impl Parser {
         })
     }
 
-    /// G168: the value of `cfg!(pred)`, with the board's cfg as
+    /// G168: the value of `cfg!(pred)`, with the target's cfg as
     /// `cfg_on`'s; None when cfg isn't stripped (the macro then stays,
     /// and sema says it's unsupported) or its tokens aren't one predicate.
     pub(super) fn cfg_macro(&mut self, path: PathId, m: MacroId) -> Option<bool> {
@@ -122,19 +122,18 @@ impl Parser {
 
     fn cfg_pred(&self, m: MetaId) -> bool {
         match self.ast[m] {
-            Meta::Word(p) => matches!(self.path_word(p), Some(b"unix" | b"debug_assertions")),
+            Meta::Word(p) => match self.path_word(p) {
+                Some(b"debug_assertions") => true,
+                Some(w) => crate::target::current().cfg_word(w),
+                None => false,
+            },
             Meta::NameValue(p, v) => {
                 let sp = self.ast[v].sp;
                 let t = self.lx.text(sp.lo, sp.hi);
-                let want: &[u8] = match self.path_word(p) {
-                    Some(b"target_os") => b"\"linux\"",
-                    Some(b"target_arch") => b"\"arm\"",
-                    Some(b"target_pointer_width") => b"\"32\"",
-                    Some(b"target_endian") => b"\"little\"",
-                    Some(b"target_family") => b"\"unix\"",
-                    _ => return false,
-                };
-                t == want
+                match (self.path_word(p), t) {
+                    (Some(n), [b'"', v @ .., b'"']) => crate::target::current().cfg_value(n, v),
+                    _ => false,
+                }
             }
             Meta::List(p, l) => {
                 let xs = self.ast.list(l);

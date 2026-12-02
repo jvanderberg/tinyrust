@@ -8,7 +8,7 @@
 
 Each program comes from gen.py (seeded: seed S, S+1, ...). As run.sh does
 for run-pass, the oracle is host rustc for armv7-unknown-linux-musleabi,
-the candidate tinyrust-host --emit=obj; in the rp2350-native-tcc image
+the candidate tinyrust --emit=obj; in the rp2350-native-tcc image
 harness/in-container.sh runs the oracle under qemu-arm, links each
 candidate with the board's cross tcc and librsrt.a and runs it, and
 compare.py's rules decide: stdout (floats as values), the status class
@@ -20,7 +20,7 @@ target/harness/ (removed after), so concurrent fuzzers are fine.
 
 A mismatch is classified:
   tinyrust-reject     tinyrust reports an error on a program rustc accepts (the worst)
-  tinyrust-crash      tinyrust-host panics or dies
+  tinyrust-crash      tinyrust panics or dies
   link-fail      tinyrust's object doesn't link (the cross tcc and librsrt.a)
   cand-crash     the candidate dies (a signal, a timeout) where the oracle doesn't
   wrong-outcome  the status class or the panic location differs
@@ -28,7 +28,7 @@ A mismatch is classified:
   tinyrust-bloat      a function in tinyrust's object has over FN_MAX bytes of code (at over
                  FN_RATIO times its source's), or over
                  RATIO_MIN bytes at over RATIO_MAX times its source's
-  tinyrust-slow       tinyrust-host took over SLOW_S seconds (confirmed alone; the signature names
+  tinyrust-slow       tinyrust took over SLOW_S seconds (confirmed alone; the signature names
                  the slowest pass of -Z time-passes), or it timed out (60 s)
                  (both: even when the outcomes agree, and a mismatch wins; reduced
                  without a container, except a timeout)
@@ -225,7 +225,7 @@ class Runner:
     def __init__(self, jobs, tinyrust_flags=()):
         self.tc = toolchain()
         self.jobs = jobs
-        self.tinyrust = os.environ.get("TINYRUST_HOST") or os.path.join(R, "target", "release", "tinyrust-host")
+        self.tinyrust = os.environ.get("TINYRUST_HOST") or os.path.join(R, "target", "release", "tinyrust")
         self.tinyrust_flags = list(tinyrust_flags)
         self.rsrt = os.environ.get("RSRT", os.path.join(R, "runtime", "librsrt.a"))
         self.rsrt_checked = False
@@ -286,7 +286,7 @@ class Runner:
                     res["cand_fns"] = fn_sizes(obj)
             except subprocess.TimeoutExpired:
                 res["cand_status"] = 124
-                res["cand_cerr"] = "tinyrust-host: timeout (60 s)"
+                res["cand_cerr"] = "tinyrust: timeout (60 s)"
             if res["cand_status"] != 0:
                 try:
                     os.remove(os.path.join(d, "cand", name + ".o"))
@@ -406,7 +406,7 @@ FN_RATIO = 2  # a fn over FN_MAX counts only at over 2x its source (seed 2050063
 
 
 def retime(runner, src):
-    """tinyrust-host on src alone, with -Z time-passes: (seconds, stderr's time: lines)."""
+    """tinyrust on src alone, with -Z time-passes: (seconds, stderr's time: lines)."""
     d = os.path.join(WORK, "fuzz-%d-%d-t" % (os.getpid(), int(time.time() * 1000) % 10 ** 9))
     os.makedirs(d)
     try:
@@ -419,7 +419,7 @@ def retime(runner, src):
                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=120)
             err = c.stderr
         except subprocess.TimeoutExpired:
-            err = "tinyrust-host: timeout (120 s)"
+            err = "tinyrust: timeout (120 s)"
         return time.monotonic() - t0, passes(err)
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -732,7 +732,7 @@ def main(argv):
     ap.add_argument("--node-max", type=int, default=None,
                     help="nodes in one expression (gen.py NODE_MAX, 400); 0: no bound, huge functions")
     ap.add_argument("--compile-only", action="store_true",
-                    help="no container: rustc and tinyrust-host only (rejects, tinyrust crashes, gen-invalid)")
+                    help="no container: rustc and tinyrust only (rejects, tinyrust crashes, gen-invalid)")
     ap.add_argument("--no-known", action="store_true", help="report the known bugs (KNOWN) too")
     ap.add_argument("--known-triggers", action="store_true", help="generate what triggers the known bugs")
     ap.add_argument("--no-reduce", action="store_true")

@@ -20,7 +20,7 @@ XTCC="$XB/armv7m-tcc -B$XB/B"
 RSRT=${2:-/native/tinyrust/runtime/librsrt.a}
 TIMEOUT=${TIMEOUT:-600}
 
-# std's code (D/std/libstd.a, tinyrust-host -Z build-std) before librsrt.a
+# std's code (D/std/libstd.a, tinyrust -Z build-std) before librsrt.a
 libstd=
 [ -f "$D/std/libstd.a" ] && libstd=$D/std/libstd.a
 for obj in "$D"/tinyrust/*.o; do

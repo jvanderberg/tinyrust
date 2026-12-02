@@ -26,8 +26,8 @@ HashMap; implies `--m6`), `--num` (the primitive types' methods), `--enums`
 (enum, Option and Result values and returns three times as often, and 2-4
 more enums of up to two words: a tag and one word of payload), `--io` (stdin,
 `env::args`, fs, io::Error, `process::exit`; below). `FUZZ_TIMEOUT` is
-qemu's timeout per program (default 10 s); `TINYRUST_HOST` is the tinyrust-host to
-test (default `target/release/tinyrust-host`), to check a finding against
+qemu's timeout per program (default 10 s); `TINYRUST_HOST` is the tinyrust to
+test (default `target/release/tinyrust`), to check a finding against
 another branch's build.
 
 Known bugs: `KNOWN` in fuzz.py lists reported, unfixed bugs common
@@ -59,7 +59,7 @@ panics at a location of its own).
 1. `gen.py` makes B programs from consecutive seeds.
 2. On the host, in parallel: `rustc +1.97.1 --target
    armv7-unknown-linux-musleabi -C overflow-checks=on` (static, rust-lld:
-   the run.sh oracle flags) and `tinyrust-host --emit=obj`.
+   the run.sh oracle flags) and `tinyrust --emit=obj`.
 3. One `docker exec` into a container (`rp2350-native-tcc`, started with
    `--rm`, replaced every 25 batches and removed at exit) runs
    `harness/in-container.sh` on the batch, in its own `/work/tinyrust-fuzz-…`
@@ -103,9 +103,9 @@ each).
 |---|---|
 | `tinyrust-reject` | tinyrust reports an error on a program rustc accepts (the worst) |
 | `tinyrust-unsupported` | tinyrust says "not supported" / "not implemented" |
-| `tinyrust-crash` | tinyrust-host panics or dies |
+| `tinyrust-crash` | tinyrust panics or dies |
 | `tinyrust-bloat` | a function in tinyrust's object (an STT_FUNC symbol) is over 64 KiB (`FN_MAX`) at over 2x its fn's source bytes (`FN_RATIO`: seed 20500632's 36 KiB `main_body` made 64 KiB, the program's size, not bloat), or over 4 KiB at over 6x its fn's source bytes (`RATIO_MIN`, `RATIO_MAX`; generic instances aside); signature: which, and the function's name shape (`rs.S.fN`). On 400 generated programs 19% have a fn over 16 KiB, 1.5% one over 64 KiB, 2.5% one over 6x; no whole program is over 6x (the most is 3.3x) |
-| `tinyrust-slow` | tinyrust-host takes over 5 s (`SLOW_S`, confirmed alone), signature: the slowest pass of `-Z time-passes`; or it times out (60 s: saved with orig.rs, not reduced) |
+| `tinyrust-slow` | tinyrust takes over 5 s (`SLOW_S`, confirmed alone), signature: the slowest pass of `-Z time-passes`; or it times out (60 s: saved with orig.rs, not reduced) |
 
 `tinyrust-bloat` and `tinyrust-slow` count even when the outcomes agree (a mismatch
 wins, noting them in its detail), and reduce without a container. Every

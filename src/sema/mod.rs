@@ -1690,7 +1690,7 @@ pub fn analyze_with_std(name: &str, src: Vec<u8>, opts: Options, std: Option<cra
     s.std_lib = std;
     let ok = s.run(name, src, sink);
     // (a library build's consts by value, for `encode_std`: G14)
-    #[cfg(not(feature = "board"))]
+    #[cfg(not(feature = "small"))]
     let ok = ok && (!s.opts.lib || s.force_consts(sink));
     sink.files(&s.tcx.files);
     let mut d = core::mem::take(&mut s.diags);
@@ -1699,9 +1699,9 @@ pub fn analyze_with_std(name: &str, src: Vec<u8>, opts: Options, std: Option<cra
     if !ok {
         return None;
     }
-    #[cfg(not(feature = "board"))]
+    #[cfg(not(feature = "small"))]
     let std_sema = if s.opts.lib { s.encode_std() } else { Vec::new() };
-    #[cfg(feature = "board")]
+    #[cfg(feature = "small")]
     let std_sema = Vec::new();
     Some(Crate { tcx: s.tcx, sy: s.sy, std_sema })
 }

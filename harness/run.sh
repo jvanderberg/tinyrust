@@ -15,7 +15,7 @@
 #      self-contained crt and libc; edition 2021 (a "//@ edition: 2024"
 #      line changes it, for both compilers), -C overflow-checks=on,
 #      panic=unwind (a panic in main exits 101, as tinyrust's runtime does)
-#   2. the candidate: tinyrust-host --emit=obj makes NAME.o (until it can, the
+#   2. the candidate: tinyrust --emit=obj makes NAME.o (until it can, the
 #      test is skipped: tinyrust says "not implemented"). CANDIDATE=CMD runs CMD
 #      instead; harness/stub/candidate.sh tests this path before tinyrust can.
 #   3. in the rp2350-native-tcc image (tcc/run-host.sh, or plain docker when
@@ -30,7 +30,7 @@
 #   4. compare.py: stdout (floats as values), the status class and the panic
 #      location, against NAME.stdout and NAME.outcome, which --bless writes
 #      from the oracle
-# borrowck (tests/borrowck/): rustc --emit=metadata and tinyrust-host
+# borrowck (tests/borrowck/): rustc --emit=metadata and tinyrust
 #   --emit=metadata on the host, accept/reject and error codes against
 #   each test's "//@ expect:" line.
 #
@@ -69,8 +69,8 @@ selected() {	# selected DIR: the test names, all or --only's
 }
 
 rustup target list --installed --toolchain "$TC" | grep -qx $T || rustup target add --toolchain "$TC" $T
-(cd "$R" && cargo build --release --quiet --bin tinyrust-host)
-TINYRUST_HOST=$R/target/release/tinyrust-host
+(cd "$R" && cargo build --release --quiet --bin tinyrust)
+TINYRUST_HOST=$R/target/release/tinyrust
 # CANDIDATE: another command that takes tinyrust's arguments (harness/stub/candidate.sh)
 [[ -n ${CANDIDATE:-} ]] && TINYRUST_HOST=$(cd "$(dirname "$CANDIDATE")" && pwd)/$(basename "$CANDIDATE")
 export TC T TINYRUST_HOST OUT TINYRUST_FLAGS
@@ -91,7 +91,7 @@ if [[ $mode == run-pass || $mode == all ]]; then
 	# the compiles (TINYRUST_LIB), DIR/libstd.a for the links; built with the
 	# run's flags, so -Z regalloc=off lowers std's code with v0 too
 	mkdir -p "$OUT/$run/std"
-	"$TINYRUST_HOST" $TINYRUST_FLAGS -Z build-std -o "$OUT/$run/std" > /dev/null || echo "run.sh: tinyrust-host -Z build-std failed" >&2
+	"$TINYRUST_HOST" $TINYRUST_FLAGS -Z build-std -o "$OUT/$run/std" > /dev/null || echo "run.sh: tinyrust -Z build-std failed" >&2
 	export TINYRUST_LIB=$OUT/$run/std
 	selected "$D" | OUT=$OUT/$run D=$D xargs -P "$JOBS" -n 1 bash -c '
 		n=$1; src=$D/$n.rs
@@ -126,7 +126,7 @@ if [[ $mode == borrowck || $mode == all ]]; then
 	# the compiles (TINYRUST_LIB), DIR/libstd.a for the links; built with the
 	# run's flags, so -Z regalloc=off lowers std's code with v0 too
 	mkdir -p "$OUT/borrowck/std"
-	"$TINYRUST_HOST" $TINYRUST_FLAGS -Z build-std -o "$OUT/borrowck/std" > /dev/null || echo "run.sh: tinyrust-host -Z build-std failed" >&2
+	"$TINYRUST_HOST" $TINYRUST_FLAGS -Z build-std -o "$OUT/borrowck/std" > /dev/null || echo "run.sh: tinyrust -Z build-std failed" >&2
 	export TINYRUST_LIB=$OUT/borrowck/std
 	selected "$D" | D=$D xargs -P "$JOBS" -n 1 bash -c '
 		n=$1; src=$D/$n.rs; b=$OUT/borrowck/$n

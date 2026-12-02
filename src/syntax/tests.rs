@@ -1279,7 +1279,7 @@ fn round_trip_small_cases() {
 
 fn corpus_files() -> Vec<std::path::PathBuf> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let dirs = ["src", "src/syntax", "src/codegen", "src/codegen/thumb", "src/bin"];
+    let dirs = ["src", "src/syntax", "src/codegen", "src/codegen/thumb"];
     let mut files = Vec::new();
     for d in dirs {
         let dir = root.join(d);

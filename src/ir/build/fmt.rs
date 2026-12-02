@@ -176,7 +176,7 @@ pub fn finish_synthesized_fns(s: &mut Sema, sink: &mut dyn crate::sema::BodySink
     // G257: with std embedded (-Z std=source), std's statics' run-time
     // initializers run from `.init_array` too, as from libstd.a's: the
     // statics the crate came to use, now that it has
-    #[cfg(not(feature = "board"))]
+    #[cfg(not(feature = "small"))]
     if s.tcx.lang.entry.is_some() && !s.std_src.is_empty() && s.errors == 0 {
         build_static_inits(s, sink);
         build_synthesized(s, sink, &ast, &t);
@@ -256,7 +256,7 @@ fn build_entry(s: &mut Sema, f: FnId, main: FnId) -> Body {
     // (G257: not std's: `.init_array` runs those, `build_static_inits`)
     for i in 0..b.s.consts.len() {
         let ci = &b.s.consts[i];
-        #[cfg(not(feature = "board"))]
+        #[cfg(not(feature = "small"))]
         if b.s.is_std_file(ci.file) {
             continue;
         }
@@ -299,7 +299,7 @@ fn build_entry(s: &mut Sema, f: FnId, main: FnId) -> Body {
 /// (N its data id) runs it, from libstd.a's `.init_array` in the static's
 /// member (`Tcx::static_inits`), so that a program runs (and links) only
 /// the ones it refers to.
-#[cfg(not(feature = "board"))]
+#[cfg(not(feature = "small"))]
 pub fn build_static_inits(s: &mut Sema, sink: &mut dyn crate::sema::BodySink) {
     let (ast, t) = (Ast::new(), Tables::default());
     for i in 0..s.consts.len() {

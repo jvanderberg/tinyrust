@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# build.sh: build tinyrust for the board and for the host, on the host (rustup's
-# pinned toolchain; the containers have no Rust).
+# build.sh: build tinyrust for the host and for the board, on the host
+# (rustup's pinned toolchain; the containers have no Rust).
+#   target/release/tinyrust                the host binary, the cross compiler
+#                                          (tests, harness/)
 #   target/thumbv7m-none-eabi/release/tinyrust  the board binary, an ATRANS v3
 #                                          program (unstripped, for
-#                                          check-atrans.py)
-#   target/release/tinyrust-host                the host driver (tests, harness/)
+#                                          check-atrans.py): rp2350-native-linux's
+#                                          port, by harness/board-port.sh
 # Then it prints the board binary's text size against the 768 KiB budget
 # (plan 6.1) and, with arm-none-eabi-objdump and -readelf on PATH (or in
 # OBJDUMP/READELF), runs atrans/check-atrans.py on it.
@@ -15,11 +17,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 what=${1:-all}
-rustup target list --installed | grep -qx thumbv7m-none-eabi || rustup target add thumbv7m-none-eabi
 if [[ $what != --host ]]; then
-  # without lowering v0 (the `v0` feature, a default): the board compiles
-  # through the LIR only (Cargo.toml)
-  cargo build --release --locked --target thumbv7m-none-eabi --no-default-features --features board --bin tinyrust
+  # the port builds tinyrust's library `small`: the LIR only (Cargo.toml)
+  harness/board-port.sh
   B=target/thumbv7m-none-eabi/release/tinyrust
   OBJDUMP=${OBJDUMP:-$(command -v arm-none-eabi-objdump || true)}
   READELF=${READELF:-$(command -v arm-none-eabi-readelf || true)}
@@ -40,5 +40,5 @@ if [[ $what != --host ]]; then
   fi
 fi
 if [[ $what != --board ]]; then
-  cargo build --release --locked --bin tinyrust-host
+  cargo build --release --locked --bin tinyrust
 fi

@@ -5,8 +5,8 @@
 # sees it (/native/tinyrust/target/harness/run-ID).
 #
 #   OUT/oracle/NAME        rustc's executable (armv7-unknown-linux-musleabi)
-#   OUT/cand/NAME.o        tinyrust-host's object, when it made one
-#   OUT/std/libstd.a       std's code (tinyrust-host -Z build-std), linked before
+#   OUT/cand/NAME.o        tinyrust's object, when it made one
+#   OUT/std/libstd.a       std's code (tinyrust -Z build-std), linked before
 #                          librsrt.a when it is there
 # For each, NAME.stdout, NAME.stderr and NAME.status are written next to it;
 # a candidate's link errors go to OUT/cand/NAME.lerr. The candidate is

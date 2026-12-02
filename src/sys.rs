@@ -1,7 +1,6 @@
-//! The operating system interface. The board implementation uses raw ARM
-//! EABI system calls (`src/bin/tinyrust/arm.rs`, as claude-remote/src/sys.rs
-//! does); the host one uses std (`src/bin/host.rs`). Owner: the infra
-//! workstream (README.md).
+//! The operating system interface: what tinyrust needs from the system it
+//! runs on. The host binary's uses std (`src/main.rs`); a port provides its
+//! own (the board's, in rp2350-native-linux, on raw system calls).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -73,6 +72,17 @@ pub trait Sys {
     fn exe_path(&mut self) -> Option<String> {
         None
     }
+    /// The runtime's base directory when [`exe_path`](Sys::exe_path) gives
+    /// none and TINYRUST_LIB isn't set (the driver adds the target's
+    /// subdirectory); None: `/usr/lib/tinyrust`.
+    fn default_lib_dir(&mut self) -> Option<String> {
+        None
+    }
+    /// Scratch space when TINYRUST_TMP isn't set (the board: its SD card,
+    /// never RAM-backed /tmp); None: beside the output.
+    fn default_scratch_dir(&mut self) -> Option<String> {
+        None
+    }
     /// Make a directory (mode 0755); one that already exists is fine.
     fn mkdir(&mut self, _path: &str) -> Result<(), Errno> {
         Err(EINVAL)
@@ -92,25 +102,27 @@ pub trait Sys {
 }
 
 /// Called at each level of the recursions over a program's expressions
-/// (typeck's, the IR builder's): on the board, when less than
-/// `STACK_RESERVE` of the stack is left, tinyrust stops with an error
-/// (`tinyrust_stack_full`, the board binary's) instead of faulting below the data
-/// window. The stack is [0x11000000, the data): 64 KiB (link-arm.x). The
-/// parser's MAX_DEPTH bounds nesting; this catches what it lets through but
-/// the later passes can't hold (about 1.2 KiB of stack a level). The host's
-/// stack is large: nothing.
+/// (typeck's, the IR builder's). With the `stack-limit` feature (a port
+/// whose stack is small and fixed, such as the board's), when sp is below
+/// `__tinyrust_stack_limit`, a symbol the port's link script defines (the
+/// stack's bottom plus a reserve), tinyrust stops with an error
+/// (`tinyrust_stack_full`, which the port provides) instead of faulting
+/// below the stack. The parser's MAX_DEPTH bounds nesting; this catches
+/// what it lets through but the later passes can't hold (about 1.2 KiB of
+/// stack a level). Elsewhere: nothing.
 #[inline(always)]
 pub fn stack_check() {
-    #[cfg(all(feature = "board", target_arch = "arm"))]
+    #[cfg(all(feature = "stack-limit", target_arch = "arm"))]
     {
-        const STACK_BOTTOM: usize = 0x1100_0000;
-        const STACK_RESERVE: usize = 12 << 10;
+        extern "C" {
+            static __tinyrust_stack_limit: u8;
+        }
+        extern "Rust" {
+            fn tinyrust_stack_full() -> !;
+        }
         let sp: usize;
         unsafe { core::arch::asm!("mov {}, sp", out(reg) sp, options(nomem, nostack, preserves_flags)) };
-        if sp < STACK_BOTTOM + STACK_RESERVE {
-            extern "Rust" {
-                fn tinyrust_stack_full() -> !;
-            }
+        if sp < core::ptr::addr_of!(__tinyrust_stack_limit) as usize {
             unsafe { tinyrust_stack_full() }
         }
     }

@@ -25,27 +25,27 @@ The differential suites, fuzzer and memory check are described in
 | `src/codegen/` | Layout, lowering to Thumb-2, register allocation, the ELF writer |
 | `src/meta/` | The `.rmeta` format for std-lite |
 | `src/driver.rs` | Command-line options, the pass pipeline, linking |
-| `src/sys.rs`, `src/bin/` | Host and board system interfaces; `tinyrust-host` and the board `tinyrust` |
+| `src/target.rs` | Targets: the built-in ones, rustc target-spec JSON, cfg values |
+| `src/sys.rs`, `src/main.rs` | The system interface (`Sys`) and the host binary's, on std; a port (the board's, in rp2350-native-linux) has its own |
 | `std/`, `std-tests/` | std-lite (subset Rust source) and its tests under rustc |
 | `runtime/` | `librsrt.a`, the C runtime; its header is the codegen ABI |
 | `tests/`, `harness/` | Test corpora and the differential harness |
 
-## Install layout (on the board)
+## Install layout
 
-`tinyrust` finds its runtime and linker like this (`src/driver.rs`):
+`tinyrust` finds its runtime and linker like this (`src/driver.rs`). TARGET is the target's name, such as `thumbv7em-atrans-linux-musleabi`:
 
 | What | Where |
 |---|---|
-| Runtime and std | `std.rmeta`, `libstd.a` and `librsrt.a`, all from one directory: `TINYRUST_LIB/` if `TINYRUST_LIB` is set. Otherwise, for `PREFIX/bin/tinyrust`, `PREFIX/lib/tinyrust/` (`/usr/bin/tinyrust` → `/usr/lib/tinyrust/`); for `tinyrust` anywhere else, `lib/` beside it (`/mnt/sd/extras/tinyrust/lib/`). Without its own path, `/mnt/sd/extras/tinyrust/lib/`. |
-| std | `LIB/std.rmeta`, read at every compile. It's an error if it is missing or from another tinyrust build. `tinyrust-host -Z build-std -o LIB` makes it and `libstd.a`; `-Z std=source` uses the std embedded in `tinyrust-host` instead ([docs/m5-rmeta.md](docs/m5-rmeta.md)). |
-| Linker | `/usr/bin/cc` (tcc), or `TINYRUST_CC`: `cc -o OUT OBJ LIB/libstd.a LIB/librsrt.a [-g]` |
-| Scratch (the object before linking) | `TINYRUST_TMP`; then `/mnt/sd/.tinyrust-tmp` (created) when `/mnt/sd` is mounted; then the output's directory. Never `/tmp` (a 512 KiB RAM tmpfs). |
+| Runtime and std | `std.rmeta`, `libstd.a` and `librsrt.a`, all from one directory: `TINYRUST_LIB/` if `TINYRUST_LIB` is set. Otherwise, for `PREFIX/bin/tinyrust`, `PREFIX/lib/tinyrust/TARGET/` (`/usr/bin/tinyrust` → `/usr/lib/tinyrust/TARGET/`); for `tinyrust` anywhere else, `lib/TARGET/` beside it (`/mnt/sd/extras/tinyrust/lib/TARGET/`). Without its own path, the port's default (`Sys::default_lib_dir`) or `/usr/lib/tinyrust`, plus `/TARGET/`. |
+| std | `LIB/std.rmeta`, read at every compile. It's an error if it is missing or from another tinyrust build. `tinyrust -Z build-std -o LIB` makes it and `libstd.a`; `-Z std=source` uses the std embedded in `tinyrust` instead ([docs/m5-rmeta.md](docs/m5-rmeta.md)). |
+| Linker | The target's (`/usr/bin/cc`, tcc, on the board), or `-C linker=PROG`; for a cc flavor, `TINYRUST_CC` names another cc. A cc flavor: `cc PRE.. -o OUT OBJ LIB/libstd.a LIB/librsrt.a POST.. [-g]`. An lld flavor: `ld.lld PRE.. -static -o OUT OBJ LIB/libstd.a LIB/librsrt.a -lc POST..`. PRE and POST are the target spec's link args and objects; a bare `X.o` among them is looked for in their `-L` directories, then LIB. `-C link-arg=ARG` adds ARG after the object. |
+| Scratch (the object before linking) | `TINYRUST_TMP`; then the port's default (`Sys::default_scratch_dir`: `/mnt/sd/.tinyrust-tmp` on the board, never `/tmp`, a 512 KiB RAM tmpfs); then the output's directory. |
 | Big links | `TCC_LINK_SCRATCH` is set to the scratch directory when the object is over 256 KiB |
 
-`harness/pack-board.sh` packs `tinyrust/` for `/mnt/sd/extras/` with
-`lib/librsrt.a`, and `lib/std.rmeta` and `lib/libstd.a` from the same
-tree's `tinyrust-host`. The harness (`run.sh`, `bench.sh`, the fuzzer) builds std
-into each run's `std/`.
+The board's port in rp2350-native-linux packs the SD card's tree. The
+harness (`run.sh`, `bench.sh`, the fuzzer) builds std into each run's
+`std/`.
 
 ## Interfaces
 
@@ -96,7 +96,7 @@ into each run's `std/`.
 
 ## Conventions
 
-- **`no_std` + `alloc` in the library.** `std` only in `src/bin/host.rs`
+- **`no_std` + `alloc` in the library.** `std` only in `src/main.rs`
   and tests. No dependencies from crates.io.
 - **Write in the subset's dialect where it costs nothing**: no
   `macro_rules`, no structs with lifetime parameters (use `u32` indexes
@@ -105,8 +105,8 @@ into each run's `std/`.
 - **Small text.** The board binary has a 768 KiB text budget: no
   `core::fmt` in hot paths, few generic instantiations.
 - **Tests run on the host**: `cargo test` and the differential harness
-  ([harness/README.md](harness/README.md)). `harness/board-smoke.sh` is a
-  short smoke test on real hardware.
+  ([harness/README.md](harness/README.md)). The board port in
+  rp2350-native-linux has a short smoke test on real hardware.
 
 ## Known differences from rustc (accepted)
 
