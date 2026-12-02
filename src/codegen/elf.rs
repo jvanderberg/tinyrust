@@ -71,7 +71,7 @@ const SHT_SYMTAB: u32 = 2;
 const SHT_STRTAB: u32 = 3;
 const SHT_NOBITS: u32 = 8;
 const SHT_REL: u32 = 9;
-#[cfg(not(feature = "board"))]
+#[cfg(not(feature = "small"))]
 const SHT_INIT_ARRAY: u32 = 14;
 const SHT_ARM_ATTRIBUTES: u32 = 0x7000_0003;
 const SHF_WRITE: u32 = 1;
@@ -120,10 +120,10 @@ pub struct Obj<T: TextStore = Vec<u8>> {
     rels: [Vec<RelRec>; 3],
     /// A library's object ([`Obj::split`]): calls between its functions
     /// stay relocations, so that each can go in its own archive member.
-    #[cfg(not(feature = "board"))]
+    #[cfg(not(feature = "small"))]
     pub keep_calls: bool,
     /// `.init_array` and its relocations ([`Obj::define_init`])
-    #[cfg(not(feature = "board"))]
+    #[cfg(not(feature = "small"))]
     init: (Vec<u8>, Vec<RelRec>),
 }
 
@@ -147,9 +147,9 @@ impl<T: TextStore> Obj<T> {
             strtab: b"\0$t\0$d\0".to_vec(),
             maps: Vec::new(),
             rels: [Vec::new(), Vec::new(), Vec::new()],
-            #[cfg(not(feature = "board"))]
+            #[cfg(not(feature = "small"))]
             keep_calls: false,
-            #[cfg(not(feature = "board"))]
+            #[cfg(not(feature = "small"))]
             init: (Vec::new(), Vec::new()),
         }
     }
@@ -230,9 +230,9 @@ impl<T: TextStore> Obj<T> {
                 self.text_data = true;
             }
         }
-        #[cfg(not(feature = "board"))]
+        #[cfg(not(feature = "small"))]
         let resolve = !self.keep_calls;
-        #[cfg(feature = "board")]
+        #[cfg(feature = "small")]
         let resolve = true;
         for f in code.fixups.iter() {
             let target = self.syms[f.sym.0 as usize];
@@ -266,7 +266,7 @@ impl<T: TextStore> Obj<T> {
         match sec {
             Sec::Rodata => &mut self.rodata,
             Sec::Data => &mut self.data,
-            #[cfg(not(feature = "board"))]
+            #[cfg(not(feature = "small"))]
             Sec::InitArray => &mut self.init.0,
             _ => panic!("not a data section"),
         }
@@ -295,7 +295,7 @@ impl<T: TextStore> Obj<T> {
 
     /// G257: define `sym` as an `.init_array` entry calling `f` before
     /// `main` (musl's start runs them). Host only (`-Z build-std`).
-    #[cfg(not(feature = "board"))]
+    #[cfg(not(feature = "small"))]
     pub fn define_init(&mut self, sym: Sym, f: Sym) {
         let off = self.init.0.len() as u32;
         self.init.0.extend_from_slice(&[0; 4]);
@@ -396,7 +396,7 @@ impl<T: TextStore> Obj<T> {
         let rel_text = rel_bytes(&self.rels[0]);
         let rel_rodata = rel_bytes(&self.rels[1]);
         let rel_data = rel_bytes(&self.rels[2]);
-        #[cfg(not(feature = "board"))]
+        #[cfg(not(feature = "small"))]
         let (init, rel_init) = (&self.init.0[..], rel_bytes(&self.init.1));
 
         // .ARM.attributes: Tag_CPU_name "7-M", Tag_CPU_arch v7 (10),
@@ -437,7 +437,7 @@ impl<T: TextStore> Obj<T> {
             (&b".rel.data"[..], &rel_data, 3),
         ];
         // (a library's: section 5, Sec::InitArray, when there is one)
-        #[cfg(not(feature = "board"))]
+        #[cfg(not(feature = "small"))]
         let (symtab_idx, rels) = {
             let n = !init.is_empty() as u32;
             if n > 0 {
@@ -511,9 +511,9 @@ impl<T: TextStore> Obj<T> {
                         b".rel.text" => &rel_text,
                         b".rel.rodata" => &rel_rodata,
                         b".rel.data" => &rel_data,
-                        #[cfg(not(feature = "board"))]
+                        #[cfg(not(feature = "small"))]
                         b".init_array" => init,
-                        #[cfg(not(feature = "board"))]
+                        #[cfg(not(feature = "small"))]
                         b".rel.init_array" => &rel_init,
                         b".symtab" => &symtab,
                         b".strtab" => &self.strtab,
@@ -559,7 +559,7 @@ impl Writer<'_> {
     }
 }
 
-#[cfg(not(feature = "board"))]
+#[cfg(not(feature = "small"))]
 impl Obj<Vec<u8>> {
     /// A library's object as `ar` members, so that a program links only
     /// the code it uses (tcc has no --gc-sections; it loads a member when
@@ -761,7 +761,7 @@ impl Obj<Vec<u8>> {
 /// symbol index that tcc's linker reads (the `/` member: each global
 /// symbol a member defines, and that member's offset). Host only (`-Z
 /// build-std`).
-#[cfg(not(feature = "board"))]
+#[cfg(not(feature = "small"))]
 pub fn archive(members: &[Vec<u8>]) -> Vec<u8> {
     let header = |out: &mut Vec<u8>, name: &str, size: usize| {
         let mut h = [b' '; 60];
@@ -809,13 +809,13 @@ pub fn archive(members: &[Vec<u8>]) -> Vec<u8> {
 }
 
 /// The global symbols an object defines (its `.symtab`'s).
-#[cfg(not(feature = "board"))]
+#[cfg(not(feature = "small"))]
 pub fn defined_globals(obj: &[u8]) -> Vec<Vec<u8>> {
     syms_of(obj).into_iter().filter(|s| s.1 && s.2).map(|s| s.0).collect()
 }
 
 /// An object's named symbols: (name, global, defined).
-#[cfg(not(feature = "board"))]
+#[cfg(not(feature = "small"))]
 pub fn syms_of(obj: &[u8]) -> Vec<(Vec<u8>, bool, bool)> {
     let w16 = |o: usize| u16::from_le_bytes([obj[o], obj[o + 1]]) as usize;
     let w32 = |o: usize| u32::from_le_bytes([obj[o], obj[o + 1], obj[o + 2], obj[o + 3]]) as usize;

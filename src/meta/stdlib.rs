@@ -202,7 +202,7 @@ impl StdLib {
     }
 
     /// Host only: the import records the types read (`Remap::touched`).
-    #[cfg(not(feature = "board"))]
+    #[cfg(not(feature = "small"))]
     pub fn record(&mut self) {
         self.rm.borrow_mut().record = true;
     }
@@ -213,7 +213,7 @@ impl StdLib {
     /// imports std); after fns the crate has already, all at once (host
     /// only: tests; on the board, an error).
     pub fn import(&mut self, tcx: &mut Tcx, sy: &mut Interner) -> R<()> {
-        #[cfg(not(feature = "board"))]
+        #[cfg(not(feature = "small"))]
         if !tcx.fns.is_empty() {
             self.remap = Rc::new(self.rm.borrow_mut().import(tcx, sy)?);
             return Ok(());

@@ -1,6 +1,7 @@
-//! The driver: the command line and the passes it runs, shared by the board
-//! binary (`src/bin/tinyrust/`) and the host one (`src/bin/host.rs`). Everything
-//! it touches goes through [`crate::sys::Sys`]. Owner: the infra workstream.
+//! The driver: the command line and the passes it runs, shared by the host
+//! binary (`src/main.rs`) and the ports (the board's). Everything it
+//! touches goes through [`crate::sys::Sys`]; what it compiles for is the
+//! [`Target`] it is given.
 //!
 //! Phase 1: it parses the options, reads the input and reports on it. It
 //! compiles nothing yet: with an output requested (`-o`, `-c`, `--emit`)
@@ -11,6 +12,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use crate::sys::{errno_text, Sys};
+use crate::target::{LinkerFlavor, Target};
 
 /// `tinyrust --version` (build.rs: the package version and BUILD_ID).
 pub use crate::meta::VERSION;
@@ -28,6 +30,8 @@ const USAGE: &str = "usage: tinyrust [OPTIONS] INPUT.rs [FILE.c|FILE.o..]
   --parse-only            parse, then stop
   --edition 2021|2024     the language edition (default 2021)
   -C overflow-checks=on|off
+  -C linker=PROG          link with PROG (default: the target's)
+  -C link-arg=ARG         pass ARG to the linker
   -O, -C opt-level=N      accepted and ignored: tinyrust has one level
   -g                      keep the symbol table at link time
   -W unchecked            say where borrow checking was skipped
@@ -70,10 +74,14 @@ pub struct Options<'a> {
     /// `-Z build-std -o DIR`: std-lite as a library, DIR/libstd.a and
     /// DIR/std.rmeta, with no input (host only)
     pub build_std: bool,
-    /// `-Z std=source`: std from the source embedded in tinyrust-host, not from
+    /// `-Z std=source`: std from the source embedded in tinyrust, not from
     /// RUNTIME/std.rmeta and libstd.a (host only; for one step:
     /// docs/m5-rmeta.md)
     pub std_source: bool,
+    /// `-C linker=PROG`
+    pub linker: Option<&'a str>,
+    /// `-C link-arg=ARG`s, in order
+    pub link_args: Vec<&'a str>,
     pub help: bool,
     pub version: bool,
 }
@@ -168,6 +176,8 @@ pub fn parse<'a>(sys: &mut dyn Sys, args: &'a [&'a str]) -> Result<Options<'a>, 
         regalloc: true,
         build_std: false,
         std_source: false,
+        linker: None,
+        link_args: Vec::new(),
         help: false,
         version: false,
     };
@@ -225,6 +235,8 @@ pub fn parse<'a>(sys: &mut dyn Sys, args: &'a [&'a str]) -> Result<Options<'a>, 
                     },
                     "opt-level" => {}
                     "debuginfo" => o.debug = val != "0",
+                    "linker" if !val.is_empty() => o.linker = Some(val),
+                    "link-arg" => o.link_args.push(val),
                     _ => return usage_err(sys, "unknown -C option", v),
                 }
             }
@@ -237,9 +249,9 @@ pub fn parse<'a>(sys: &mut dyn Sys, args: &'a [&'a str]) -> Result<Options<'a>, 
                 Some("time-passes") => o.time_passes = true,
                 Some("alloc-stress") => o.alloc_stress = true,
                 Some("regalloc=off") => o.regalloc = false,
-                Some("build-std") if cfg!(not(feature = "board")) => o.build_std = true,
+                Some("build-std") if cfg!(not(feature = "small")) => o.build_std = true,
                 // (the board has no embedded std)
-                Some("std=source") if cfg!(not(feature = "board")) => o.std_source = true,
+                Some("std=source") if cfg!(not(feature = "small")) => o.std_source = true,
                 // the LIR, the default (`lir` from when it wasn't)
                 Some("regalloc=on" | "regalloc=lir") => o.regalloc = true,
                 Some("spawn") => {
@@ -398,8 +410,10 @@ fn alloc_stress(sys: &mut dyn Sys) -> i32 {
     if bad == 0 && !leaked { EXIT_OK } else { EXIT_ERROR }
 }
 
-/// The whole driver: `args` without the program name; the exit status.
-pub fn run(sys: &mut dyn Sys, args: &[&str]) -> i32 {
+/// The whole driver: compiles for `target`; `args` without the program
+/// name; the exit status.
+pub fn run(sys: &mut dyn Sys, target: &'static Target<'static>, args: &[&str]) -> i32 {
+    crate::target::set(target);
     let t0 = sys.now_us();
     let opts = match parse(sys, args) {
         Ok(o) => o,
@@ -420,7 +434,7 @@ pub fn run(sys: &mut dyn Sys, args: &[&str]) -> i32 {
     if opts.alloc_stress {
         return alloc_stress(sys);
     }
-    if cfg!(not(feature = "board")) && opts.build_std {
+    if cfg!(not(feature = "small")) && opts.build_std {
         return build_std(sys, &opts);
     }
     let Some(input) = opts.input else {
@@ -549,7 +563,7 @@ struct FrontEnd {
 fn front_end(sys: &mut dyn Sys, opts: &Options, input: &str, src: Vec<u8>, codegen: bool) -> Option<FrontEnd> {
     let t0 = sys.now_us();
     // (no library builds on the board: none of the writer is there)
-    let lib = cfg!(not(feature = "board")) && opts.build_std;
+    let lib = cfg!(not(feature = "small")) && opts.build_std;
     let sopts = crate::sema::Options { edition: opts.edition, overflow_checks: opts.overflow_checks, probe: None, all_std: lib, lib };
     let mut diags = Vec::new();
     // the source for diagnostics and panic columns (sema owns `src`)
@@ -578,7 +592,7 @@ fn front_end(sys: &mut dyn Sys, opts: &Options, input: &str, src: Vec<u8>, codeg
         warn_unchecked: opts.warn_unchecked,
         loaded: Vec::new(),
         files: Vec::new(),
-        #[cfg(not(feature = "board"))]
+        #[cfg(not(feature = "small"))]
         rmeta: lib.then(|| crate::meta::RmetaWriter::new(crate::meta::rmeta::STD)),
     };
     let krate = crate::sema::analyze_with_std(input, src, sopts, std, &mut diags, &mut front);
@@ -640,7 +654,7 @@ fn front_end(sys: &mut dyn Sys, opts: &Options, input: &str, src: Vec<u8>, codeg
     }
     let session = if codegen { session.or_else(|| Some(crate::codegen::lower::Session::new(&cg))) } else { None };
     // the .rmeta's tables, and sema's section (Crate::std_sema)
-    #[cfg(not(feature = "board"))]
+    #[cfg(not(feature = "small"))]
     let rmeta = front.rmeta.map(|w| {
         // twice: the second without the types no reader of the first asks for
         let first = w.finish(&krate.tcx, &krate.sy, &krate.std_sema, None);
@@ -649,7 +663,7 @@ fn front_end(sys: &mut dyn Sys, opts: &Options, input: &str, src: Vec<u8>, codeg
             Err(_) => first,
         }
     });
-    #[cfg(feature = "board")]
+    #[cfg(feature = "small")]
     let rmeta = None;
     Some(FrontEnd { tcx: krate.tcx, session, cg_err, cg_us, rmeta })
 }
@@ -696,7 +710,7 @@ struct Front<'a> {
     /// `-Z build-std`: the `.rmeta` being written, with each generic
     /// body as borrowck leaves it (its drops elaborated). Not on the
     /// board: no library builds there, and none of the writer.
-    #[cfg(not(feature = "board"))]
+    #[cfg(not(feature = "small"))]
     rmeta: Option<crate::meta::RmetaWriter>,
 }
 
@@ -779,7 +793,7 @@ impl crate::sema::BodySink for Front<'_> {
     fn generic_body(&mut self, tcx: &mut crate::ty::Tcx, sy: &crate::syntax::intern::Interner, body: &mut crate::ir::Body) {
         self.print_ir(tcx, sy, body);
         self.borrowck(tcx, body);
-        #[cfg(not(feature = "board"))]
+        #[cfg(not(feature = "small"))]
         if let (false, Some(w)) = (self.failed, &mut self.rmeta) {
             w.body(body);
         }
@@ -884,24 +898,27 @@ fn join(dir: &str, name: &str) -> String {
     s
 }
 
-/// The runtime archive. `TINYRUST_LIB=DIR` names its directory; otherwise it
-/// is found from tinyrust's own path (plan 6.1): `PREFIX/bin/tinyrust` uses
-/// `PREFIX/lib/tinyrust/` (the rootfs: /usr/bin/tinyrust, /usr/lib/tinyrust/), and tinyrust
-/// anywhere else uses `lib/` beside it (the SD extras:
-/// /mnt/sd/extras/tinyrust/tinyrust, /mnt/sd/extras/tinyrust/lib/). Without its own
-/// path, /mnt/sd/extras/tinyrust/lib.
-pub fn runtime_dir(sys: &mut dyn Sys) -> String {
+/// The runtime: std.rmeta, libstd.a and librsrt.a. `TINYRUST_LIB=DIR`
+/// names their directory. Otherwise they are in the target's
+/// subdirectory of a base found from tinyrust's own path (plan 6.1):
+/// `PREFIX/bin/tinyrust` uses `PREFIX/lib/tinyrust/TARGET/` (as rustc's
+/// `lib/rustlib/TARGET/`), and tinyrust anywhere else `lib/TARGET/` beside
+/// it. Without its own path, the system's default ([`Sys::default_lib_dir`]),
+/// else /usr/lib/tinyrust.
+pub fn runtime_dir(sys: &mut dyn Sys, t: &Target) -> String {
     if let Some(d) = sys.getenv("TINYRUST_LIB") {
         if !d.is_empty() {
             return d;
         }
     }
-    match sys.exe_path() {
+    let base = match sys.exe_path() {
         Some(exe) => runtime_dir_for(&exe),
-        None => String::from("/mnt/sd/extras/tinyrust/lib"),
-    }
+        None => sys.default_lib_dir().unwrap_or_else(|| String::from("/usr/lib/tinyrust")),
+    };
+    join(&base, t.name)
 }
 
+/// The runtime's base directory for tinyrust at `exe`.
 pub fn runtime_dir_for(exe: &str) -> String {
     let d = dir_of(exe);
     if d == "/bin" || d.ends_with("/bin") {
@@ -911,8 +928,8 @@ pub fn runtime_dir_for(exe: &str) -> String {
     }
 }
 
-/// Scratch space (plan 4.1): TINYRUST_TMP, else /mnt/sd/.tinyrust-tmp when /mnt/sd
-/// is mounted, else beside the output. Never /tmp.
+/// Scratch space (plan 4.1): TINYRUST_TMP, else the system's
+/// ([`Sys::default_scratch_dir`]), else beside the output.
 pub fn scratch_dir(sys: &mut dyn Sys, out: &str) -> String {
     if let Some(d) = sys.getenv("TINYRUST_TMP") {
         if !d.is_empty() {
@@ -920,15 +937,10 @@ pub fn scratch_dir(sys: &mut dyn Sys, out: &str) -> String {
             return d;
         }
     }
-    if let Ok(m) = sys.read_file("/proc/mounts") {
-        if m.split(|&b| b == b'\n').any(|l| l.split(|&b| b == b' ').nth(1) == Some(b"/mnt/sd")) {
-            let d = "/mnt/sd/.tinyrust-tmp";
-            if sys.mkdir(d).is_ok() {
-                return String::from(d);
-            }
-        }
+    match sys.default_scratch_dir() {
+        Some(d) => d,
+        None => String::from(dir_of(out)),
     }
-    String::from(dir_of(out))
 }
 
 /// Write the object (code generation's result, which took `cg_us`), and
@@ -998,7 +1010,7 @@ fn build(sys: &mut dyn Sys, opts: &Options, r: Result<(crate::codegen::elf::Obj,
         return EXIT_OK;
     }
     let big = len > LINK_SCRATCH_OVER;
-    let st = link(sys, opts, &obj_path, out, if big { Some(&scratch) } else { None }, (!keep).then_some(obj_path.as_str()));
+    let st = link(sys, crate::target::current(), opts, &obj_path, out, if big { Some(&scratch) } else { None }, (!keep).then_some(obj_path.as_str()));
     if !keep {
         let _ = sys.remove_file(&obj_path);
     }
@@ -1027,7 +1039,7 @@ impl crate::meta::Pread for StdFile {
 /// build's, or an error naming the file (no fallback to the embedded std:
 /// that is `-Z std=source`).
 fn open_std(sys: &mut dyn Sys) -> Option<crate::meta::StdLib> {
-    let p = join(&runtime_dir(sys), "std.rmeta");
+    let p = join(&runtime_dir(sys, crate::target::current()), "std.rmeta");
     // read at offsets where the system can (only what is decoded is in
     // memory, and only while it is), else whole
     let r = match sys.open_at(&p) {
@@ -1100,24 +1112,54 @@ fn write_out(sys: &mut dyn Sys, path: &str, data: &[u8]) -> i32 {
 /// message is the spawned link's.
 const LINK_SH: &str = "\"$@\";s=$?;rm -f \"$0\";[ $s = 0 ]||echo \"tinyrust: error: linking with $1 failed (status $s)\">&2;exit $s";
 
-/// `cc -o OUT OBJ [FILE.c|FILE.o..] RUNTIME/libstd.a RUNTIME/librsrt.a [-g]` (TINYRUST_CC: another cc), with
-/// TCC_LINK_SCRATCH for a big object. Without -Z time-passes, tinyrust execs
-/// `/bin/sh -c LINK_SH` to run it (removing `rm`, the scratch object, after),
-/// so that none of tinyrust (its text, stack and heap) is resident while cc
-/// runs; where exec fails, it spawns cc and waits.
-fn link(sys: &mut dyn Sys, opts: &Options, obj: &str, out: &str, scratch: Option<&str>, rm: Option<&str>) -> i32 {
-    let cc = sys.getenv("TINYRUST_CC").filter(|c| !c.is_empty()).unwrap_or_else(|| String::from("/usr/bin/cc"));
-    let dir = runtime_dir(sys);
+/// Links with the target's linker (`-C linker`, TINYRUST_CC: another),
+/// by its flavor:
+/// - cc: `CC -o OUT OBJ [FILE.c|FILE.o..] RUNTIME/libstd.a RUNTIME/librsrt.a [-g]`;
+/// - lld: `LD [-flavor gnu] PRE.. -o OUT OBJ [FILE.o..] RUNTIME/libstd.a
+///   RUNTIME/librsrt.a -lc POST..` (rust-lld needs the flavor; a bare `X.o`
+///   among the target's args is looked for in the `-L` directories, as
+///   rustc's crt objects are), `-s` without -g.
+///
+/// `-C link-arg`s come after the object. TCC_LINK_SCRATCH for a big
+/// object. Without -Z time-passes, tinyrust execs `/bin/sh -c LINK_SH` to
+/// run it (removing `rm`, the scratch object, after), so that none of
+/// tinyrust (its text, stack and heap) is resident while the linker runs;
+/// where exec fails, it spawns the linker and waits.
+fn link(sys: &mut dyn Sys, t: &Target, opts: &Options, obj: &str, out: &str, scratch: Option<&str>, rm: Option<&str>) -> i32 {
+    let cc = match opts.linker {
+        Some(l) => String::from(l),
+        None => sys.getenv("TINYRUST_CC").filter(|c| !c.is_empty()).unwrap_or_else(|| String::from(t.linker)),
+    };
+    let lld = t.linker_flavor == LinkerFlavor::Lld;
+    let dir = runtime_dir(sys, t);
     let (std, lib) = (join(&dir, "libstd.a"), join(&dir, "librsrt.a"));
-    // sh's argv, then cc's (argv[4..])
-    let mut argv: Vec<&str> = alloc::vec!["/bin/sh", "-c", LINK_SH, rm.unwrap_or(""), &cc, "-o", out, obj];
+    #[cfg(not(feature = "small"))]
+    let found: Vec<String> = if lld { crt_objects(sys, t, &opts.link_args) } else { Vec::new() };
+    #[cfg(feature = "small")]
+    let found: Vec<String> = Vec::new();
+    // sh's argv, then the linker's (argv[4..])
+    let mut argv: Vec<&str> = alloc::vec!["/bin/sh", "-c", LINK_SH, rm.unwrap_or(""), &cc];
+    if lld {
+        if cc.ends_with("rust-lld") {
+            argv.extend_from_slice(&["-flavor", "gnu"]);
+        }
+        argv.extend(t.pre_link_args.iter().map(|a| crt_path(a, &found)));
+    }
+    argv.extend_from_slice(&["-o", out, obj]);
+    argv.extend_from_slice(&opts.link_args);
     argv.extend_from_slice(&opts.link_inputs);
     // std's code before the runtime it calls (a one-pass archive search)
     if !opts.std_source {
         argv.push(&std);
     }
     argv.push(&lib);
-    if opts.debug {
+    if lld {
+        argv.push("-lc");
+        argv.extend(t.post_link_args.iter().map(|a| crt_path(a, &found)));
+        if !opts.debug {
+            argv.push("-s");
+        }
+    } else if opts.debug {
         argv.push("-g");
     }
     let env: Vec<(&str, &str)> = match scratch {
@@ -1143,6 +1185,32 @@ fn link(sys: &mut dyn Sys, opts: &Options, obj: &str, out: &str, scratch: Option
             EXIT_ERROR
         }
     }
+}
+
+/// The target's bare `X.o` link args found in the `-L` directories of its
+/// and `-C link-arg`'s args: their paths, in the order of the args.
+#[cfg(not(feature = "small"))]
+fn crt_objects(sys: &mut dyn Sys, t: &Target, user: &[&str]) -> Vec<String> {
+    let dirs: Vec<&str> = t.pre_link_args.iter().chain(t.post_link_args).chain(user).filter_map(|a| a.strip_prefix("-L")).collect();
+    let mut found = Vec::new();
+    for a in t.pre_link_args.iter().chain(t.post_link_args) {
+        if a.ends_with(".o") && !a.contains('/') {
+            if let Some(p) = dirs.iter().map(|d| join(d, a)).find(|p| sys.open_at(p).is_ok() || sys.read_file(p).is_ok()) {
+                found.push(p);
+            }
+        }
+    }
+    found
+}
+
+/// `a`, or its path among `found` ([`crt_objects`]).
+fn crt_path<'a>(a: &'a str, found: &'a [String]) -> &'a str {
+    if a.ends_with(".o") && !a.contains('/') {
+        if let Some(p) = found.iter().find(|p| p.ends_with(a) && p.as_bytes()[p.len() - a.len() - 1] == b'/') {
+            return p;
+        }
+    }
+    a
 }
 
 /// 1-based line and column (in bytes) of byte offset `at`.
@@ -1211,7 +1279,8 @@ mod tests {
         spawn_env: Vec<String>,
         /// the argv of a (failed: the fake can't) exec
         execd: Vec<String>,
-        mounts: Option<&'static str>,
+        /// default_scratch_dir's answer
+        scratch: Option<&'static str>,
         mkdirs: Vec<String>,
         /// no RUNTIME/std.rmeta
         no_std: bool,
@@ -1222,7 +1291,7 @@ mod tests {
         static STD: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
         STD.get_or_init(|| {
             let mut f = Fake::default();
-            assert_eq!(run(&mut f, &["-Z", "build-std", "-o", "out"]), EXIT_OK, "{}", f.err);
+            assert_eq!(run(&mut f, &crate::target::THUMBV7EM_UNKNOWN_LINUX_MUSLEABI, &["-Z", "build-std", "-o", "out"]), EXIT_OK, "{}", f.err);
             f.data.pop().unwrap()
         })
         .clone()
@@ -1234,8 +1303,8 @@ mod tests {
                 "a.rs" => Ok(b"fn main() {}\nfn f() {}".to_vec()),
                 "s.rs" => Ok(b"fn main() {\n    let mut s = String::new();\n    s.push('a');\n    let v: Vec<u8> = Vec::new();\n    println!(\"{} {}\", s.len(), v.len());\n}\n".to_vec()),
                 "fp.rs" => Ok(b"fn id(x: &i32) -> &i32 { x }\nfn main() {\n    let f: fn(&i32) -> &i32 = id;\n    let v = 3;\n    let _r = f(&v);\n}\n".to_vec()),
-                "/proc/mounts" if self.mounts.is_some() => Ok(self.mounts.unwrap().as_bytes().to_vec()),
                 _ if path.ends_with("/std.rmeta") && !self.no_std => Ok(std_rmeta()),
+                "/sys/crt1.o" | "/sys/crtn.o" => Ok(Vec::new()),
                 _ => Err(ENOENT),
             }
         }
@@ -1276,6 +1345,9 @@ mod tests {
             self.mkdirs.push(String::from(p));
             Ok(())
         }
+        fn default_scratch_dir(&mut self) -> Option<String> {
+            self.scratch.map(String::from)
+        }
         fn peak_kib(&mut self) -> u32 {
             0
         }
@@ -1289,7 +1361,7 @@ mod tests {
 
     fn run_args(args: &[&str]) -> (i32, String, String) {
         let mut f = Fake::default();
-        let st = run(&mut f, args);
+        let st = run(&mut f, &crate::target::THUMBV7EM_UNKNOWN_LINUX_MUSLEABI, args);
         (st, String::from_utf8(f.out).unwrap(), f.err)
     }
 
@@ -1364,7 +1436,7 @@ mod tests {
         assert_eq!(dir_of("hello"), ".");
         let mut f = Fake::default();
         assert_eq!(scratch_dir(&mut f, "out/hello"), "out");
-        f.mounts = Some("/dev/mmcblk0p1 /mnt/sd vfat rw 0 0\n");
+        f.scratch = Some("/mnt/sd/.tinyrust-tmp");
         assert_eq!(scratch_dir(&mut f, "hello"), "/mnt/sd/.tinyrust-tmp");
         f.env.push((String::from("TINYRUST_TMP"), String::from("/x/tmp")));
         assert_eq!(scratch_dir(&mut f, "hello"), "/x/tmp");
@@ -1380,12 +1452,12 @@ mod tests {
         assert!(f.spawned.is_empty());
         // -o: object in scratch, cc, object removed
         let mut f = Fake::default();
-        f.mounts = Some("/dev/mmcblk0p1 /mnt/sd vfat rw 0 0\n");
+        f.scratch = Some("/mnt/sd/.tinyrust-tmp");
         assert_eq!(build(&mut f, &opts(0, true), hello(), 0, "bin/hello"), EXIT_OK);
         assert_eq!(f.written[0].0, "/mnt/sd/.tinyrust-tmp/.tinyrust-hello.o");
         assert_eq!(
             f.spawned,
-            ["/usr/bin/cc", "-o", "bin/hello", "/mnt/sd/.tinyrust-tmp/.tinyrust-hello.o", "/mnt/sd/extras/tinyrust/lib/libstd.a", "/mnt/sd/extras/tinyrust/lib/librsrt.a", "-g"]
+            ["cc", "-o", "bin/hello", "/mnt/sd/.tinyrust-tmp/.tinyrust-hello.o", "/mnt/sd/extras/tinyrust/lib/thumbv7em-unknown-linux-musleabi/libstd.a", "/mnt/sd/extras/tinyrust/lib/thumbv7em-unknown-linux-musleabi/librsrt.a", "-g"]
         );
         assert!(f.spawn_env.is_empty());
         assert_eq!(f.removed, ["/mnt/sd/.tinyrust-tmp/.tinyrust-hello.o"]);
@@ -1413,7 +1485,32 @@ mod tests {
         let mut o = opts(EMIT_OBJ | EMIT_LINK, false);
         o.link_inputs = alloc::vec!["helper.c", "x.o"];
         assert_eq!(build(&mut f, &o, hello(), 0, "hello"), EXIT_OK);
-        assert_eq!(f.spawned, ["/usr/bin/cc", "-o", "hello", "hello.o", "helper.c", "x.o", "/l/libstd.a", "/l/librsrt.a"]);
+        assert_eq!(f.spawned, ["cc", "-o", "hello", "hello.o", "helper.c", "x.o", "/l/libstd.a", "/l/librsrt.a"]);
+        // an lld target: its args around the objects, -lc, crt objects
+        // from the -L directories, -s without -g; -C linker, -C link-arg
+        static LLD: Target<'static> = Target {
+            name: "t",
+            linker: "/r/rust-lld",
+            linker_flavor: LinkerFlavor::Lld,
+            pre_link_args: &["-zmax-page-size=4096", "crt1.o"],
+            post_link_args: &["-lgcc", "crtn.o"],
+            ..crate::target::THUMBV7EM_UNKNOWN_LINUX_MUSLEABI
+        };
+        let mut f = Fake::default();
+        f.env.push((String::from("TINYRUST_LIB"), String::from("/l")));
+        let mut o = opts(EMIT_OBJ | EMIT_LINK, false);
+        o.link_args = alloc::vec!["-L/sys"];
+        o.time_passes = true;
+        assert_eq!(link(&mut f, &LLD, &o, "hello.o", "hello", None, None), EXIT_OK);
+        let want = ["/r/rust-lld", "-flavor", "gnu", "-zmax-page-size=4096", "/sys/crt1.o", "-o", "hello", "hello.o", "-L/sys", "/l/libstd.a", "/l/librsrt.a", "-lc", "-lgcc", "/sys/crtn.o", "-s"];
+        assert_eq!(f.spawned, want);
+        o.linker = Some("ld.lld");
+        o.debug = true;
+        let mut f = Fake::default();
+        f.env.push((String::from("TINYRUST_LIB"), String::from("/l")));
+        assert_eq!(link(&mut f, &LLD, &o, "hello.o", "hello", None, None), EXIT_OK);
+        assert_eq!(f.spawned[..3], ["ld.lld", "-zmax-page-size=4096", "/sys/crt1.o"]);
+        assert_eq!(f.spawned.last().map(|s| s.as_str()), Some("/sys/crtn.o"));
         // a failed link
         let mut f = Fake::default();
         f.env.push((String::from("TINYRUST_CC"), String::from("x")));
@@ -1437,7 +1534,7 @@ mod tests {
     fn libstd_members_resolve() {
         use crate::codegen::elf::syms_of;
         let mut f = Fake::default();
-        assert_eq!(run(&mut f, &["-Z", "build-std", "-o", "out"]), EXIT_OK, "{}", f.err);
+        assert_eq!(run(&mut f, &crate::target::THUMBV7EM_UNKNOWN_LINUX_MUSLEABI, &["-Z", "build-std", "-o", "out"]), EXIT_OK, "{}", f.err);
         let a = &f.data[0];
         // the members after the index, by offset
         let mut members: Vec<(usize, &[u8])> = Vec::new();
@@ -1506,7 +1603,7 @@ mod tests {
     fn build_std_writes_the_library() {
         use crate::meta::{rmeta, Bytes, Rmeta};
         let mut f = Fake::default();
-        assert_eq!(run(&mut f, &["-Z", "build-std", "-o", "out"]), EXIT_OK, "{}", f.err);
+        assert_eq!(run(&mut f, &crate::target::THUMBV7EM_UNKNOWN_LINUX_MUSLEABI, &["-Z", "build-std", "-o", "out"]), EXIT_OK, "{}", f.err);
         let names: Vec<&str> = f.written.iter().map(|w| w.0.as_str()).collect();
         assert_eq!(names, ["out/libstd.a", "out/std.rmeta"]);
         // the index (the archive's first member) names the id and String::push
@@ -1600,7 +1697,7 @@ mod tests {
         not_std[12] = 0;
         assert_eq!(crate::meta::StdLib::open(not_std).err(), Some(crate::meta::Error::Stale));
         let mut f = Fake::default();
-        assert_eq!(run(&mut f, &["-Z", "build-std"]), EXIT_USAGE);
+        assert_eq!(run(&mut f, &crate::target::THUMBV7EM_UNKNOWN_LINUX_MUSLEABI, &["-Z", "build-std"]), EXIT_USAGE);
     }
 
     /// std from RUNTIME/std.rmeta: a program using String and Vec compiles
@@ -1612,14 +1709,14 @@ mod tests {
         let obj = |f: &Fake| f.data.last().unwrap().clone();
         let has = |o: &[u8], s: &str| o.windows(s.len()).any(|w| w == s.as_bytes());
         let mut f = Fake::default();
-        assert_eq!(run(&mut f, &["-c", "-o", "s.o", "s.rs"]), EXIT_OK, "{}", f.err);
+        assert_eq!(run(&mut f, &crate::target::THUMBV7EM_UNKNOWN_LINUX_MUSLEABI, &["-c", "-o", "s.o", "s.rs"]), EXIT_OK, "{}", f.err);
         let o = obj(&f);
         assert!(has(&o, "rs.std.string.String.push") && has(&o, crate::meta::STD_ID_SYMBOL), "no call into libstd.a");
         let mut f = Fake { no_std: true, ..Fake::default() };
-        assert_eq!(run(&mut f, &["-c", "-o", "s.o", "s.rs"]), EXIT_ERROR);
-        assert!(f.err.contains("/mnt/sd/extras/tinyrust/lib/std.rmeta: "), "{}", f.err);
+        assert_eq!(run(&mut f, &crate::target::THUMBV7EM_UNKNOWN_LINUX_MUSLEABI, &["-c", "-o", "s.o", "s.rs"]), EXIT_ERROR);
+        assert!(f.err.contains("/mnt/sd/extras/tinyrust/lib/thumbv7em-unknown-linux-musleabi/std.rmeta: "), "{}", f.err);
         let mut f = Fake { no_std: true, ..Fake::default() };
-        assert_eq!(run(&mut f, &["-c", "-Z", "std=source", "-o", "s.o", "s.rs"]), EXIT_OK, "{}", f.err);
+        assert_eq!(run(&mut f, &crate::target::THUMBV7EM_UNKNOWN_LINUX_MUSLEABI, &["-c", "-Z", "std=source", "-o", "s.o", "s.rs"]), EXIT_OK, "{}", f.err);
         assert!(!has(&obj(&f), crate::meta::STD_ID_SYMBOL), "embedded std calls into libstd.a");
     }
 }

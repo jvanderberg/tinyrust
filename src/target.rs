@@ -1,0 +1,434 @@
+//! The target: what tinyrust compiles for, as rustc describes it with a
+//! target triple and its target-spec JSON
+//! (`rustc -Z unstable-options --print target-spec-json`). It gives the
+//! `cfg` values (`target_os`, `unix`, ...) and how to link. Code
+//! generation is the Thumb-2 backend's for every target; tinyrust is
+//! 32-bit only.
+//!
+//! A port (a binary that runs tinyrust, such as the board's) builds its
+//! [`Target`] as a `static`. The host binary picks a built-in one by name
+//! or reads a target-spec JSON file ([`parse_json`]).
+
+#[cfg(not(feature = "small"))]
+use alloc::{string::String, vec::Vec};
+use core::sync::atomic::{AtomicPtr, Ordering};
+
+/// How the linker is called.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkerFlavor {
+    /// A C compiler driver (`cc`, TinyCC's): `-o OUT OBJ.. LIBS`. It
+    /// brings the C runtime objects and libc itself.
+    Cc,
+    /// `ld.lld` or `rust-lld` (gnu-lld): the target's link args name the
+    /// layout, the C runtime objects and libgcc; tinyrust adds `-lc`.
+    Lld,
+}
+
+#[derive(Debug)]
+pub struct Target<'a> {
+    /// The target triple ("thumbv7em-atrans-linux-musleabi"); the runtime
+    /// directory has a subdirectory of this name.
+    pub name: &'a str,
+    /// cfg `target_arch`
+    pub arch: &'a str,
+    /// cfg `target_os`
+    pub os: &'a str,
+    /// cfg `target_env`
+    pub env: &'a str,
+    /// cfg `target_vendor`
+    pub vendor: &'a str,
+    /// cfg `target_endian`
+    pub endian: &'a str,
+    /// cfg `target_pointer_width`: 32 (tinyrust is 32-bit only)
+    pub pointer_width: u32,
+    /// cfg `target_family`, and each one a cfg word (`unix`)
+    pub family: &'a [&'a str],
+    /// The program that links.
+    pub linker: &'a str,
+    pub linker_flavor: LinkerFlavor,
+    /// Linker arguments before the objects (the spec's `pre-link-args`
+    /// for the flavor, then its `pre-link-objects`).
+    pub pre_link_args: &'a [&'a str],
+    /// Linker arguments after the libraries (`late-link-args`,
+    /// `post-link-objects`, `post-link-args`).
+    pub post_link_args: &'a [&'a str],
+}
+
+/// Static musl Linux on a Cortex-M class core, Thumb-2 and soft-float: the
+/// spec rustc gives `thumbv7em-unknown-linux-musleabi`'s family. Linked
+/// with the system's `cc`.
+pub static THUMBV7EM_UNKNOWN_LINUX_MUSLEABI: Target<'static> = Target {
+    name: "thumbv7em-unknown-linux-musleabi",
+    arch: "arm",
+    os: "linux",
+    env: "musl",
+    vendor: "unknown",
+    endian: "little",
+    pointer_width: 32,
+    family: &["unix"],
+    linker: "cc",
+    linker_flavor: LinkerFlavor::Cc,
+    pre_link_args: &[],
+    post_link_args: &[],
+};
+
+/// The built-in targets, for `--target NAME`.
+pub static BUILTIN: &[&Target<'static>] = &[&THUMBV7EM_UNKNOWN_LINUX_MUSLEABI];
+
+pub fn builtin(name: &str) -> Option<&'static Target<'static>> {
+    BUILTIN.iter().copied().find(|t| t.name == name)
+}
+
+/// The target of this run: one per process, set by the driver.
+static CURRENT: AtomicPtr<Target<'static>> = AtomicPtr::new(core::ptr::null_mut());
+
+pub fn set(t: &'static Target<'static>) {
+    CURRENT.store(t as *const Target as *mut Target, Ordering::Relaxed);
+}
+
+/// The target [`set`] gave; the generic Linux one before that (tests).
+pub fn current() -> &'static Target<'static> {
+    let p = CURRENT.load(Ordering::Relaxed);
+    if p.is_null() {
+        &THUMBV7EM_UNKNOWN_LINUX_MUSLEABI
+    } else {
+        unsafe { &*p }
+    }
+}
+
+impl Target<'_> {
+    /// Whether `cfg(NAME = "VALUE")` holds; `value` is without its quotes.
+    pub fn cfg_value(&self, name: &[u8], value: &[u8]) -> bool {
+        let want = match name {
+            b"target_os" => self.os,
+            b"target_arch" => self.arch,
+            b"target_env" => self.env,
+            b"target_vendor" => self.vendor,
+            b"target_endian" => self.endian,
+            b"target_family" => return self.family.iter().any(|f| f.as_bytes() == value),
+            b"target_pointer_width" => {
+                let mut n = 0u32;
+                for &b in value {
+                    if !b.is_ascii_digit() {
+                        return false;
+                    }
+                    n = n.wrapping_mul(10).wrapping_add((b - b'0') as u32);
+                }
+                return !value.is_empty() && n == self.pointer_width;
+            }
+            _ => return false,
+        };
+        want.as_bytes() == value
+    }
+
+    /// Whether `cfg(NAME)` holds for a target word (`unix`).
+    pub fn cfg_word(&self, name: &[u8]) -> bool {
+        self.family.iter().any(|f| f.as_bytes() == name)
+    }
+}
+
+/// A target read from a target-spec JSON file, for the host binary: its
+/// strings leak (one target per process).
+#[cfg(not(feature = "small"))]
+pub fn parse_json(name: &str, text: &str) -> Result<&'static Target<'static>, String> {
+    let v = json::parse(text)?;
+    let obj = v.obj().ok_or_else(|| String::from("a target spec is a JSON object"))?;
+    let get = |k: &str| obj.iter().find(|(n, _)| n == k).map(|(_, v)| v);
+    let s = |k: &str, d: &str| -> Result<&'static str, String> {
+        match get(k) {
+            None => Ok(leak(String::from(d))),
+            Some(json::Value::Str(x)) => Ok(leak(x.clone())),
+            Some(_) => Err(alloc::format!("`{k}` is not a string")),
+        }
+    };
+    let arch = s("arch", "")?;
+    if arch != "arm" {
+        return Err(alloc::format!("arch `{arch}`: tinyrust generates Thumb-2 code (arch `arm`) only"));
+    }
+    let pointer_width = match get("target-pointer-width") {
+        Some(json::Value::Num(n)) => *n as u32,
+        Some(json::Value::Str(x)) => x.parse().map_err(|_| String::from("bad `target-pointer-width`"))?,
+        _ => 32,
+    };
+    if pointer_width != 32 {
+        return Err(alloc::format!("target-pointer-width {pointer_width}: tinyrust is 32-bit only"));
+    }
+    let flavor_name = s("linker-flavor", "gcc")?;
+    let linker_flavor = match flavor_name {
+        "gcc" | "gnu-cc" => LinkerFlavor::Cc,
+        "ld.lld" | "gnu-lld" | "gnu-lld-cc" => LinkerFlavor::Lld,
+        f => return Err(alloc::format!("linker-flavor `{f}` is not supported (gcc or gnu-lld)")),
+    };
+    let family = match get("target-family") {
+        Some(json::Value::Arr(xs)) => xs.iter().filter_map(|x| x.str().map(|s| leak(String::from(s)))).collect(),
+        Some(json::Value::Str(x)) => alloc::vec![leak(x.clone())],
+        _ => Vec::new(),
+    };
+    // `pre-link-args` and friends: {flavor: [args]}; the objects:
+    // {link-output-kind: [files]}, of which a static executable's
+    let by_flavor = |k: &str, out: &mut Vec<&'static str>| {
+        if let Some(json::Value::Obj(m)) = get(k) {
+            for (f, a) in m {
+                if f == flavor_name || (linker_flavor == LinkerFlavor::Lld && f == "gnu-lld") || (linker_flavor == LinkerFlavor::Cc && f == "gnu-cc") {
+                    push_strs(a, out);
+                }
+            }
+        }
+    };
+    let objects = |k: &str, out: &mut Vec<&'static str>| {
+        if let Some(json::Value::Obj(m)) = get(k) {
+            for (kind, a) in m {
+                if kind == "static-nopic-exe" {
+                    push_strs(a, out);
+                }
+            }
+        }
+    };
+    let mut pre = Vec::new();
+    by_flavor("pre-link-args", &mut pre);
+    objects("pre-link-objects", &mut pre);
+    let mut post = Vec::new();
+    by_flavor("late-link-args", &mut post);
+    by_flavor("late-link-args-static", &mut post);
+    objects("post-link-objects", &mut post);
+    by_flavor("post-link-args", &mut post);
+    let t = Target {
+        name: leak(String::from(name)),
+        arch,
+        os: s("os", "none")?,
+        env: s("env", "")?,
+        vendor: s("vendor", "unknown")?,
+        endian: s("target-endian", "little")?,
+        pointer_width,
+        family: alloc::vec::Vec::leak(family),
+        linker: s("linker", if linker_flavor == LinkerFlavor::Lld { "rust-lld" } else { "cc" })?,
+        linker_flavor,
+        pre_link_args: alloc::vec::Vec::leak(pre),
+        post_link_args: alloc::vec::Vec::leak(post),
+    };
+    Ok(alloc::boxed::Box::leak(alloc::boxed::Box::new(t)))
+}
+
+#[cfg(not(feature = "small"))]
+fn leak(s: String) -> &'static str {
+    String::leak(s)
+}
+
+#[cfg(not(feature = "small"))]
+fn push_strs(a: &json::Value, out: &mut Vec<&'static str>) {
+    if let json::Value::Arr(xs) = a {
+        out.extend(xs.iter().filter_map(|x| x.str().map(|s| leak(String::from(s)))));
+    }
+}
+
+/// Enough JSON for a target spec.
+#[cfg(not(feature = "small"))]
+mod json {
+    use alloc::string::String;
+    use alloc::vec::Vec;
+
+    pub enum Value {
+        Null,
+        Bool,
+        Num(f64),
+        Str(String),
+        Arr(Vec<Value>),
+        Obj(Vec<(String, Value)>),
+    }
+
+    impl Value {
+        pub fn obj(&self) -> Option<&[(String, Value)]> {
+            match self {
+                Value::Obj(m) => Some(m),
+                _ => None,
+            }
+        }
+
+        pub fn str(&self) -> Option<&str> {
+            match self {
+                Value::Str(s) => Some(s),
+                _ => None,
+            }
+        }
+    }
+
+    pub fn parse(text: &str) -> Result<Value, String> {
+        let mut p = P { b: text.as_bytes(), i: 0 };
+        let v = p.value()?;
+        p.ws();
+        if p.i != p.b.len() {
+            return Err(p.err("trailing text"));
+        }
+        Ok(v)
+    }
+
+    struct P<'a> {
+        b: &'a [u8],
+        i: usize,
+    }
+
+    impl P<'_> {
+        fn err(&self, what: &str) -> String {
+            alloc::format!("bad JSON at byte {}: {what}", self.i)
+        }
+
+        fn ws(&mut self) {
+            while self.i < self.b.len() && matches!(self.b[self.i], b' ' | b'\t' | b'\n' | b'\r') {
+                self.i += 1;
+            }
+        }
+
+        fn eat(&mut self, c: u8) -> bool {
+            self.ws();
+            if self.b.get(self.i) == Some(&c) {
+                self.i += 1;
+                true
+            } else {
+                false
+            }
+        }
+
+        fn word(&mut self, w: &str, v: Value) -> Result<Value, String> {
+            if self.b[self.i..].starts_with(w.as_bytes()) {
+                self.i += w.len();
+                Ok(v)
+            } else {
+                Err(self.err("unexpected character"))
+            }
+        }
+
+        fn value(&mut self) -> Result<Value, String> {
+            self.ws();
+            match self.b.get(self.i) {
+                Some(b'{') => {
+                    self.i += 1;
+                    let mut m = Vec::new();
+                    if self.eat(b'}') {
+                        return Ok(Value::Obj(m));
+                    }
+                    loop {
+                        self.ws();
+                        let k = self.string()?;
+                        if !self.eat(b':') {
+                            return Err(self.err("expected `:`"));
+                        }
+                        m.push((k, self.value()?));
+                        if self.eat(b'}') {
+                            return Ok(Value::Obj(m));
+                        }
+                        if !self.eat(b',') {
+                            return Err(self.err("expected `,` or `}`"));
+                        }
+                    }
+                }
+                Some(b'[') => {
+                    self.i += 1;
+                    let mut xs = Vec::new();
+                    if self.eat(b']') {
+                        return Ok(Value::Arr(xs));
+                    }
+                    loop {
+                        xs.push(self.value()?);
+                        if self.eat(b']') {
+                            return Ok(Value::Arr(xs));
+                        }
+                        if !self.eat(b',') {
+                            return Err(self.err("expected `,` or `]`"));
+                        }
+                    }
+                }
+                Some(b'"') => Ok(Value::Str(self.string()?)),
+                Some(b't') => self.word("true", Value::Bool),
+                Some(b'f') => self.word("false", Value::Bool),
+                Some(b'n') => self.word("null", Value::Null),
+                Some(c) if *c == b'-' || c.is_ascii_digit() => {
+                    let s = self.i;
+                    while self.i < self.b.len() && matches!(self.b[self.i], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9') {
+                        self.i += 1;
+                    }
+                    let t = core::str::from_utf8(&self.b[s..self.i]).unwrap_or("");
+                    t.parse().map(Value::Num).map_err(|_| self.err("bad number"))
+                }
+                _ => Err(self.err("expected a value")),
+            }
+        }
+
+        fn string(&mut self) -> Result<String, String> {
+            if self.b.get(self.i) != Some(&b'"') {
+                return Err(self.err("expected a string"));
+            }
+            self.i += 1;
+            let mut out = Vec::new();
+            loop {
+                let Some(&c) = self.b.get(self.i) else {
+                    return Err(self.err("unterminated string"));
+                };
+                self.i += 1;
+                match c {
+                    b'"' => break,
+                    b'\\' => {
+                        let Some(&e) = self.b.get(self.i) else {
+                            return Err(self.err("unterminated string"));
+                        };
+                        self.i += 1;
+                        match e {
+                            b'n' => out.push(b'\n'),
+                            b't' => out.push(b'\t'),
+                            b'r' => out.push(b'\r'),
+                            b'b' => out.push(8),
+                            b'f' => out.push(12),
+                            b'u' => {
+                                let h = self.b.get(self.i..self.i + 4).and_then(|h| core::str::from_utf8(h).ok()).and_then(|h| u32::from_str_radix(h, 16).ok());
+                                let Some(ch) = h.and_then(char::from_u32) else {
+                                    return Err(self.err("bad \\u escape"));
+                                };
+                                self.i += 4;
+                                let mut buf = [0; 4];
+                                out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                            }
+                            _ => out.push(e),
+                        }
+                    }
+                    _ => out.push(c),
+                }
+            }
+            String::from_utf8(out).map_err(|_| self.err("not UTF-8"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cfg_values() {
+        let t = &THUMBV7EM_UNKNOWN_LINUX_MUSLEABI;
+        assert!(t.cfg_value(b"target_os", b"linux"));
+        assert!(t.cfg_value(b"target_pointer_width", b"32"));
+        assert!(!t.cfg_value(b"target_pointer_width", b"64"));
+        assert!(t.cfg_value(b"target_family", b"unix"));
+        assert!(t.cfg_value(b"target_vendor", b"unknown"));
+        assert!(!t.cfg_value(b"target_vendor", b"atrans"));
+        assert!(t.cfg_word(b"unix"));
+        assert!(!t.cfg_word(b"windows"));
+    }
+
+    #[test]
+    fn spec_json() {
+        let spec = r#"{"abi":"eabi","arch":"arm","env":"musl","os":"linux","vendor":"atrans",
+            "target-family":["unix"],"target-pointer-width":32,"linker":"rust-lld","linker-flavor":"gnu-lld",
+            "pre-link-args":{"gnu-lld":["-zmax-page-size=4096"]},
+            "pre-link-objects":{"static-nopic-exe":["crt1.o","crti.o"],"dynamic-pic-exe":["Scrt1.o"]},
+            "post-link-objects":{"static-nopic-exe":["crtn.o"]},
+            "late-link-args":{"gnu-lld":["-lgcc"]},"features":"+thumb-mode,+soft-float","x":[1,2.5,null,true,"aé\n"]}"#;
+        let t = parse_json("thumbv7em-atrans-linux-musleabi", spec).unwrap();
+        assert_eq!(t.vendor, "atrans");
+        assert_eq!(t.endian, "little");
+        assert_eq!(t.linker_flavor, LinkerFlavor::Lld);
+        assert_eq!(t.pre_link_args, &["-zmax-page-size=4096", "crt1.o", "crti.o"]);
+        assert_eq!(t.post_link_args, &["-lgcc", "crtn.o"]);
+        assert!(parse_json("x", r#"{"arch":"x86","target-pointer-width":32}"#).is_err());
+        assert!(parse_json("x", r#"{"arch":"arm","target-pointer-width":"64"}"#).is_err());
+    }
+}

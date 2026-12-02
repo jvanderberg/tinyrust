@@ -2,14 +2,16 @@
 
 tinyrust compiles Rust programs directly on a Raspberry Pi RP2350 running [rp2350-native-linux](https://github.com/jvanderberg/rp2350-native-linux), a Linux port with no MMU. From the board's shell you can compile a source file, link it with the board's TinyCC linker, and run the resulting executable. The compiler targets the Cortex-M33 and works within a few MiB of PSRAM on a machine with no MMU.
 
-The compiler is written in `no_std` Rust with `alloc`. Its host build, `tinyrust-host`, uses the same compiler and emits the same target's code.
+The compiler is written in `no_std` Rust with `alloc`. It is a cross compiler: the same compiler runs on a development host (macOS or Linux) or on the board, and always emits 32-bit Thumb-2 code for Linux with static musl.
+
+Targets are named and described as rustc names and describes them: a target triple, or a rustc target-spec JSON file (`--target thumbv7em-atrans-linux-musleabi.json`). The target gives the `cfg` values and the linker. The built-in default is `thumbv7em-unknown-linux-musleabi`. The board's target, `thumbv7em-atrans-linux-musleabi`, and its spec live in rp2350-native-linux. tinyrust is 32-bit only.
 
 Design goals:
 
 - **rustc is the authority.** rustc decides what valid Rust means. For the Rust that tinyrust accepts, the goal is the same behaviour as a rustc build: which programs compile, what they print, how they exit and where they panic. The output doesn't have to match rustc's in every detail. Anything outside the subset can still be built with rustc on a host.
 - **Fit the board.** The compiler binary has a fixed code-size budget (768 KiB of text). Compiling a small program must stay within about 2.5 MiB of memory.
 - **Safe by default.** Overflow checks are on (`-C overflow-checks=off` turns them off). The default edition is 2021, and `--edition 2024` is accepted.
-- **Reuse the board's toolchain.** tinyrust writes ELF objects and links them with the board's TinyCC `cc`. It has no linker of its own.
+- **Reuse existing tools.** tinyrust writes ELF objects and links them with the linker the target names: TinyCC's `cc` on the board, `ld.lld` or `rust-lld` on a host. It has no linker of its own.
 
 [Compiler design and decisions](docs/rust-compiler-plan.md)
 
@@ -29,7 +31,7 @@ On the host, run these commands from the repository root with the pinned Rust to
 
 ```sh
 ./build.sh --host
-target/release/tinyrust-host -Z std=source -c tests/run-pass/hello.rs -o hello.o
+target/release/tinyrust -Z std=source -c tests/run-pass/hello.rs -o hello.o
 ```
 
 The compiler itself needs only Rust. Linking, the board runtime and the differential harness also use parts of [rp2350-native-linux](https://github.com/jvanderberg/rp2350-native-linux): its TinyCC, the ATRANS checker and the board's sysroot. The harness finds that checkout through `RP2350_LINUX`, which defaults to the parent directory. rp2350-native-linux includes tinyrust as a submodule at `tinyrust/`, so a recursive clone of it needs no setting:
@@ -39,14 +41,7 @@ git clone --recurse-submodules https://github.com/jvanderberg/rp2350-native-linu
 cd rp2350-native-linux/tinyrust
 ```
 
-For the board, first build the board runtime archive, then run `harness/pack-board.sh` from the repository root. It builds the compiler and packages it with matching library files in `target/tinyrust-board.tar`. Unpack the archive under `/mnt/sd/extras/` on the SD card. The compiler lives at `tinyrust/tinyrust` inside that directory, with `std.rmeta`, `libstd.a`, and `librsrt.a` in the adjacent `tinyrust/lib/`. [Runtime build instructions](runtime/README.md#build) · [Packaging script](harness/pack-board.sh)
-
-From a writable directory on the board, compile and run the packaged example:
-
-```sh
-/mnt/sd/extras/tinyrust/tinyrust /mnt/sd/extras/tinyrust/tests/run-pass/hello.rs -o hello
-./hello
-```
+tinyrust runs on the board through a port: a small crate on tinyrust's library that supplies the system interface (raw Linux system calls), the allocator, the entry point and the ATRANS v3 link layout. The board's port is [`tinyrust-board/`](https://github.com/jvanderberg/rp2350-native-linux/tree/main/tinyrust-board) in rp2350-native-linux, with its packaging for the SD card. Here, `./build.sh --board` builds it against this tree (`harness/board-port.sh`) for the text-size and memory checks.
 
 ## How a compile works
 
@@ -55,7 +50,7 @@ From a writable directory on the board, compile and run the packaged example:
 3. The IR builder represents each function body as a control-flow graph. [Intermediate representation](src/ir/)
 4. The borrow checker checks initialization, moves, and loans. Drop elaboration inserts the operations that destroy values. [Borrow checking](src/borrowck/)
 5. The backend lowers the IR to Thumb-2 instructions, allocates registers, and writes a relocatable ELF object. [Code generation](src/codegen/)
-6. The driver invokes the board's `cc` to link the object with compiled std-lite (`libstd.a`) and the C runtime (`librsrt.a`), producing a Linux ATRANS executable. [Driver](src/driver.rs) · [Runtime ABI](runtime/rsrt.h)
+6. The driver runs the target's linker on the object, compiled std-lite (`libstd.a`) and the C runtime (`librsrt.a`), producing a static Linux executable (on the board, an ATRANS one). [Driver](src/driver.rs) · [Targets](src/target.rs) · [Runtime ABI](runtime/rsrt.h)
 
 ## Memory and program size
 

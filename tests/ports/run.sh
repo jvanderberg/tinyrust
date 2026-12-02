@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # run.sh [NAME...]: run the ports (tests/ports/NAME.rs) through rustc (the
 # harness's 32-bit oracle, armv7-unknown-linux-musleabi) and through
-# tinyrust-host + the cross tcc + librsrt.a, and diff the two. It runs the
+# tinyrust + the cross tcc + librsrt.a, and diff the two. It runs the
 # programs as harness/run.sh does (harness/runner.sh: native.sh, on the host
 # under armrun, by default; TINYRUST_RUNNER=docker for in-container.sh under
 # qemu-arm), so NAME.stdin and "//@ run-args:" work as in run-pass. JOBS=N
 # caps the parallel compiles and runs (default 8). No NAME: every port.
 # Results: target/ports/last/.
-# TINYRUST_TREE=DIR builds and uses DIR's tinyrust-host instead (another checkout's
+# TINYRUST_TREE=DIR builds and uses DIR's tinyrust instead (another checkout's
 # tinyrust/, e.g. a preview merge of unmerged branches). RSRT=path links with
 # another librsrt.a (under the repository for docker); default: runner.sh's
 # tinyrust_rsrt for the tree.
@@ -25,8 +25,8 @@ TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$R/rust-toolchain.toml")
 T=armv7-unknown-linux-musleabi
 OUT=$R/target/ports
 RT=${TINYRUST_TREE:-$R}
-(cd "$RT" && cargo build --release --quiet --bin tinyrust-host) || exit 2
-RSC=$RT/target/release/tinyrust-host
+(cd "$RT" && cargo build --release --quiet --bin tinyrust) || exit 2
+RSC=$RT/target/release/tinyrust
 rm -rf "$OUT"/run-*
 run=run-$(date +%s)-$$
 W=$OUT/$run

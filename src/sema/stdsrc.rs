@@ -69,9 +69,9 @@ const fn squeeze_at(s: &[u8], i: usize) -> (usize, bool) {
 /// (module name, source), in a fixed order: their FileIds follow it.
 /// Host only (`-Z build-std`, `-Z std=source`): the board's tinyrust imports
 /// std from std.rmeta (docs/m5-rmeta.md), so none of it is there.
-#[cfg(feature = "board")]
+#[cfg(feature = "small")]
 pub static STD_FILES: &[(&str, &[u8])] = &[];
-#[cfg(not(feature = "board"))]
+#[cfg(not(feature = "small"))]
 pub static STD_FILES: &[(&str, &[u8])] = &[
     ("array", squeezed!(include_bytes!("../../std/array.rs"))),
     ("borrow", squeezed!(include_bytes!("../../std/borrow.rs"))),
@@ -445,9 +445,9 @@ pub static OPS: &[u8] = squeezed!(OPS_SRC);
 
 /// The compiler-bound modules parsed as std source after STD_FILES (host
 /// only, as STD_FILES).
-#[cfg(feature = "board")]
+#[cfg(feature = "small")]
 pub static COMPILER_MODS: &[(&str, &[u8])] = &[];
-#[cfg(not(feature = "board"))]
+#[cfg(not(feature = "small"))]
 pub static COMPILER_MODS: &[(&str, &[u8])] = &[("intrinsics", INTRINSICS), ("clone", CLONE), ("cmp", CMP), ("default", DEFAULT), ("convert", CONVERT), ("ops", OPS), ("rt", RT)];
 
 /// `std::rt`: `write!`'s sink over a `fmt::Write` (contract 3.5.3, into
@@ -614,7 +614,7 @@ pub static INTRS: [Intr; 60] = {
     ]
 };
 
-#[cfg(not(feature = "board"))]
+#[cfg(not(feature = "small"))]
 pub fn intr_of(name: &[u8]) -> Option<Intr> {
     Some(match name {
         b"size_of" => Intr::SizeOf,

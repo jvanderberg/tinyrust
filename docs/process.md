@@ -269,11 +269,11 @@ The board is the real test, and it's shared and fragile.
   pool's largest free block. A compile needs about its data block plus
   200 KiB in one piece. Starting one with too little free once hung the
   whole board. Large compiles are done after a fresh boot.
-- **Smoke tests:** `harness/pack-board.sh` builds the board tree (tinyrust
-  with `std.rmeta`, `libstd.a` and `librsrt.a`), and
-  `harness/board-run.sh` (installed as `tests/board-run.sh`) with test
-  names compiles each test with tinyrust on the board, runs
-  it, and compares it with the oracle's results. The board's compile peaks
+- **Smoke tests:** the board's port in rp2350-native-linux
+  (`tinyrust-board/`) packs the board tree (tinyrust with `std.rmeta`,
+  `libstd.a` and `librsrt.a`) and a runner that, given test names,
+  compiles each test with tinyrust on the board, runs it, and compares it
+  with the oracle's results. The board's compile peaks
   come from `-Z time-passes`.
 
 ## The coordinator's job

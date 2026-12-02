@@ -3,7 +3,7 @@
 Worker P's ports (docs/m6-plan.md, M6): small idiomatic programs, written
 the way a Rust programmer would write them, each checked under rustc first
 and then under tinyrust. `run.sh [NAME...]` runs them (the harness's 32-bit
-oracle against tinyrust-host + the cross tcc) and diffs the two. It runs them
+oracle against tinyrust + the cross tcc) and diffs the two. It runs them
 the way harness/run.sh does: natively under armrun by default,
 `TINYRUST_RUNNER=docker` for qemu-arm in the container; `JOBS=N` caps the
 parallelism.

@@ -719,7 +719,7 @@ pub struct Tcx {
     pub mut_data: Vec<DataId>,
     /// G257 (`-Z build-std`): std's statics with run-time initializers,
     /// and each one's `rs.sinit.N`, run from `.init_array`.
-    #[cfg(not(feature = "board"))]
+    #[cfg(not(feature = "small"))]
     pub static_inits: Vec<(DataId, FnId)>,
 }
 

@@ -4,8 +4,8 @@
 #
 #   harness/memcheck.sh [--only NAME...]
 #
-# 1. builds the board tinyrust (build.sh --board's cargo line) and tinyrust-host,
-#    and std with tinyrust-host -Z build-std (DIR/std.rmeta, as run.sh does)
+# 1. builds the board tinyrust (harness/board-port.sh) and the host tinyrust,
+#    and std with tinyrust -Z build-std (DIR/std.rmeta, as run.sh does)
 # 2. compiles each tests/run-pass program with the board binary under
 #    `armrun -atrans8` (-Z time-passes --emit=obj): armrun emulates the
 #    board kernel's ATRANS data block (linux/drivers/rp2350/rp2350-atrans.c
@@ -41,7 +41,7 @@
 # shared NATIVE_WORK armrun is left alone. Work and logs: target/memcheck
 # (one .log per program, results in res.txt: "NAME KIB BLOCK STACK NEED HEAP
 # LINES", sorted; STACK is armrun's deepest stack use, KiB, against
-# link-arm.x's 64 KiB; LINES the source's).
+# the board port's link-arm.x: 64 KiB; LINES the source's).
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd)
 R=$(dirname "$H")
@@ -77,11 +77,11 @@ if [[ ! -x $ARMRUN ]] || ! grep -q -- -atrans "$ARMRUN"; then
 	exit 2
 fi
 
-(cd "$R" && cargo build --release --quiet --locked --target thumbv7m-none-eabi --no-default-features --features board --bin tinyrust)
-(cd "$R" && cargo build --release --quiet --bin tinyrust-host)
+"$H/board-port.sh"
+(cd "$R" && cargo build --release --quiet --bin tinyrust)
 rm -rf "$OUT"
 mkdir -p "$OUT/std"
-"$R/target/release/tinyrust-host" -Z build-std -o "$OUT/std" > /dev/null
+"$R/target/release/tinyrust" -Z build-std -o "$OUT/std" > /dev/null
 # each compile runs in OUT with the same relative paths in every checkout:
 # the paths' bytes are allocations, and their lengths moved std_btree's
 # peak by a block step (2412 -> 2600 KiB) between worktrees

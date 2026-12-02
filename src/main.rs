@@ -1,9 +1,12 @@
-//! tinyrust-host: the driver on the host, on std, for tests and the
-//! differential harness (harness/). The same driver as the board's
-//! `tinyrust` (src/driver.rs). Owner: the infra workstream.
+//! tinyrust on a host with std (macOS, Linux): the cross compiler, for
+//! development, tests and the differential harness (harness/). The same
+//! driver as the ports' (src/driver.rs). `--target NAME` picks a built-in
+//! target, `--target FILE.json` reads a rustc target spec; the default is
+//! thumbv7em-unknown-linux-musleabi.
 
 use tinyrust::driver;
 use tinyrust::sys::{Errno, FileAt, Sys, EIO};
+use tinyrust::target::{self, Target};
 use std::io::Write;
 
 struct HostSys;
@@ -107,10 +110,52 @@ impl Sys for HostSys {
     }
 }
 
+/// `--target NAME|FILE.json`: the target, and `args` without the option.
+fn target(args: &mut Vec<String>) -> Result<&'static Target<'static>, String> {
+    let mut t = None;
+    let mut i = 0;
+    while i < args.len() {
+        let v = if args[i] == "--target" {
+            if i + 1 == args.len() {
+                return Err(String::from("--target needs a target name or a target-spec JSON file"));
+            }
+            args.remove(i);
+            args.remove(i)
+        } else if let Some(v) = args[i].strip_prefix("--target=") {
+            let v = String::from(v);
+            args.remove(i);
+            v
+        } else {
+            i += 1;
+            continue;
+        };
+        t = Some(v);
+    }
+    let Some(v) = t else {
+        return Ok(&target::THUMBV7EM_UNKNOWN_LINUX_MUSLEABI);
+    };
+    if v.ends_with(".json") {
+        let text = std::fs::read_to_string(&v).map_err(|e| format!("cannot read {v}: {e}"))?;
+        let name = std::path::Path::new(&v).file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        return target::parse_json(name, &text).map_err(|e| format!("{v}: {e}"));
+    }
+    target::builtin(&v).ok_or_else(|| {
+        let names: Vec<&str> = target::BUILTIN.iter().map(|t| t.name).collect();
+        format!("unknown target `{v}` (built in: {}; or a target-spec .json file)", names.join(", "))
+    })
+}
+
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let t = match target(&mut args) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("tinyrust: error: {e}");
+            std::process::exit(driver::EXIT_USAGE);
+        }
+    };
     let args: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    let st = driver::run(&mut HostSys, &args);
+    let st = driver::run(&mut HostSys, t, &args);
     let _ = std::io::stdout().flush();
     std::process::exit(st);
 }

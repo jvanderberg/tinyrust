@@ -23,7 +23,7 @@ pub use eq::eq_fn;
 pub use ord::cmp_fn;
 pub use drop::{drop_glue, drops_to_calls};
 pub use fmt::{debug_fn, display_fn, finish_synthesized_fns, fmt_impl_fn, str_eq_fn};
-#[cfg(not(feature = "board"))]
+#[cfg(not(feature = "small"))]
 pub use fmt::build_static_inits;
 
 use alloc::vec::Vec;

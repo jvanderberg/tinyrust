@@ -6,7 +6,7 @@
 #       (default: tests/run-pass/hello_board.rs, std_iter_closures.rs,
 #       and an empty main)
 #
-# 1. build.sh --board (the board's tinyrust) and tinyrust-host -Z build-std (its
+# 1. build.sh --board (the board's tinyrust) and tinyrust -Z build-std (its
 #    std.rmeta: one build id).
 # 2. In the rp2350-native-tcc image (or on the host under armrun, -trace
 #    for -d exec: harness/runner.sh), per program: `tinyrust -Z time-passes
@@ -29,8 +29,8 @@ W=$R/target/bench-compile
 rm -rf "$W"
 mkdir -p "$W/lib" "$W/in"
 text=$("$R/build.sh" --board 2>&1 | sed -n 's/^tinyrust: text segment \([0-9]*\) bytes.*/\1/p')
-(cd "$R" && cargo build --release --quiet --bin tinyrust-host)
-"$R/target/release/tinyrust-host" -Z build-std -o "$W/lib" > /dev/null
+(cd "$R" && cargo build --release --quiet --bin tinyrust)
+"$R/target/release/tinyrust" -Z build-std -o "$W/lib" > /dev/null
 cp "$R/target/thumbv7m-none-eabi/release/tinyrust" "$W/tinyrust"
 python3 "$H/bench-compile.py" map "$NM" "$W/tinyrust" > "$W/map"
 [ $# -gt 0 ] || set -- "$R/tests/run-pass/hello_board.rs" "$R/tests/run-pass/std_iter_closures.rs" empty

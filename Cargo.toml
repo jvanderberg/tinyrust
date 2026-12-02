@@ -2,7 +2,7 @@
 name = "tinyrust"
 version = "0.6.0"
 edition = "2021"
-description = "A compiler for a subset of Rust that runs on the RP2350 under no-MMU Linux"
+description = "A small cross compiler for a subset of Rust, for 32-bit Thumb-2 Linux, small enough to run on an RP2350"
 license = "MIT"
 repository = "https://github.com/jvanderberg/tinyrust"
 readme = "README.md"
@@ -15,31 +15,26 @@ categories = ["compilers", "embedded"]
 [lib]
 path = "src/lib.rs"
 
-# the host build of the driver (tests, the differential harness); the board
-# binary (thumbv7m-none-eabi, raw syscalls) is added by the infra workstream
-[[bin]]
-name = "tinyrust-host"
-path = "src/bin/host.rs"
-
-# the board binary: an ATRANS v3 program (build.rs links it with link-arm.x).
-# build.sh: cargo build --release --target thumbv7m-none-eabi --no-default-features --features board --bin tinyrust
+# tinyrust on a host with std: the cross compiler (macOS, Linux). Ports
+# (the board's, in rp2350-native-linux) are their own crates on the library.
 [[bin]]
 name = "tinyrust"
-path = "src/bin/tinyrust/main.rs"
-required-features = ["board"]
-test = false
-bench = false
+path = "src/main.rs"
 
 [features]
 default = ["v0"]
-# selects the board binary (no_std, no_main: it builds for thumbv7m-none-eabi only)
-board = []
+# a port's lean build (the board's): leaves out building std (-Z
+# build-std), std from its embedded source, writing .rmeta files and
+# lowering v0, even when `v0` is given
+small = []
+# for a port with a small fixed stack: sys::stack_check stops with an
+# error below the link script's `__tinyrust_stack_limit` (Thumb only)
+stack-limit = []
 # lowering v0 (every local in a frame slot): `-Z regalloc=off`, the reference
 # path, and the fallback for a body the LIR doesn't take. Without it those
-# are errors ("not in this build"). Host only: the board build leaves it out
-# (2026-11-29, -24 KiB of text; no run-pass, fuzz-found, std-tests or
-# borrowck program needs the fallback), and `board` turns it off even when
-# it is given, so `--features board` alone builds the same binary.
+# are errors ("not in this build"). The board build leaves it out (-24 KiB
+# of text; no run-pass, fuzz-found, std-tests or borrowck program needs the
+# fallback).
 v0 = []
 
 [dependencies]

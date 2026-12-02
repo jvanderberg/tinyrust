@@ -1463,7 +1463,7 @@ fn closures() -> Prog {
 }
 
 /// Whether this build has lowering v0 (the `v0` feature; never the board's).
-const V0: bool = cfg!(all(feature = "v0", not(feature = "board")));
+const V0: bool = cfg!(all(feature = "v0", not(feature = "small")));
 /// The lowerings to test, as `CgOpts::regalloc`: the LIR, and v0 when built.
 const LOWERINGS: &[bool] = if V0 { &[true, false] } else { &[true] };
 

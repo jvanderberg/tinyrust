@@ -6,7 +6,7 @@
 # Each benchmark is harness/bench/NAME.rs, a compute-heavy program
 # from the run-pass corpus with its work scaled up and one line of output;
 # NAME.c, when there is one, is a C port of it for tcc.
-#   1. tinyrust: tinyrust-host --emit=obj (the LIR; TINYRUST_FLAGS adds options, e.g.
+#   1. tinyrust: tinyrust --emit=obj (the LIR; TINYRUST_FLAGS adds options, e.g.
 #      -Z regalloc=off), linked in the container as run.sh links it
 #   2. rustc (the pinned toolchain) for armv7-unknown-linux-musleabi in
 #      Thumb mode with hardware divide (+thumb-mode,+hwdiv: the board's
@@ -40,8 +40,8 @@ if [[ ${#names[@]} -eq 0 ]]; then
 fi
 
 rustup target list --installed --toolchain "$TC" | grep -qx $T || rustup target add --toolchain "$TC" $T
-(cd "$R" && cargo build --release --quiet --bin tinyrust-host)
-TINYRUST_HOST=$R/target/release/tinyrust-host
+(cd "$R" && cargo build --release --quiet --bin tinyrust)
+TINYRUST_HOST=$R/target/release/tinyrust
 
 OUT=$R/target/bench
 rm -rf "$OUT"/run-*
@@ -52,7 +52,7 @@ mkdir -p "$W/tinyrust" "$W/rustc" "$W/tcc"
 # the compiles (TINYRUST_LIB), DIR/libstd.a for the links; built with the
 # run's flags, so -Z regalloc=off lowers std's code with v0 too
 mkdir -p "$W/std"
-"$TINYRUST_HOST" $TINYRUST_FLAGS -Z build-std -o "$W/std" > /dev/null || echo "bench.sh: tinyrust-host -Z build-std failed" >&2
+"$TINYRUST_HOST" $TINYRUST_FLAGS -Z build-std -o "$W/std" > /dev/null || echo "bench.sh: tinyrust -Z build-std failed" >&2
 export TINYRUST_LIB=$W/std
 RUSTC_FLAGS="--edition 2021 --target $T -C opt-level=z -C overflow-checks=on -C panic=abort -C codegen-units=1
 	-C target-feature=+thumb-mode,+hwdiv -C debuginfo=0 -A warnings

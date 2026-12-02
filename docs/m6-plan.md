@@ -65,7 +65,7 @@ pieces directly and building on each other's stale messages.
 |---|---|---|---|
 | S (sema) | rsc6/sema | `src/sema/**`, `src/ir/build/**`, `src/syntax/**` | `closure_`, `dyn_`, `for_`, `iter_` |
 | B (borrowck) | rsc6/borrowck | `src/borrowck/**`, `tests/borrowck/**`, `harness/import-rustc-tests.py` | `bc_` |
-| C (codegen and runtime) | rsc6/codegen | `src/codegen/**`, `src/meta/**`, `runtime/**`, `src/driver.rs`, `src/bin/**`, `build.sh`, `harness/pack-board.sh`, `harness/bench*` | `cg_` |
+| C (codegen and runtime) | rsc6/codegen | `src/codegen/**`, `src/meta/**`, `runtime/**`, `src/driver.rs`, `src/main.rs`, `src/target.rs`, `build.sh`, `harness/board-port.sh`, `harness/bench*` | `cg_` |
 | L (std-lite) | rsc6/std | `std/**`, `std-tests/**` | `std_` |
 
 - Nobody else edits those files.
@@ -525,7 +525,7 @@ needs. It stays valid Rust, so the same source builds with rustc and libc.
   runtime calls use (i64 in r0:r1, and so on), and an undefined symbol in
   the object. The fn takes no part in mono or .rmeta.
 - **The driver (C):** `tinyrust prog.rs helper.c other.o -o prog` passes the extra
-  `.c` and `.o` inputs to the board's cc at link time, and tinyrust-host passes
+  `.c` and `.o` inputs to the board's cc at link time, and tinyrust passes
   them to the cross cc the same way.
 - **Tests:** run-pass `ffi_*` calls libc's own functions (`abs`, `strlen`
   over a `*const u8`, `getpid` as a value only), so the oracle needs no

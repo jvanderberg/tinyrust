@@ -159,7 +159,7 @@ impl Sema {
     /// std from the embedded source (host only: `-Z std=source`, `-Z
     /// build-std` and the tests): the prelude, the crate's root scope and
     /// std's items.
-    #[cfg(not(feature = "board"))]
+    #[cfg(not(feature = "small"))]
     fn std_from_source(&mut self, ast: &Ast, pf: &crate::syntax::ParsedFile) -> Option<ScopeId> {
         self.init_prelude();
         let root_scope = self.new_scope(None, ModId(0));
@@ -171,14 +171,14 @@ impl Sema {
     /// The board's std is always std.rmeta's (the driver's open_std names
     /// a missing RUNTIME/std.rmeta), so the embedded std's collection is
     /// not in its build.
-    #[cfg(feature = "board")]
+    #[cfg(feature = "small")]
     fn std_from_source(&mut self, _: &Ast, pf: &crate::syntax::ParsedFile) -> Option<ScopeId> {
         self.error(pf.file, Sp::default(), None, String::from("std.rmeta: not imported"));
         None
     }
 
     /// Option, Result and the primitive types, in the prelude scope.
-    #[cfg(not(feature = "board"))]
+    #[cfg(not(feature = "small"))]
     fn init_prelude(&mut self) {
         let pre = self.new_scope(None, ModId(0));
         self.prelude = pre;
@@ -217,7 +217,7 @@ impl Sema {
     /// `core`, the same module) with `fmt::{Display, Debug, Formatter,
     /// Result, Error}` and `process::exit`. Everything else under `std` is
     /// "not supported".
-    #[cfg(not(feature = "board"))]
+    #[cfg(not(feature = "small"))]
     fn init_std(&mut self, ast: &Ast) {
         let f = FileId(0);
         let sp = Sp::default();
@@ -470,7 +470,7 @@ impl Sema {
 
     /// Contract 3.5.3's io::Write and io::FmtAdapter, from scope `sc`
     /// (std::io's; a unit test's own `mod io`).
-    #[cfg(not(feature = "board"))]
+    #[cfg(not(feature = "small"))]
     fn bind_io_lang(&mut self, sc: ScopeId) {
         let (w, a) = (self.sy.intern(b"Write"), self.sy.intern(b"FmtAdapter"));
         if let (Some(Def::Trait(t)), Some(Def::Adt(ad))) = (self.lookup_in(sc, w, Ns::Type), self.lookup_in(sc, a, Ns::Type)) {
@@ -481,7 +481,7 @@ impl Sema {
 
     /// Contract 3.2.1's lang ids, from scope `sc`'s Iterator, IntoIterator
     /// and Range (std::iter's; a unit test's crate root).
-    #[cfg(not(feature = "board"))]
+    #[cfg(not(feature = "small"))]
     fn bind_iter_lang(&mut self, sc: ScopeId) {
         for (k, n, m) in [(0, &b"Iterator"[..], &b"next"[..]), (2, b"IntoIterator", b"into_iter")] {
             let n = self.sy.intern(n);

@@ -5,7 +5,7 @@
 #   harness/fuzz.sh --reduce FILE.rs
 #   harness/fuzz.sh --check FILE.rs...
 #
-# Builds tinyrust-host (release) and librsrt.a when it is missing, then runs
+# Builds tinyrust (release) and librsrt.a when it is missing, then runs
 # fuzz.py: generated programs, rustc (the oracle) against tinyrust, on the host
 # (native.sh) or in one rp2350-native-tcc container (runner.sh chooses); mismatches reduced into harness/fuzz/found/.
 set -euo pipefail
@@ -15,7 +15,7 @@ REPO=${RP2350_LINUX:-$(dirname "$R")}
 TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$R/rust-toolchain.toml")
 T=armv7-unknown-linux-musleabi
 rustup target list --installed --toolchain "$TC" | grep -qx $T || rustup target add --toolchain "$TC" $T
-(cd "$R" && cargo build --release --quiet --bin tinyrust-host)
+(cd "$R" && cargo build --release --quiet --bin tinyrust)
 . "$H/runner.sh"
 [[ $TINYRUST_RUNNER == native ]] && export RSRT=${RSRT:-$(tinyrust_rsrt "$R")}
 if [[ ! -f ${RSRT:-$R/runtime/librsrt.a} ]]; then

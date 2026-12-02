@@ -116,7 +116,7 @@ impl LazyInfos for StdInfos {
 // ----------------------------------------------------------------------
 // writing (host only: `-Z build-std`)
 
-#[cfg(not(feature = "board"))]
+#[cfg(not(feature = "small"))]
 impl Sema {
     /// The types the readers of std.rmeta (`bytes`) ask for, by the
     /// writer's id: the file imported as a crate's compile imports it, its
@@ -153,10 +153,10 @@ impl Sema {
     }
 }
 
-#[cfg(not(feature = "board"))]
+#[cfg(not(feature = "small"))]
 struct En(Vec<u8>);
 
-#[cfg(not(feature = "board"))]
+#[cfg(not(feature = "small"))]
 impl En {
     fn u(&mut self, v: u64) {
         crate::meta::leb::u(&mut self.0, v);
@@ -238,7 +238,7 @@ impl En {
     }
 }
 
-#[cfg(not(feature = "board"))]
+#[cfg(not(feature = "small"))]
 fn self_kind(k: SelfKind) -> u64 {
     match k {
         SelfKind::None => 0,
@@ -249,7 +249,7 @@ fn self_kind(k: SelfKind) -> u64 {
     }
 }
 
-#[cfg(not(feature = "board"))]
+#[cfg(not(feature = "small"))]
 impl Sema {
     /// The sema section of `std.rmeta`: this crate's tables, for a library
     /// build of std (`Options::lib`, `all_std`).
@@ -508,7 +508,7 @@ pub const LANG_IDS: usize = 40;
 impl Sema {
     /// std's ids that sema keeps by name, in the section's order: a new
     /// one goes here and in `set_lang_ids`, at the same place.
-    #[cfg(not(feature = "board"))]
+    #[cfg(not(feature = "small"))]
     pub fn lang_ids(&self) -> [Option<u32>; LANG_IDS] {
         let (a, f) = (|x: Option<AdtId>| x.map(|a| a.0), |x: Option<FnId>| x.map(|f| f.0));
         let [o0, o1, o2, o3, ..] = self.ops_traits;

@@ -161,8 +161,8 @@ def main(argv):
     tc = toolchain()
     # The debug build: its IR validation turns a sema bug into a crash
     # (listed), not a test.
-    subprocess.run(["cargo", "build", "--quiet", "--bin", "tinyrust-host"], cwd=R, check=True)
-    tinyrust = os.path.join(R, "target", "debug", "tinyrust-host")
+    subprocess.run(["cargo", "build", "--quiet", "--bin", "tinyrust"], cwd=R, check=True)
+    tinyrust = os.path.join(R, "target", "debug", "tinyrust")
     # std as run.sh builds it (docs/m5-rmeta.md): tinyrust reads
     # TINYRUST_LIB/std.rmeta, or fails every test.
     lib = os.path.join(R, "target", "rustc-import", "std")

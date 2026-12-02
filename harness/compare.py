@@ -16,7 +16,7 @@ corpus directory. What is compared is the operating outcome, not bytes:
 
 run-pass: each TESTS/NAME.rs has NAME.stdout and NAME.outcome, the oracle's
 results (written by --bless). The oracle's fresh run must still agree with
-them (a toolchain change shows up here), and the candidate's run (tinyrust-host,
+them (a toolchain change shows up here), and the candidate's run (tinyrust,
 linked by the cross tcc) is compared with them. A test with `//@ max-text:
 BYTES` fails if the text of tinyrust's object (its executable sections) is
 larger; `//@ max-text-v0: BYTES` is the bound under -Z regalloc=off (in
@@ -24,7 +24,7 @@ TINYRUST_FLAGS, as run.sh passes it), the default's otherwise.
 
 borrowck: each TESTS/NAME.rs says `//@ expect: accept` or
 `//@ expect: E0502` (codes separated by commas). The oracle (rustc
---emit=metadata) must agree; the candidate (tinyrust-host --emit=metadata) is
+--emit=metadata) must agree; the candidate (tinyrust --emit=metadata) is
 compared with it. A false reject (the oracle accepts, the candidate
 rejects) is the error that blocks (plan 8); a missed error is counted.
 A test with `//@ known: OWNER: REASON` is a known bug: a difference is

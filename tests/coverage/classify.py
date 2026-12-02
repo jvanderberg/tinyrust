@@ -15,7 +15,7 @@ them), PROBES is tests/coverage. Each probe gets one class:
               "not supported" path, or a method, trait impl or item of a
               std type that isn't there)
   design      tinyrust rejects it, and the probe says `//@ by-design:`
-  crash       tinyrust-host crashed or hung, the link failed, or the program
+  crash       tinyrust crashed or hung, the link failed, or the program
               died by a signal, a timeout or a runner error (armrun's
               125) where the oracle didn't
   probe-error the oracle didn't build or run (a bug in the probe)
@@ -125,7 +125,7 @@ def classify(work, pdir, pid):
         if ccs not in ("1",) or "panicked at" in cerr or "internal compiler error" in cerr:
             why = "hang" if ccs == "142" else "status %s" % ccs
             m = re.search(r"panicked at ([^\n]*)\n?([^\n]*)", cerr)
-            return "crash", "tinyrust-host %s%s" % (why, ": panicked at " + m.group(1) + " " + m.group(2) if m else ": " + err)
+            return "crash", "tinyrust %s%s" % (why, ": panicked at " + m.group(1) + " " + m.group(2) if m else ": " + err)
         if design:
             return "design", "%s: %s" % (design.group(1).strip(), err)
         return ("reject-l" if is_std_gap(err, src) else "reject-c"), err

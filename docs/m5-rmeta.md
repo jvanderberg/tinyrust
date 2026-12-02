@@ -10,7 +10,7 @@ check, and a text estimate.
 
 Today std-lite is Rust source embedded in tinyrust (`sema/stdsrc.rs`, 9 files),
 parsed and collected on every compile. After step 6 it is built once, on
-the host, by `tinyrust-host` into two files:
+the host, by `tinyrust` into two files:
 
 - **`std.rmeta`**: the existing format (`meta/rmeta.rs`: strings, files,
   types, ADTs, fns, data, lang items, sema's trait and impl tables, the
@@ -44,7 +44,7 @@ They go in the directory `librsrt.a` already comes from: `runtime_dir`
 The directory is resolved once per compile. A missing `std.rmeta` is an
 error that names the path it looked at ("no std: DIR/std.rmeta"), not a
 silent fallback, so a stray build can't use a different std from the one
-it links. `pack-board.sh` and the SD extras install copy `std.rmeta` and
+it links. The board's packaging and the SD extras install copy `std.rmeta` and
 `libstd.a` with `tinyrust` and `librsrt.a`, made from the same tree.
 
 ## 3. The format version, and the header
@@ -153,20 +153,20 @@ Today every symbol is local to one object (`rs.NAME`, `rs.drop.N`,
 
 ## 6. The build, and the host
 
-- `tinyrust-host -Z build-std -o DIR` compiles the std that tinyrust embeds today
+- `tinyrust -Z build-std -o DIR` compiles the std that tinyrust embeds today
   (`STD_FILES`: `std/NAME.rs` is `std::NAME`, and `std/host/` is
   never read), with an empty root crate and sema's `Options::lib` and
-  `all_std`, and writes `DIR/std.rmeta` and `DIR/libstd.a`. tinyrust-host
+  `all_std`, and writes `DIR/std.rmeta` and `DIR/libstd.a`. tinyrust
   writes the archive itself, with the symbol index tcc needs
-  (`codegen::elf::archive`), so the build has no `ar` step. `build.sh
-  --board` and `pack-board.sh` run it, and so does the harness before its
+  (`codegen::elf::archive`), so the build has no `ar` step. The board's
+  packaging runs it, and so does the harness before its
   first compile (`TINYRUST_LIB` points at the result).
 - **The reader:** `meta::StdLib` (`open` checks the format, the std flag
   and the build id; `import`; `sema`; `body(f)` by the crate's fn id).
   `std.rmeta` is read whole (45 KiB today) through `Sys::read_file`; a
   `pread` in `Sys` waits until its size or the heap peak says so.
 - **The host takes the same path,** so run-pass exercises the board's
-  std: tinyrust-host reads `std.rmeta` and links `libstd.a`. Embedded source
+  std: tinyrust reads `std.rmeta` and links `libstd.a`. Embedded source
   stays for one step as `-Z std=source`, to bisect, and is then removed
   (−20 KiB of board text: section 8).
 - **The writer** (`RmetaWriter`) is host-only until library crates are

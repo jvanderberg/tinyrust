@@ -66,20 +66,20 @@ use alloc::vec::Vec;
 use crate::codegen::elf::{Bind, Obj, Sec};
 use crate::codegen::layout::{Class, Layouts, NicheEnc};
 use crate::codegen::regalloc::{stmt_events, successors, term_events, Ev};
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 use crate::codegen::thumb::asm::{Asm, Label};
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 use crate::codegen::thumb::enc::{self, Addr, Dp, Ext, Mem, Mull, Test};
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 use crate::codegen::thumb::frame::Frame;
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 use crate::codegen::thumb::{Cond, Flags, Op2, Reg};
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 use crate::codegen::thumb::{Shift, ShiftKind};
 use crate::codegen::Sym;
 use crate::diag::FileId;
 use crate::ir::*;
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 use crate::syntax::ast::Sp;
 use crate::ty::{DataDef, DataId, DataVal, FloatTy, FnId, FnKind, IntTy, TyId, TyKind, Tcx};
 
@@ -90,21 +90,21 @@ mod lir;
 type R<T> = Result<T, String>;
 
 // lowering v0's registers
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 const R0: Reg = Reg::R0;
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 const R1: Reg = Reg::R1;
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 const R2: Reg = Reg::R2;
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 const R3: Reg = Reg::R3;
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 const R12: Reg = Reg::R12;
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 const LR: Reg = Reg::LR;
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 const SP: Reg = Reg::SP;
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 const ANY: Flags = Flags::Any;
 
 /// Copies of more bytes than this call memcpy.
@@ -247,12 +247,12 @@ impl<'t> Cx<'t> {
             DataDef::Static { ty, val } => {
                 // the symbol first: a value may refer back to it (a
                 // library's are global: a program refers to them, above)
-                #[cfg(not(feature = "board"))]
+                #[cfg(not(feature = "small"))]
                 let s = match self.obj.keep_calls {
                     true => self.obj.declare(static_name(i).as_bytes(), Bind::Global),
                     false => self.obj.declare(b"", Bind::Local),
                 };
-                #[cfg(feature = "board")]
+                #[cfg(feature = "small")]
                 let s = self.obj.declare(b"", Bind::Local);
                 self.data[i] = s;
                 let l = self.lay.of(self.tcx, ty);
@@ -269,7 +269,7 @@ impl<'t> Cx<'t> {
                 }
                 // G257: its run-time initializer's `.init_array` entry, in
                 // its archive member: a word after it refers to the entry
-                #[cfg(not(feature = "board"))]
+                #[cfg(not(feature = "small"))]
                 if let Some(&(_, f)) = self.tcx.static_inits.iter().find(|x| x.0 .0 as usize == i) {
                     let e = self.obj.declare(b"", Bind::Local);
                     self.obj.put_ptr(sec, e, 0);
@@ -515,7 +515,7 @@ impl<'t> Cx<'t> {
     /// The (params, ret, extern) of a call: a virtual one's are its
     /// operands' and its destination's (contract 3.4.6), the receiver as
     /// its data word, a thin pointer.
-    #[cfg(all(feature = "v0", not(feature = "board")))]
+    #[cfg(all(feature = "v0", not(feature = "small")))]
     fn call_sig(&mut self, body: &Body, c: &Callee, args: &[Operand], dest: &Place) -> R<(Vec<TyId>, TyId, bool)> {
         if !matches!(c, Callee::Virtual(..)) {
             let (p, r, e, _) = self.sig(body, c)?;
@@ -734,14 +734,14 @@ fn place_ty(cx: &mut Cx, body: &Body, p: &Place) -> R<TyId> {
 
 /// How an overflow is reported: a branch to a cold block, or the flag
 /// materialized in r3.
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 #[derive(Clone, Copy)]
 enum Ovf {
     Branch(Label),
     Flag,
 }
 
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 enum ColdKind {
     /// r0 = index, r1 = len already
     Bounds,
@@ -750,7 +750,7 @@ enum ColdKind {
     Overflow(u32),
 }
 
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 struct Cold {
     label: Label,
     kind: ColdKind,
@@ -758,7 +758,7 @@ struct Cold {
 }
 
 /// One function being lowered.
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 struct Fx<'c, 't> {
     cx: &'c mut Cx<'t>,
     body: &'c Body,
@@ -784,7 +784,7 @@ struct Fx<'c, 't> {
 }
 
 /// A constant's value in words.
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 enum CVal {
     None,
     Words(u32, u32),
@@ -816,7 +816,7 @@ fn ovf_kind(op: BinOp) -> u32 {
     }
 }
 
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 fn reg(n: u8) -> Reg {
     Reg(n)
 }
@@ -834,7 +834,7 @@ fn plain_local(op: &Operand) -> Option<Local> {
 }
 
 /// The operand's second register, or a junk one when it has none.
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 fn hi_or(locs: &[WLoc], w: usize) -> Reg {
     match locs.get(w) {
         Some(WLoc::Reg(r)) => reg(*r),
@@ -842,7 +842,7 @@ fn hi_or(locs: &[WLoc], w: usize) -> Reg {
     }
 }
 
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 impl<'c, 't> Fx<'c, 't> {
     // ------------------------------------------------------------------
     // memory helpers
@@ -2704,7 +2704,7 @@ fn use_counts(body: &Body) -> Vec<u32> {
 /// B's only predecessor this block and B starting `z = t.0`, t used
 /// nowhere else, becomes `z = CheckedOp(a, b); assert -> B` (B without
 /// its first statement). The flags: which blocks were rewritten.
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 fn forward_checked(body: &mut Body, uses: &[u32]) -> Vec<bool> {
     let plan = forward_plan(body, uses);
     for (i, f) in plan.iter().enumerate() {
@@ -2883,7 +2883,7 @@ fn hoist_plan(cx: &mut Cx, body: &Body) -> Vec<(Const, u32)> {
 }
 
 /// Lower one body to code (lowering v0).
-#[cfg(all(feature = "v0", not(feature = "board")))]
+#[cfg(all(feature = "v0", not(feature = "small")))]
 fn lower_body(cx: &mut Cx, body: &Body) -> R<crate::codegen::thumb::asm::Code> {
     let mut body = body.clone();
     let uses0 = use_counts(&body);
@@ -2998,7 +2998,7 @@ impl Default for CgOpts {
 /// Lower one body through the LIR: None when it isn't handled yet.
 /// Lowering v0 is left out of this build (no `v0` feature): what would
 /// use it (`-Z regalloc=off`, a body the LIR doesn't take) is an error.
-#[cfg(not(all(feature = "v0", not(feature = "board"))))]
+#[cfg(not(all(feature = "v0", not(feature = "small"))))]
 fn lower_body(_: &mut Cx, _: &Body) -> R<crate::codegen::thumb::asm::Code> {
     Err(err("lowering v0 (-Z regalloc=off) is not in this build"))
 }
@@ -3069,7 +3069,7 @@ impl Session {
             stats: Stats::default(),
         };
         // a library's calls stay relocations, for Obj::split
-        #[cfg(not(feature = "board"))]
+        #[cfg(not(feature = "small"))]
         {
             s.obj.keep_calls = opts.lib;
         }
@@ -3165,7 +3165,7 @@ impl Session {
     /// Check that every local function has a body, add the helpers the
     /// code uses, and write the object.
     pub fn finish(self, tcx: &mut Tcx) -> Result<(Vec<u8>, Stats), String> {
-        #[cfg(not(feature = "board"))]
+        #[cfg(not(feature = "small"))]
         if self.opts.lib {
             return self.finish_lib(tcx);
         }
@@ -3181,7 +3181,7 @@ impl Session {
         self.close(tcx)
     }
 
-    #[cfg(not(feature = "board"))]
+    #[cfg(not(feature = "small"))]
     fn finish_lib(self, tcx: &mut Tcx) -> Result<(Vec<u8>, Stats), String> {
         let (obj, stats) = self.close(tcx)?;
         Ok((crate::codegen::elf::archive(&obj.split(crate::meta::STD_ID_SYMBOL)), stats))
@@ -3209,7 +3209,7 @@ impl Session {
                 cx.obj.set_bind(s, Bind::Global);
             }
         }
-        #[cfg(not(feature = "board"))]
+        #[cfg(not(feature = "small"))]
         if self.opts.lib {
             let id = crate::meta::STD_ID_SYMBOL;
             for (i, &d) in self.defined.iter().enumerate() {

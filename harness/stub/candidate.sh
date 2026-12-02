@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A stand-in for tinyrust-host, to test the harness's candidate path before tinyrust
+# A stand-in for tinyrust, to test the harness's candidate path before tinyrust
 # can compile: run.sh with CANDIDATE=harness/stub/candidate.sh. It takes
 # tinyrust's arguments (--emit=obj -o OUT.o SRC.rs). For a SRC with a C twin
 # here (NAME.c) it compiles the twin to an ARMv7-M object with
