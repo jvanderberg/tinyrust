@@ -1,9 +1,7 @@
 # tinyrust M6: codegen as its own phase (item C-P1)
 
-C, 2026-11-30, at rsc6/codegen b229774d: T1-free, C5, lazy impls and lazy
-scopes in; 64 KiB stack. The question was whether codegen should run as a
-separate process, so that programs whose peak is in codegen (many_blocks was
-the example) fit the user's 2.5 MB ceiling. Short answer:
+This note examines whether running codegen in a separate process reduces
+peak memory on the RP2350 port. The port budgets 2.5 MiB for small programs.
 
 - **many_blocks doesn't peak in codegen.** It peaks in the IR builder, with
   one 2,000-block fn. No phase split helps it (section 3).

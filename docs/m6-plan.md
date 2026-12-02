@@ -4,10 +4,8 @@ M6 is Tier 2b (plan section 9): closures (Fn, FnMut, FnOnce, captures and
 their borrow checking), `dyn Trait` and `Box<dyn Trait>`, HashMap,
 `Iterator`, and `for` over iterators.
 
-The base is plan commit 5d7cc70: M5 complete, with G's closures contract merged on top.
-- every gate is green;
-- board text is 554,020 B (541 KiB of 768). M5 alone was 549,800 B; the closures contract's borrowck and ty.rs arms add 4.2 KB;
-- budgets in section 4 count from 554,020 B.
+Section 4 measures compiler text against the RP2350 port's 768 KiB budget,
+using 554,020 bytes as the baseline.
 
 This note is the coordinator's. Workers read it before they start, and only
 the coordinator changes it.

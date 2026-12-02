@@ -10,7 +10,13 @@ ones never return.
 The target is the operating outcome of a rustc 1.97 build: the same
 stdout, the same panic location and status, stderr in rustc's layout.
 
-## Build
+## Host harness build
+
+After `harness/native-setup.sh`, run `sh runtime/build.sh native` from the
+repository root. It uses `arm-none-eabi-gcc` and the harness sysroot to
+produce `runtime/build-native/librsrt.a`.
+
+## RP2350 port build
 
 ```sh
 # in rp2350-native-tcc: atrans-gcc -Os (shipped) and the board's tcc
@@ -45,7 +51,7 @@ Objects are split so that a program pulls in only what it uses (tcc does
 not garbage-collect sections). A program that only prints literals links
 `io.o`, `panic.o`, `main.o` and `exit.o`.
 
-## Tests
+## RP2350 runtime tests
 
 ```sh
 ROOT=/work/rsc-spike/root tcc/run-host.sh bash /native/tinyrust/runtime/tests/run.sh
@@ -75,7 +81,7 @@ type × value × spec) and `casts`.
 | `casts` | float-to-int `as` for 53 f64 and 41 f32 values into 8 types |
 | `hello` | the minimal program, for its size |
 
-## What rustc 1.97 does that the brief didn't say
+## Observable rustc behavior
 
 - The panic header starts with a blank line and carries the thread id:
   `\nthread 'main' (PID) panicked at FILE:LINE:COL:`. The runtime prints
