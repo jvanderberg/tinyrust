@@ -1,17 +1,6 @@
 # tinyrust
 
-tinyrust is a small cross compiler for a subset of Rust. It emits 32-bit, little-endian Thumb-2 code for static musl Linux with a soft-float ABI. You can run the compiler on a macOS or Linux development host, or on the machine it targets. The compiler is written in `no_std` Rust with `alloc`. Its scope excludes 64-bit and macOS targets.
-
-On a development host, select a target by triple (`--target NAME`) or supply a rustc target-spec file (`--target FILE.json`). The target supplies the compiler's target `cfg` values and linker settings. The default, `thumbv7em-unknown-linux-musleabi`, is tinyrust's built-in target. Its name is the LLVM triple. rustc has no built-in target with that name.
-
-Design goals:
-
-- **rustc is the authority.** rustc decides what valid Rust means. For the Rust that tinyrust accepts, the goal is the same behaviour as a rustc build: which programs compile, what they print, how they exit and where they panic. The output doesn't have to match rustc's in every detail. Anything outside the subset can still be built with rustc on a host.
-- **Fit small machines.** Keep the compiler executable small and limit peak memory while compiling.
-- **Safe by default.** Overflow checks are on (`-C overflow-checks=off` turns them off). The default edition is 2021, and `--edition 2024` is accepted.
-- **Reuse existing tools.** tinyrust writes ELF objects and invokes an external linker according to the target's linker flavor. It supports a C compiler driver (`cc` by default), `ld.lld` and `rust-lld`.
-
-[Compiler design and decisions](docs/rust-compiler-plan.md)
+tinyrust compiles a subset of Rust for 32-bit machines. The compiler is small enough to run on an embedded system, where you can compile, link, and run a program locally. You can also cross-compile from macOS or Linux. The compiler itself is written in `no_std` Rust with `alloc`.
 
 ## What you can write
 
@@ -22,6 +11,21 @@ Design goals:
 **Limits.** User-defined `macro_rules!` macros, `i128`/`u128`, and async Rust are outside the subset. Built-in macros such as `println!` work. The standard library API is partial. Thread support is in progress. The coverage audit records individual programs and their outcomes, and the language plan describes the supported forms of features such as closures and iterators. [Coverage audit](docs/coverage.md) · [Language details](docs/m6-plan.md)
 
 Some accepted programs differ from rustc. For example, a caller can see the concrete type returned by `-> impl Trait`, iterating an array by value allocates, and panic columns can differ after wide characters. Trait upcasting and by-value calls on trait objects are unsupported. [Known differences from rustc](CONTRIBUTING.md#known-differences-from-rustc-accepted)
+
+## Design goals
+
+- **rustc is the authority.** rustc decides what valid Rust means. For the Rust that tinyrust accepts, the goal is the same behaviour as a rustc build: which programs compile, what they print, how they exit and where they panic. The output doesn't have to match rustc's in every detail. Anything outside the subset can still be built with rustc on a host.
+- **Fit small machines.** Keep the compiler executable small and limit peak memory while compiling.
+- **Safe by default.** Overflow checks are on (`-C overflow-checks=off` turns them off). The default edition is 2021, and `--edition 2024` is accepted.
+- **Reuse existing tools.** tinyrust writes ELF objects and invokes an external linker according to the target's linker flavor. It supports a C compiler driver (`cc` by default), `ld.lld` and `rust-lld`.
+
+[Compiler design and decisions](docs/rust-compiler-plan.md)
+
+## Code generation targets
+
+Thumb-2 is the first implemented backend. It emits little-endian Arm code with a soft-float ABI for statically linked musl Linux programs.
+
+On a development host, select a target by triple (`--target NAME`) or supply a rustc target-spec file (`--target FILE.json`). The target supplies the compiler's target `cfg` values and linker settings. The default, `thumbv7em-unknown-linux-musleabi`, is tinyrust's built-in target. Its name is the LLVM triple. rustc has no built-in target with that name.
 
 ## Build and use
 

@@ -1,9 +1,11 @@
 # tinyrust compiler design
 
-tinyrust compiles a subset of Rust to 32-bit Thumb-2 code for static musl
-Linux. It can run on a development host or on its target. rustc defines the
+tinyrust compiles a subset of Rust for 32-bit machines. It checks types,
+moves, and borrows and generates native code. The compiler can run on a
+development host or directly on an embedded system. rustc defines the
 language behavior for the supported subset.
 
+The first backend generates Thumb-2 code for static musl Linux.
 The hardware measurements, SD card layout and ATRANS examples in this plan
 refer to the RP2350 port. On that board, TinyCC links the generated objects.
 
