@@ -24,7 +24,7 @@
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd)
 R=$(dirname "$H")
-REPO=$(dirname "$R")
+REPO=${RP2350_LINUX:-$(dirname "$R")}
 run= host=root@rp2350.local
 if [[ ${1:-} == --run ]]; then run=1; [[ -n ${2:-} ]] && host=$2; fi
 CASES="hello dbg casts panics"

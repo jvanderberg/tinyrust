@@ -3,7 +3,7 @@
 How the compiler is laid out, the interfaces between its parts, the
 conventions it follows, and where it differs from rustc on purpose. For an
 overview, see [README.md](README.md). The design and its decisions are in
-[docs/rust-compiler-plan.md](../docs/rust-compiler-plan.md).
+[docs/rust-compiler-plan.md](docs/rust-compiler-plan.md).
 
 ```sh
 cd rsc
@@ -38,7 +38,7 @@ The differential suites, fuzzer and memory check are described in
 | What | Where |
 |---|---|
 | Runtime and std | `std.rmeta`, `libstd.a` and `librsrt.a`, all from one directory: `RSC_LIB/` if `RSC_LIB` is set. Otherwise, for `PREFIX/bin/rsc`, `PREFIX/lib/rsc/` (`/usr/bin/rsc` → `/usr/lib/rsc/`); for `rsc` anywhere else, `lib/` beside it (`/mnt/sd/extras/rsc/lib/`). Without its own path, `/mnt/sd/extras/rsc/lib/`. |
-| std | `LIB/std.rmeta`, read at every compile. It's an error if it is missing or from another rsc build. `rsc-host -Z build-std -o LIB` makes it and `libstd.a`; `-Z std=source` uses the std embedded in `rsc-host` instead ([docs/rsc-m5-rmeta.md](../docs/rsc-m5-rmeta.md)). |
+| std | `LIB/std.rmeta`, read at every compile. It's an error if it is missing or from another rsc build. `rsc-host -Z build-std -o LIB` makes it and `libstd.a`; `-Z std=source` uses the std embedded in `rsc-host` instead ([docs/rsc-m5-rmeta.md](docs/rsc-m5-rmeta.md)). |
 | Linker | `/usr/bin/cc` (tcc), or `RSC_CC`: `cc -o OUT OBJ LIB/libstd.a LIB/librsrt.a [-g]` |
 | Scratch (the object before linking) | `RSC_TMP`; then `/mnt/sd/.rsc-tmp` (created) when `/mnt/sd` is mounted; then the output's directory. Never `/tmp` (a 512 KiB RAM tmpfs). |
 | Big links | `TCC_LINK_SCRATCH` is set to the scratch directory when the object is over 256 KiB |
@@ -59,7 +59,7 @@ into each run's `std/`.
   borrowck checks it once (with opaque `Param`s; `FnDef.copy_params` says
   which are `Copy`). sema then makes instances: concrete FnDefs with
   `instance_of`, substituted copies of the generic body, which skip
-  borrowck. Design: [docs/rsc-m5-sema.md](../docs/rsc-m5-sema.md).
+  borrowck. Design: [docs/rsc-m5-sema.md](docs/rsc-m5-sema.md).
 - **Drops.** Drop elaboration is an IR rewrite (`borrowck::elaborate`, run
   after `check_body`, before a body is stored or lowered). Drop glue is IR
   that sema synthesizes, and codegen lowers a `Drop` as a call to the

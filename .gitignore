@@ -1,0 +1,6 @@
+target/
+__pycache__/
+*.log
+.DS_Store
+*.swp
+*~

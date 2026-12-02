@@ -11,8 +11,8 @@
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd)
 R=$(dirname "$H")
-REPO=$(dirname "$R")
-TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$REPO/rust-toolchain.toml")
+REPO=${RP2350_LINUX:-$(dirname "$R")}
+TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$R/rust-toolchain.toml")
 T=armv7-unknown-linux-musleabi
 rustup target list --installed --toolchain "$TC" | grep -qx $T || rustup target add --toolchain "$TC" $T
 (cd "$R" && cargo build --release --quiet --bin rsc-host)

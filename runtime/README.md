@@ -2,7 +2,7 @@
 
 The C library that programs compiled by `rsc` link against: panics,
 stdout/stderr, formatting, allocation, the process entry and float-to-int
-casts. Plan section 7 ([docs/rust-compiler-plan.md](../../docs/rust-compiler-plan.md)).
+casts. Plan section 7 ([docs/rust-compiler-plan.md](../docs/rust-compiler-plan.md)).
 [`rsrt.h`](rsrt.h) is the ABI contract with the code generator: every
 symbol, its arguments and registers under AAPCS soft-float, and which
 ones never return.

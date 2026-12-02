@@ -11,7 +11,7 @@ Design goals:
 - **Safe by default.** Overflow checks are on (`-C overflow-checks=off` turns them off). The default edition is 2021, and `--edition 2024` is accepted.
 - **Reuse the board's toolchain.** rsc writes ELF objects and links them with the board's TinyCC `cc`. It has no linker of its own.
 
-[Compiler design and decisions](../docs/rust-compiler-plan.md)
+[Compiler design and decisions](docs/rust-compiler-plan.md)
 
 ## What you can write
 
@@ -19,7 +19,7 @@ Design goals:
 - **Library.** The bundled Rust library, std-lite, provides familiar types including `Vec`, `String`, `Box`, `Rc`, `RefCell`, `Option`, `Result`, `HashMap`, and `HashSet`. It includes formatting, file I/O, and Unix path operations using `Path` and `PathBuf`. [Library source](std/)
 - **Systems code.** Unsized newtypes such as `Path` work. Programs can call C functions and pass pointers to `#[repr(C)]` structs, for example to give libc a buffer with the layout it expects. [Unsized newtype example](tests/run-pass/unsized_newtype.rs) · [C layout example](tests/run-pass/repr_c_ffi.rs)
 
-**Limits.** User-defined `macro_rules!` macros, `i128`/`u128`, and async Rust are outside the subset. Built-in macros such as `println!` work. The standard library API is partial. Thread support is in progress. The coverage audit records individual programs and their outcomes, and the language plan describes the supported forms of features such as closures and iterators. [Coverage audit](../docs/rsc-coverage.md) · [Language details](../docs/rsc-m6-plan.md)
+**Limits.** User-defined `macro_rules!` macros, `i128`/`u128`, and async Rust are outside the subset. Built-in macros such as `println!` work. The standard library API is partial. Thread support is in progress. The coverage audit records individual programs and their outcomes, and the language plan describes the supported forms of features such as closures and iterators. [Coverage audit](docs/rsc-coverage.md) · [Language details](docs/rsc-m6-plan.md)
 
 Some accepted programs differ from rustc. For example, a caller can see the concrete type returned by `-> impl Trait`, iterating an array by value allocates, and panic columns can differ after wide characters. Trait upcasting and by-value calls on trait objects are unsupported. [Known differences from rustc](CONTRIBUTING.md#known-differences-from-rustc-accepted)
 
@@ -54,7 +54,7 @@ From a writable directory on the board, compile and run the packaged example:
 
 The compiler processes function bodies individually so it can release their IR as it goes. The memory test budgets **2.5 MiB (2,560 KiB) peak** for compiling a small run-pass program of **200 source lines or fewer** to an object. It measures the board compiler under emulation and reports larger programs separately. [Memory test and measurement method](harness/memcheck.sh)
 
-Larger programs compile too, given the memory. [mc-rs](../extras/rust/mc), a roughly 6,700-line Rust file manager in the style of Midnight Commander, builds on the board in 36.7 seconds at a 3,108 KiB peak. rsc compiles a user crate as a whole, so a large program needs a free memory block of about that size.
+Larger programs compile too, given the memory. [mc-rs](https://github.com/jvanderberg/rp2350-native-linux/tree/main/extras/rust/mc), a roughly 6,700-line Rust file manager in the style of Midnight Commander, builds on the board in 36.7 seconds at a 3,108 KiB peak. rsc compiles a user crate as a whole, so a large program needs a free memory block of about that size.
 
 ## Testing
 
@@ -74,4 +74,4 @@ The fuzzer generates programs and minimizes differences from rustc. The coverage
 
 The contributor guide covers the source layout, interfaces between the passes, install layout, conventions, and known differences from rustc. [CONTRIBUTING.md](CONTRIBUTING.md)
 
-rsc is built by a team of AI agents with a shared backlog, a merge queue and rustc as the oracle. [How rsc is built](../docs/rsc-process.md)
+rsc is built by a team of AI agents with a shared backlog, a merge queue and rustc as the oracle. [How rsc is built](docs/rsc-process.md)

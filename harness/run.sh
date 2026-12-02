@@ -40,9 +40,9 @@
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd)
 R=$(dirname "$H")
-REPO=$(dirname "$R")
+REPO=${RP2350_LINUX:-$(dirname "$R")}
 OUT=$R/target/harness
-TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$REPO/rust-toolchain.toml")
+TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$R/rust-toolchain.toml")
 T=armv7-unknown-linux-musleabi
 JOBS=${JOBS:-$( (sysctl -n hw.ncpu || nproc) 2>/dev/null || echo 4)}
 . "$H/runner.sh"

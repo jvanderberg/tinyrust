@@ -21,7 +21,7 @@ set -euo pipefail
 if [ "${1:-}" != inner ] && [ "${1:-}" != inner-native ]; then
 	here=$(cd "$(dirname "$0")" && pwd)
 	rsc=$(dirname "$here")
-	repo=$(dirname "$rsc")
+	repo=${RP2350_LINUX:-$(dirname "$rsc")}
 	out=$rsc/target/rsc-lower
 	rm -rf "$out"
 	mkdir -p "$out"
@@ -29,7 +29,7 @@ if [ "${1:-}" != inner ] && [ "${1:-}" != inner-native ]; then
 	. "$here/runner.sh"
 	RSRT=${RSRT:-$(rsc_rsrt "$rsc")}
 	if [ "$RSC_RUNNER" = native ]; then
-		export RSRT N=$repo
+		export RSRT N=$repo TR=$rsc
 		exec bash "$0" inner-native
 	fi
 	export ROOT=${ROOT:-/work/rsc-spike/root}
@@ -49,7 +49,7 @@ else	# in the container: the board's tcc under qemu-arm
 	Q="qemu-arm -L $R"
 	RUN="timeout 10 $Q"
 	TCC="$Q $R/usr/bin/tcc"
-	N=/native
+	N=/native TR=/native/rsc
 	W=$(mktemp -d /work/rsc-lower-link.XXXXXX)
 fi
 trap 'rm -rf "$W"' EXIT
@@ -57,7 +57,7 @@ rm -rf $W
 mkdir -p $W
 cd $W
 fail=0
-for o in $N/rsc/target/rsc-lower/*.o; do
+for o in $TR/target/rsc-lower/*.o; do
 	n=$(basename "$o" .o)
 	d=${o%.o}
 	if ! $TCC -o "$n" "$o" "$RSRT" 2> "$n.lerr"; then
@@ -82,13 +82,13 @@ for o in $N/rsc/target/rsc-lower/*.o; do
 	fi
 done
 echo "text bytes: v0 -> lir"
-for o in $N/rsc/target/rsc-lower/*-ra0.o; do
+for o in $TR/target/rsc-lower/*-ra0.o; do
 	n=$(basename "$o" -ra0.o)
 	a=$(arm-none-eabi-size -A "$o" | awk '$1 == ".text" { print $2 }')
 	b=$(arm-none-eabi-size -A "${o%-ra0.o}.o" | awk '$1 == ".text" { print $2 }')
 	echo "  $n: $a -> $b ($(( (b - a) * 100 / a ))%)"
 done
-$TCC -g -o hello-g $N/rsc/target/rsc-lower/hello.o "$RSRT"
+$TCC -g -o hello-g $TR/target/rsc-lower/hello.o "$RSRT"
 OBJDUMP=arm-none-eabi-objdump READELF=arm-none-eabi-readelf python3 $N/atrans/check-atrans.py hello-g
 [ $fail = 0 ] && echo "lower link test: PASS"
 exit $fail

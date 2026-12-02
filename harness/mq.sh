@@ -22,7 +22,7 @@
 # in the container first (runtime/build.sh gcc), as pack-board needs.
 set -uo pipefail
 Q=${RSC_QUEUE:-$HOME/.cache/rsc-queue}
-PLAN=${RSC_PLAN:-t3/rust-subset-compiler-plan}
+PLAN=${RSC_PLAN:-main}
 H=$(cd "$(dirname "$0")" && pwd)
 REPO=$(git -C "$H" rev-parse --show-toplevel)
 WT=$Q/wt
@@ -95,12 +95,12 @@ head=$(git rev-parse HEAD)
 
 # the board's runtime (git ignores librsrt.a): built in the container when
 # the worktree has none or a runtime source is newer, as pack-board checks
-R=$WT/rsc/runtime
+R=$WT/runtime
 if [ ! -f "$R/librsrt.a" ] || [ -n "$(find "$R" -maxdepth 1 \( -name '*.c' -o -name '*.h' -o -name build.sh \) -newer "$R/librsrt.a")" ]; then
-	(cd "$WT" && timeout 900 tcc/run-host.sh sh /native/rsc/runtime/build.sh gcc) > "$Q/runtime.log" 2>&1 || echo "mq.sh: the librsrt.a rebuild failed (runtime.log)" >&2
+	(timeout 900 docker run --rm -v "$WT:/native/rsc" -v "${WORK_VOLUME:-rp2350-native-work}:/work" rp2350-native-tcc sh /native/rsc/runtime/build.sh gcc) > "$Q/runtime.log" 2>&1 || echo "mq.sh: the librsrt.a rebuild failed (runtime.log)" >&2
 fi
 
-"$WT/rsc/harness/gate.sh" full > "$Q/gate.txt" 2>&1
+"$WT/harness/gate.sh" full > "$Q/gate.txt" 2>&1
 st=$?
 {
 	echo "## Round $stamp: $([ $st = 0 ] && echo PASS || echo FAIL)"

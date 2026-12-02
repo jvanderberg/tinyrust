@@ -11,7 +11,7 @@ subset can't (the `claude-remote/` route: `no_std`, `thumbv7m-none-eabi`,
 
 Facts checked against the repository or by a spike carry a source. Anything
 marked **(unverified)** is an estimate or recalled, not measured. The spikes
-are in [`spikes/rsc-backend/`](../spikes/rsc-backend/README.md), a scratch
+are in [`spikes/rsc-backend/`](https://github.com/jvanderberg/rp2350-native-linux/blob/main/spikes/rsc-backend/README.md), a scratch
 directory that builds nothing.
 
 ### Decisions (2026-11-28)
@@ -80,7 +80,7 @@ readable output. Measured against this repository:
   it.
 - **Size is speed here.** User code is fetched from PSRAM through the 16 KiB
   XIP cache, and misses are about half the run time of a tight loop
-  ([performance.md](performance.md)). CoreMark scores 850 with gcc -O2 and
+  ([performance.md](https://github.com/jvanderberg/rp2350-native-linux/blob/main/docs/performance.md)). CoreMark scores 850 with gcc -O2 and
   163 with tcc on the board.
 - **Overflow checks are costly through C.** Rust's checked arithmetic is on
   every `+`, `-` and `*`. tcc has no `__builtin_*_overflow` (`tcctok.h`), so
@@ -97,7 +97,7 @@ readable output. Measured against this repository:
   112 KiB of heap.
 - **Readable output is the one real loss.** We replace it with `--emit=ir`
   and an annotated listing (section 6.3). No debugger runs on the board
-  anyway: there is no `ptrace` ([atrans.md](atrans.md)).
+  anyway: there is no `ptrace` ([atrans.md](https://github.com/jvanderberg/rp2350-native-linux/blob/main/docs/atrans.md)).
 
 The C route also costs:
 
@@ -136,7 +136,7 @@ Notes on each:
    stuck with tcc's code. All the language features work in it. The costs
    are the checks, the layouts and the extra parse.
 2. **Our own executable writer and linker.** Writing the v3 `ET_EXEC` is
-   easy. The rules are in [atrans.md](atrans.md) ("Loader rules"), and
+   easy. The rules are in [atrans.md](https://github.com/jvanderberg/rp2350-native-linux/blob/main/docs/atrans.md) ("Loader rules"), and
    `check-atrans.py` checks them. The linking is not easy: archive
    indexes, gcc's relocation types in `libc.a`/`libgcc.a` (`THM_JUMP19`,
    `THM_PC11`, ...), musl's static TLS (`.tdata`, `__aeabi_read_tp`), init
@@ -175,15 +175,15 @@ Notes on each:
 
 | Fact | Source |
 |---|---|
-| ATRANS programs: ELF32 `ET_EXEC`, Thumb-2 ARMv7-M, **soft-float EABI**, static, no `PT_INTERP` | [atrans.md](atrans.md), `atrans/check-atrans.py` |
+| ATRANS programs: ELF32 `ET_EXEC`, Thumb-2 ARMv7-M, **soft-float EABI**, static, no `PT_INTERP` | [atrans.md](https://github.com/jvanderberg/rp2350-native-linux/blob/main/docs/atrans.md), `atrans/check-atrans.py` |
 | No VFP instructions allowed. The kernel has no `CONFIG_VFP`, so it saves no FP state | `check-atrans.py`; `out/linux.config` (local build) |
-| Data window 0x11000000–0x113fffff (4 MiB), with the stack (128 KiB by default) at its bottom | [atrans.md](atrans.md) |
-| Text window 0x11c00000–0x11ffffff (4 MiB). v3 text is **read into one contiguous PSRAM block** at the first exec and shared | [atrans.md](atrans.md), "Shared text" |
-| The xip romfs runs FDPIC files in place. It does not help ATRANS text | [memory.md](memory.md), `xiprom.list` |
+| Data window 0x11000000–0x113fffff (4 MiB), with the stack (128 KiB by default) at its bottom | [atrans.md](https://github.com/jvanderberg/rp2350-native-linux/blob/main/docs/atrans.md) |
+| Text window 0x11c00000–0x11ffffff (4 MiB). v3 text is **read into one contiguous PSRAM block** at the first exec and shared | [atrans.md](https://github.com/jvanderberg/rp2350-native-linux/blob/main/docs/atrans.md), "Shared text" |
+| The xip romfs runs FDPIC files in place. It does not help ATRANS text | [memory.md](https://github.com/jvanderberg/rp2350-native-linux/blob/main/docs/memory.md), `xiprom.list` |
 | Root squashfs at most 0x980000 bytes. A local build's is 6,815,744, about 3.0 MiB of headroom | README flash map; `out/rootfs.squashfs` (Nov 25) |
-| ATRANS pool 5 MiB by default, and compacting | [memory.md](memory.md) |
-| `/tmp` is a 512 KiB RAM tmpfs: never use it for scratch | [memory.md](memory.md), "Bounded tmpfs" |
-| SD (FAT): file read 2.81 MB/s, write 2.14 MB/s | [performance.md](performance.md) |
+| ATRANS pool 5 MiB by default, and compacting | [memory.md](https://github.com/jvanderberg/rp2350-native-linux/blob/main/docs/memory.md) |
+| `/tmp` is a 512 KiB RAM tmpfs: never use it for scratch | [memory.md](https://github.com/jvanderberg/rp2350-native-linux/blob/main/docs/memory.md), "Bounded tmpfs" |
+| SD (FAT): file read 2.81 MB/s, write 2.14 MB/s | [performance.md](https://github.com/jvanderberg/rp2350-native-linux/blob/main/docs/performance.md) |
 | tcc armv7m: allocates r0–r3 and r12 only; **no Thumb-2 assembler** (`.S` and `asm()` rejected) | `tcc/patches/0009-*`; spike 2 |
 | tcc: no `__builtin_*_overflow`, no `--gc-sections` | tinycc `tcctok.h`, `tccelf.c` |
 | tcc links foreign objects with `THM_CALL`, `MOVW`/`MOVT`, `ABS32` (and gcc's `THM_JUMP19/11/8` from `0008-*`) | spike 1; `tcc/patches/0008-*` |
@@ -192,7 +192,7 @@ Notes on each:
 | `libgcc.a` in the sysroot has `__aeabi_fadd`/`fmul`/`fdiv`/`f2iz`/`i2f`/`dadd`/`ldivmod`/`uldivmod` | `nm` of `usr/lib/atrans/lib/libgcc.a` |
 | A `no_std` Rust ATRANS program of about 1,150 lines has 34 KiB of text (`opt-level = "z"`, LTO) | `claude-remote/`, `atrans/README.md` sizes |
 | rustc's `tests/ui/borrowck`: 474 `.rs` (385 with a `.stderr`). `tests/ui/nll`: 224 `.rs` | GitHub API, rust-lang/rust HEAD, 2026-11-28 |
-| qemu-arm on the build Mac runs CoreMark 10–17× faster than the board | spike 5, against [performance.md](performance.md) |
+| qemu-arm on the build Mac runs CoreMark 10–17× faster than the board | spike 5, against [performance.md](https://github.com/jvanderberg/rp2350-native-linux/blob/main/docs/performance.md) |
 
 ## 3. Architecture
 
@@ -417,7 +417,7 @@ crate built this way. It is built once on the host by the same `rsc`
 That is about 4,700 lines/s at the margin plus about 70 ms of fixed cost,
 with the full AST of every body in memory. "Peak" is the ATRANS block and
 the shared text (572 KiB before parsing). The fixed cost is probably new
-heap being zeroed as the block grows ([performance.md](performance.md):
+heap being zeroed as the block grows ([performance.md](https://github.com/jvanderberg/rp2350-native-linux/blob/main/docs/performance.md):
 about 20 ms per 256 KiB). The two-pass, per-body design keeps the AST of
 only one body in memory.
 
@@ -465,7 +465,7 @@ smaller hot code.
 
 Arenas are reset between bodies, and their chunks are reused or unmapped,
 so the block can shrink. An ATRANS block gives back its top only when at
-least 64 KiB and a quarter of it are free ([atrans.md](atrans.md)).
+least 64 KiB and a quarter of it are free ([atrans.md](https://github.com/jvanderberg/rp2350-native-linux/blob/main/docs/atrans.md)).
 
 ## 5. Borrow checking
 
@@ -730,7 +730,7 @@ subset needs no generics before milestone 5.
   `/usr/libexec/atrans-tests/run-tests.sh`, compiles and runs a fixed set
   of programs. `rsc -Z time-passes` prints pass times and its own peak
   memory (`getrusage` `ru_maxrss`, which this kernel keeps:
-  [memory.md](memory.md)). The board is the only place that sees real
+  [memory.md](https://github.com/jvanderberg/rp2350-native-linux/blob/main/docs/memory.md)). The board is the only place that sees real
   stack and memory limits and XIP-cache effects.
 
 ## 9. Milestones

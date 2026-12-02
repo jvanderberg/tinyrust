@@ -9,16 +9,16 @@
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd)
 R=$(dirname "$H")
-REPO=$(dirname "$R")
+REPO=${RP2350_LINUX:-$(dirname "$R")}
 "$R/build.sh" --board >/dev/null
 . "$H/runner.sh"
 if [[ $RSC_RUNNER == native ]]; then	# on the host: armrun for qemu-arm (runner.sh)
-	run() { N=$REPO Q=$NATIVE_WORK/bin/armrun bash -s; }
+	run() { N=$REPO TR=$R Q=$NATIVE_WORK/bin/armrun bash -s; }
 else
-	run() { docker run --rm -i -e N=/native -e Q=qemu-arm -v "$REPO:/native:ro" rp2350-native-tcc bash -s; }
+	run() { docker run --rm -i -e N=/native -e TR=/native/rsc -e Q=qemu-arm -v "$REPO:/native:ro" rp2350-native-tcc bash -s; }
 fi
 run <<'IN'
-cd "$N/rsc"
+cd "$TR"
 B=target/thumbv7m-none-eabi/release/rsc
 fail=0
 check() {	# check NAME WANT-STATUS WANT-SUBSTRING CMD...

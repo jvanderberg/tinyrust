@@ -47,9 +47,9 @@
 set -euo pipefail
 C=$(cd "$(dirname "$0")" && pwd)
 R=$(cd "$C/../.." && pwd)
-REPO=$(dirname "$R")
+REPO=${RP2350_LINUX:-$(dirname "$R")}
 OUT=$R/target/coverage
-TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$REPO/rust-toolchain.toml")
+TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$R/rust-toolchain.toml")
 T=armv7-unknown-linux-musleabi
 # parallelism: 3 by default, the shared Mac's limit inside a heavy.sh slot
 # (exported, so native.sh's runs and cargo's build follow it too)

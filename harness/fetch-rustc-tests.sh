@@ -25,7 +25,7 @@ for a in "$@"; do
 	esac
 done
 DEST=${DEST:-$HOME/.cache/rsc-infra/rustc-tests/$COMMIT}
-REPO=$(cd "$(dirname "$0")/../.." && pwd)
+REPO=$(cd "$(dirname "$0")/.." && pwd)
 case $(cd "$(dirname "$DEST")" 2>/dev/null && pwd || echo "$DEST")/ in
 "$REPO"/*) echo "fetch-rustc-tests: $DEST is inside the repository; give a path outside it" >&2; exit 2 ;;
 esac

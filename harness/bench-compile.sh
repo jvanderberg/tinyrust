@@ -23,7 +23,7 @@
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd)
 R=$(dirname "$H")
-REPO=$(dirname "$R")
+REPO=${RP2350_LINUX:-$(dirname "$R")}
 NM=${NM:-$(command -v arm-none-eabi-nm || command -v llvm-nm || echo /opt/homebrew/opt/llvm/bin/llvm-nm)}
 W=$R/target/bench-compile
 rm -rf "$W"
@@ -39,18 +39,18 @@ for f in "$@"; do
 done
 . "$H/runner.sh"
 if [[ $RSC_RUNNER == native ]]; then	# on the host: armrun for qemu-arm (runner.sh)
-	N=$REPO
+	N=$REPO TR=$R
 	Q=$NATIVE_WORK/bin/armrun
 	TRACE="$Q -trace /dev/stderr"
 	run() { bash -s; }
 else
-	N=/native
+	N=/native TR=/native/rsc
 	Q=qemu-arm
 	TRACE="qemu-arm -singlestep -d exec,nochain -D /dev/stderr"
 	run() { "$REPO/tcc/run-host.sh" bash -s; }
 fi
 run > "$W/report.txt" <<IN
-cd $N/rsc/target/bench-compile
+cd $TR/target/bench-compile
 echo "rsc text segment $text bytes; std.rmeta \$(wc -c < lib/std.rmeta | tr -d ' ') bytes"
 for f in in/*.rs; do
 	echo
@@ -59,7 +59,7 @@ for f in in/*.rs; do
 	echo "peak heap \$(echo "\$tp" | sed -n 's/.*(heap peak \([0-9]*\) KiB).*/\1/p') KiB"
 	echo "\$tp" | sed 's/^/  /'
 	RSC_LIB=\$PWD/lib $TRACE ./rsc --emit=obj -o /tmp/bc.o "\$f" 2>&1 >/dev/null </dev/null |
-		python3 $N/rsc/harness/bench-compile.py attr map
+		python3 $TR/harness/bench-compile.py attr map
 done
 IN
 cat "$W/report.txt"

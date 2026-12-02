@@ -19,7 +19,7 @@
 # libunicorn-dev), pkg-config.
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd)
-REPO=$(cd "$H/../.." && pwd)
+REPO=${RP2350_LINUX:-$(cd "$H/../.." && pwd)}
 NW=${NATIVE_WORK:-$HOME/.cache/rp2350-native-work}
 mkdir -p "$NW/bin"
 

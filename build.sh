@@ -29,7 +29,12 @@ if [[ $what != --host ]]; then
     echo "rsc: text segment $text bytes ($((text / 1024)) KiB of the 768 KiB budget)"
   fi
   if [[ -n $OBJDUMP && -n $READELF ]]; then
-    OBJDUMP=$OBJDUMP READELF=$READELF python3 ../atrans/check-atrans.py "$B"
+    CA=${RP2350_LINUX:-..}/atrans/check-atrans.py
+    if [ -f "$CA" ]; then
+      OBJDUMP=$OBJDUMP READELF=$READELF python3 "$CA" "$B"
+    else
+      echo "rsc: no $CA: the ATRANS check is skipped (RP2350_LINUX=a checkout of rp2350-native-linux)" >&2
+    fi
   else
     echo "rsc: no arm-none-eabi-objdump/readelf: check-atrans.py skipped" >&2
   fi

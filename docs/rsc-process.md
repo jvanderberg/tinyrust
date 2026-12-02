@@ -7,9 +7,9 @@ commits after a full gate, and rustc is the oracle for every result. The
 user sets scope and the hard budgets. This document describes that process,
 the files that run it, and the rules that keep it working.
 
-For the compiler itself, see [rsc/README.md](../rsc/README.md) and
-[rsc/CONTRIBUTING.md](../rsc/CONTRIBUTING.md). The test harness is described
-in [rsc/harness/README.md](../rsc/harness/README.md).
+For the compiler itself, see [rsc/README.md](../README.md) and
+[rsc/CONTRIBUTING.md](../CONTRIBUTING.md). The test harness is described
+in [rsc/harness/README.md](../harness/README.md).
 
 ## The shape of it
 

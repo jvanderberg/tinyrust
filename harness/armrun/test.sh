@@ -10,8 +10,8 @@
 # words are its arguments): the terminal tests.
 set -u
 H=$(cd "$(dirname "$0")" && pwd)
-REPO=$(cd "$H/../../.." && pwd)
-TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$REPO/rust-toolchain.toml")
+R=$(cd "$H/../.." && pwd)
+TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$R/rust-toolchain.toml")
 T=armv7-unknown-linux-musleabi
 NW=${NATIVE_WORK:-$HOME/.cache/rp2350-native-work}
 bless=0

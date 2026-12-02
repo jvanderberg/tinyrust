@@ -27,8 +27,8 @@
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd)
 R=$(dirname "$H")
-REPO=$(dirname "$R")
-TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$REPO/rust-toolchain.toml")
+REPO=${RP2350_LINUX:-$(dirname "$R")}
+TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$R/rust-toolchain.toml")
 T=armv7-unknown-linux-musleabi
 . "$H/runner.sh"
 RSRT=${RSRT:-$(rsc_rsrt "$R")}

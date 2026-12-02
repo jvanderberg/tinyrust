@@ -29,8 +29,8 @@
 set -euo pipefail
 D=$(cd "$(dirname "$0")" && pwd)
 R=$(dirname "$D")
-REPO=$(dirname "$R")
-TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$REPO/rust-toolchain.toml")
+REPO=${RP2350_LINUX:-$(dirname "$R")}
+TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$R/rust-toolchain.toml")
 W=$R/target/std-tests
 # run_in EXE OUT ERR: $W/EXE with $inp on stdin and the args in ra, in a
 # fresh directory under $W; its status

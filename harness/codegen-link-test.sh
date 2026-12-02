@@ -19,13 +19,13 @@ set -euo pipefail
 if [ "${1:-}" != inner ] && [ "${1:-}" != inner-native ]; then
 	here=$(cd "$(dirname "$0")" && pwd)
 	rsc=$(dirname "$here")
-	repo=$(dirname "$rsc")
+	repo=${RP2350_LINUX:-$(dirname "$rsc")}
 	mkdir -p "$rsc/target/rsc-backend"
 	(cd "$rsc" && RSC_LINK_OBJ="$rsc/target/rsc-backend/link.o" \
 		cargo test -q --lib codegen::tests::object_matches_gas_and_reads_back >/dev/null)
 	. "$here/runner.sh"
 	if [ "$RSC_RUNNER" = native ]; then
-		export N=$repo
+		export N=$repo TR=$rsc
 		exec bash "$0" inner-native
 	fi
 	export ROOT=${ROOT:-/work/rsc-spike/root}
@@ -45,14 +45,14 @@ else	# in the container: the board's tcc under qemu-arm
 	R=${ROOT:?}
 	Q="qemu-arm -L $R"
 	TCC="$Q $R/usr/bin/tcc"
-	N=/native
+	N=/native TR=/native/rsc
 	W=$(mktemp -d /work/rsc-infra-codegen-link.XXXXXX)
 fi
 trap 'rm -rf "$W"' EXIT
 rm -rf $W
 mkdir -p $W
 cd $W
-cp "$N/rsc/target/rsc-backend/link.o" "$N/spikes/rsc-backend/c_helper.c" .
+cp "$TR/target/rsc-backend/link.o" "$N/spikes/rsc-backend/c_helper.c" .
 $TCC -c c_helper.c -o c_helper.o
 $TCC -o prog link.o c_helper.o
 echo "link: ok"

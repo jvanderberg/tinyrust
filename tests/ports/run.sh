@@ -20,8 +20,8 @@
 set -uo pipefail
 P=${PORTS_DIR:-$(cd "$(dirname "$0")" && pwd)}
 R=$(cd "$(dirname "$0")/../.." && pwd)
-REPO=$(dirname "$R")
-TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$REPO/rust-toolchain.toml")
+REPO=${RP2350_LINUX:-$(dirname "$R")}
+TC=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$R/rust-toolchain.toml")
 T=armv7-unknown-linux-musleabi
 OUT=$R/target/ports
 RT=${RSC_TREE:-$R}

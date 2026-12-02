@@ -2,7 +2,7 @@
 
 Owner: worker A (M6 coverage audit), branch `rsc6/coverage`. The probes,
 the runner and the raw results are in `rsc/tests/coverage/`
-([README](../rsc/tests/coverage/README.md)).
+([README](../tests/coverage/README.md)).
 
 This note answers "what common Rust does rsc still not handle?" with a list,
 so the gaps can be worked as a list. It has three parts:

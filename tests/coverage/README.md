@@ -1,7 +1,7 @@
 # rsc/tests/coverage: the coverage audit
 
 Probes of common Rust, one per checklist item in
-[docs/rsc-coverage.md](../../../docs/rsc-coverage.md), which also holds the
+[docs/rsc-coverage.md](../../docs/rsc-coverage.md), which also holds the
 matrix and the ranked gap list. Owner: worker A (M6), branch `rsc6/coverage`.
 
 ```sh
