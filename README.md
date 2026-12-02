@@ -4,14 +4,14 @@ tinyrust compiles Rust programs directly on a Raspberry Pi RP2350 running [rp235
 
 The compiler is written in `no_std` Rust with `alloc`. It is a cross compiler: the same compiler runs on a development host (macOS or Linux) or on the board, and always emits 32-bit Thumb-2 code for Linux with static musl.
 
-Targets are named and described as rustc names and describes them: a target triple, or a rustc target-spec JSON file (`--target thumbv7em-atrans-linux-musleabi.json`). The target gives the `cfg` values and the linker. The built-in default is `thumbv7em-unknown-linux-musleabi`. The board's target, `thumbv7em-atrans-linux-musleabi`, and its spec live in rp2350-native-linux. tinyrust is 32-bit only.
+Targets are named and described as rustc names and describes them: a target triple, or a rustc target-spec JSON file (`--target thumbv7em-atrans-linux-musleabi.json`). The target gives the `cfg` values and the linker. The default is tinyrust's one built-in target, `thumbv7em-unknown-linux-musleabi`: static musl Linux on a Thumb-2 core, linked with `cc`. Its name is the LLVM triple; rustc itself has no built-in target of that name. The board's target, `thumbv7em-atrans-linux-musleabi`, and its spec live in rp2350-native-linux. tinyrust is 32-bit only, little-endian and soft-float, and refuses a spec it can't generate code for.
 
 Design goals:
 
 - **rustc is the authority.** rustc decides what valid Rust means. For the Rust that tinyrust accepts, the goal is the same behaviour as a rustc build: which programs compile, what they print, how they exit and where they panic. The output doesn't have to match rustc's in every detail. Anything outside the subset can still be built with rustc on a host.
 - **Fit the board.** The compiler binary has a fixed code-size budget (768 KiB of text). Compiling a small program must stay within about 2.5 MiB of memory.
 - **Safe by default.** Overflow checks are on (`-C overflow-checks=off` turns them off). The default edition is 2021, and `--edition 2024` is accepted.
-- **Reuse existing tools.** tinyrust writes ELF objects and links them with the linker the target names: TinyCC's `cc` on the board, `ld.lld` or `rust-lld` on a host. It has no linker of its own.
+- **Reuse existing tools.** tinyrust writes ELF objects and links them with the linker the target names: a C compiler's `cc` (TinyCC's on the board, the system's by default on a host), or `ld.lld` or `rust-lld` for a target spec that names one. It has no linker of its own.
 
 [Compiler design and decisions](docs/rust-compiler-plan.md)
 

@@ -24,5 +24,6 @@ mkdir -p "$W"
 awk -v r="$R" -v d="$dep" 'index($0, d) == 1 { sub(/path = "\.\.\/tinyrust"/, "path = \"" r "\"") } { print }' "$P/Cargo.toml" > "$W/Cargo.toml"
 rustup target list --installed | grep -qx thumbv7m-none-eabi || rustup target add thumbv7m-none-eabi
 # (target/board-port is under this tree: its .cargo/config.toml, the
-# rustc-remap.sh wrapper, applies, so sizes compare with any checkout)
-(cd "$W" && cargo build --release --quiet --target thumbv7m-none-eabi --target-dir "$R/target" --bin tinyrust)
+# rustc-remap.sh wrapper, applies, so sizes compare with any checkout;
+# RP2350_LINUX: where the port's build.rs finds the target spec)
+(cd "$W" && RP2350_LINUX=$REPO cargo build --release --quiet --target thumbv7m-none-eabi --target-dir "$R/target" --bin tinyrust)

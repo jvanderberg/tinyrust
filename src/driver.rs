@@ -12,9 +12,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use crate::sys::{errno_text, Sys};
-#[cfg(not(feature = "small"))]
-use crate::target::LinkerFlavor;
-use crate::target::Target;
+use crate::target::{LinkerFlavor, Target};
 
 /// `tinyrust --version` (build.rs: the package version and BUILD_ID).
 pub use crate::meta::VERSION;
@@ -25,16 +23,17 @@ pub const EXIT_OK: i32 = 0;
 pub const EXIT_ERROR: i32 = 1;
 pub const EXIT_USAGE: i32 = 2;
 
-const USAGE: &str = "usage: tinyrust [OPTIONS] INPUT.rs [FILE.c|FILE.o..]
+/// The help text, with `link` the linker options (a small build has none).
+macro_rules! usage {
+    ($link:literal) => {
+        concat!("usage: tinyrust [OPTIONS] INPUT.rs [FILE.c|FILE.o..]
   -o PATH                 output file (default: INPUT without .rs)
   -c                      object file only (--emit=obj)
   --emit=KIND[,KIND]      link (default), obj, metadata, ir, lir, listing
   --parse-only            parse, then stop
   --edition 2021|2024     the language edition (default 2021)
   -C overflow-checks=on|off
-  -C linker=PROG          link with PROG (default: the target's)
-  -C link-arg=ARG         pass ARG to the linker
-  -O, -C opt-level=N      accepted and ignored: tinyrust has one level
+", $link, "  -O, -C opt-level=N      accepted and ignored: tinyrust has one level
   -g                      keep the symbol table at link time
   -W unchecked            say where borrow checking was skipped
   -Z time-passes          pass times and peak memory, to stderr
@@ -43,7 +42,18 @@ const USAGE: &str = "usage: tinyrust [OPTIONS] INPUT.rs [FILE.c|FILE.o..]
   -Z regalloc=off         lowering v0: every local in a frame slot (the reference; host only)
   -V, --version
   -h, --help
-";
+")
+    };
+}
+
+#[cfg(feature = "small")]
+const USAGE: &str = usage!("");
+#[cfg(not(feature = "small"))]
+const USAGE: &str = usage!(
+    "  -C linker=PROG          link with PROG (default: the target's)
+  -C link-arg=ARG         pass ARG to the linker
+"
+);
 
 pub use crate::syntax::Edition;
 
@@ -1116,14 +1126,19 @@ fn write_out(sys: &mut dyn Sys, path: &str, data: &[u8]) -> i32 {
 /// message is the spawned link's.
 const LINK_SH: &str = "\"$@\";s=$?;rm -f \"$0\";[ $s = 0 ]||echo \"tinyrust: error: linking with $1 failed (status $s)\">&2;exit $s";
 
-/// Links with the target's linker (`-C linker`, TINYRUST_CC: another),
-/// by its flavor:
-/// - cc: `CC -o OUT OBJ [FILE.c|FILE.o..] RUNTIME/libstd.a RUNTIME/librsrt.a [-g]`;
-/// - lld: `LD [-flavor gnu] PRE.. -o OUT OBJ [FILE.o..] RUNTIME/libstd.a
-///   RUNTIME/librsrt.a -lc POST..` (rust-lld needs the flavor; a bare `X.o`
-///   among the target's args is looked for in the `-L` directories, as
-///   rustc's crt objects are), `-s` without -g. Not in a small build (a
-///   port's), whose target links with a cc.
+/// Links with the target's linker (`-C linker`; for a cc flavor,
+/// TINYRUST_CC: another cc), by its flavor:
+/// - cc: `CC PRE.. -o OUT OBJ [FILE.c|FILE.o..] RUNTIME/libstd.a
+///   RUNTIME/librsrt.a POST.. [-g]`;
+/// - lld: `LD [-flavor gnu] PRE.. -static -o OUT OBJ [FILE.o..]
+///   RUNTIME/libstd.a RUNTIME/librsrt.a -lc POST..`, `-s` without -g
+///   (rust-lld needs the flavor). Not in a small build (a port's), whose
+///   target links with a cc.
+///
+/// PRE and POST are the target's link args; a bare `X.o` among them (a
+/// crt object) is looked for in the `-L` directories of its and `-C
+/// link-arg`'s args, then RUNTIME; one found nowhere (nor in the current
+/// directory) is an error. A small build passes them as given.
 ///
 /// `-C link-arg`s come after the object. TCC_LINK_SCRATCH for a big
 /// object. Without -Z time-passes, tinyrust execs `/bin/sh -c LINK_SH` to
@@ -1133,7 +1148,10 @@ const LINK_SH: &str = "\"$@\";s=$?;rm -f \"$0\";[ $s = 0 ]||echo \"tinyrust: err
 fn link(sys: &mut dyn Sys, t: &Target, opts: &Options, obj: &str, out: &str, scratch: Option<&str>, rm: Option<&str>) -> i32 {
     let cc = match opts.linker {
         Some(l) => String::from(l),
-        None => sys.getenv("TINYRUST_CC").filter(|c| !c.is_empty()).unwrap_or_else(|| String::from(t.linker)),
+        None => {
+            let other = if t.linker_flavor == LinkerFlavor::Cc { sys.getenv("TINYRUST_CC").filter(|c| !c.is_empty()) } else { None };
+            other.unwrap_or_else(|| String::from(t.linker))
+        }
     };
     // (a small build, a port's, links with a cc only: its target's)
     #[cfg(not(feature = "small"))]
@@ -1141,16 +1159,29 @@ fn link(sys: &mut dyn Sys, t: &Target, opts: &Options, obj: &str, out: &str, scr
     let dir = runtime_dir(sys, t);
     let (std, lib) = (join(&dir, "libstd.a"), join(&dir, "librsrt.a"));
     #[cfg(not(feature = "small"))]
-    let found: Vec<String> = if lld { crt_objects(sys, t, &opts.link_args) } else { Vec::new() };
+    let found = match crt_objects(sys, t, &dir, &opts.link_args) {
+        Ok(f) => f,
+        Err(a) => {
+            let mut o = Out::new();
+            o.s("cannot find the target's ").s(a).s(" (in its -L directories and ").s(&dir).s(")");
+            err(sys, o.as_str());
+            return EXIT_ERROR;
+        }
+    };
     // sh's argv, then the linker's (argv[4..])
     let mut argv: Vec<&str> = alloc::vec!["/bin/sh", "-c", LINK_SH, rm.unwrap_or(""), &cc];
     #[cfg(not(feature = "small"))]
-    if lld {
-        if cc.ends_with("rust-lld") {
+    {
+        if lld && cc.ends_with("rust-lld") {
             argv.extend_from_slice(&["-flavor", "gnu"]);
         }
         argv.extend(t.pre_link_args.iter().map(|a| crt_path(a, &found)));
+        if lld {
+            argv.push("-static");
+        }
     }
+    #[cfg(feature = "small")]
+    argv.extend_from_slice(t.pre_link_args);
     argv.extend_from_slice(&["-o", out, obj]);
     #[cfg(not(feature = "small"))]
     argv.extend_from_slice(&opts.link_args);
@@ -1161,18 +1192,23 @@ fn link(sys: &mut dyn Sys, t: &Target, opts: &Options, obj: &str, out: &str, scr
     }
     argv.push(&lib);
     #[cfg(not(feature = "small"))]
-    if lld {
-        argv.push("-lc");
-        argv.extend(t.post_link_args.iter().map(|a| crt_path(a, &found)));
-        if !opts.debug {
-            argv.push("-s");
+    {
+        if lld {
+            argv.push("-lc");
         }
-    } else if opts.debug {
-        argv.push("-g");
+        argv.extend(t.post_link_args.iter().map(|a| crt_path(a, &found)));
+        if lld && !opts.debug {
+            argv.push("-s");
+        } else if !lld && opts.debug {
+            argv.push("-g");
+        }
     }
     #[cfg(feature = "small")]
-    if opts.debug {
-        argv.push("-g");
+    {
+        argv.extend_from_slice(t.post_link_args);
+        if opts.debug {
+            argv.push("-g");
+        }
     }
     let env: Vec<(&str, &str)> = match scratch {
         Some(d) => alloc::vec![("TCC_LINK_SCRATCH", d)],
@@ -1199,20 +1235,41 @@ fn link(sys: &mut dyn Sys, t: &Target, opts: &Options, obj: &str, out: &str, scr
     }
 }
 
-/// The target's bare `X.o` link args found in the `-L` directories of its
-/// and `-C link-arg`'s args: their paths, in the order of the args.
+/// The target's bare `X.o` link args found in the `-L` directories (`-LDIR`
+/// or `-L DIR`) of its and `-C link-arg`'s args, then `runtime`: their
+/// paths, in the order of the args. One found nowhere is passed as
+/// given if the current directory has it, else the error names it.
 #[cfg(not(feature = "small"))]
-fn crt_objects(sys: &mut dyn Sys, t: &Target, user: &[&str]) -> Vec<String> {
-    let dirs: Vec<&str> = t.pre_link_args.iter().chain(t.post_link_args).chain(user).filter_map(|a| a.strip_prefix("-L")).collect();
+fn crt_objects<'t>(sys: &mut dyn Sys, t: &Target<'t>, runtime: &str, user: &[&str]) -> Result<Vec<String>, &'t str> {
+    let args: Vec<&str> = t.pre_link_args.iter().chain(t.post_link_args).chain(user).copied().collect();
+    let mut dirs = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "-L" {
+            if let Some(d) = args.get(i + 1) {
+                dirs.push(*d);
+            }
+            i += 1;
+        } else if let Some(d) = args[i].strip_prefix("-L") {
+            dirs.push(d);
+        }
+        i += 1;
+    }
+    dirs.push(runtime);
+    fn exists(sys: &mut dyn Sys, p: &str) -> bool {
+        sys.open_at(p).is_ok() || sys.read_file(p).is_ok()
+    }
     let mut found = Vec::new();
-    for a in t.pre_link_args.iter().chain(t.post_link_args) {
+    for &a in t.pre_link_args.iter().chain(t.post_link_args) {
         if a.ends_with(".o") && !a.contains('/') {
-            if let Some(p) = dirs.iter().map(|d| join(d, a)).find(|p| sys.open_at(p).is_ok() || sys.read_file(p).is_ok()) {
-                found.push(p);
+            match dirs.iter().map(|d| join(d, a)).find(|p| exists(sys, p)) {
+                Some(p) => found.push(p),
+                None if exists(sys, a) => {}
+                None => return Err(a),
             }
         }
     }
-    found
+    Ok(found)
 }
 
 /// `a`, or its path among `found` ([`crt_objects`]).
@@ -1317,7 +1374,7 @@ mod tests {
                 "s.rs" => Ok(b"fn main() {\n    let mut s = String::new();\n    s.push('a');\n    let v: Vec<u8> = Vec::new();\n    println!(\"{} {}\", s.len(), v.len());\n}\n".to_vec()),
                 "fp.rs" => Ok(b"fn id(x: &i32) -> &i32 { x }\nfn main() {\n    let f: fn(&i32) -> &i32 = id;\n    let v = 3;\n    let _r = f(&v);\n}\n".to_vec()),
                 _ if path.ends_with("/std.rmeta") && !self.no_std => Ok(std_rmeta()),
-                "/sys/crt1.o" | "/sys/crtn.o" => Ok(Vec::new()),
+                "/sys/crt1.o" | "/sys/crtn.o" | "/l/crti.o" | "here.o" => Ok(Vec::new()),
                 _ => Err(ENOENT),
             }
         }
@@ -1521,7 +1578,7 @@ mod tests {
         o.link_args = alloc::vec!["-L/sys"];
         o.time_passes = true;
         assert_eq!(link(&mut f, &LLD, &o, "hello.o", "hello", None, None), EXIT_OK);
-        let want = ["/r/rust-lld", "-flavor", "gnu", "-zmax-page-size=4096", "/sys/crt1.o", "-o", "hello", "hello.o", "-L/sys", "/l/libstd.a", "/l/librsrt.a", "-lc", "-lgcc", "/sys/crtn.o", "-s"];
+        let want = ["/r/rust-lld", "-flavor", "gnu", "-zmax-page-size=4096", "/sys/crt1.o", "-static", "-o", "hello", "hello.o", "-L/sys", "/l/libstd.a", "/l/librsrt.a", "-lc", "-lgcc", "/sys/crtn.o", "-s"];
         assert_eq!(f.spawned, want);
         o.linker = Some("ld.lld");
         o.debug = true;
@@ -1530,6 +1587,38 @@ mod tests {
         assert_eq!(link(&mut f, &LLD, &o, "hello.o", "hello", None, None), EXIT_OK);
         assert_eq!(f.spawned[..3], ["ld.lld", "-zmax-page-size=4096", "/sys/crt1.o"]);
         assert_eq!(f.spawned.last().map(|s| s.as_str()), Some("/sys/crtn.o"));
+        // crt objects: `-L DIR`, then the runtime directory, then the
+        // current directory; one found nowhere is an error. TINYRUST_CC is
+        // a cc: not an lld target's linker
+        static CRT: Target<'static> = Target {
+            pre_link_args: &["crt1.o", "crti.o", "here.o"],
+            post_link_args: &["crtn.o"],
+            ..LLD
+        };
+        let mut f = Fake::default();
+        f.env.push((String::from("TINYRUST_LIB"), String::from("/l")));
+        f.env.push((String::from("TINYRUST_CC"), String::from("tcc")));
+        let mut o = opts(EMIT_OBJ | EMIT_LINK, true);
+        o.link_args = alloc::vec!["-L", "/sys"];
+        o.time_passes = true;
+        assert_eq!(link(&mut f, &CRT, &o, "hello.o", "hello", None, None), EXIT_OK, "{}", f.err);
+        assert_eq!(f.spawned[..7], ["/r/rust-lld", "-flavor", "gnu", "/sys/crt1.o", "/l/crti.o", "here.o", "-static"]);
+        o.link_args.clear();
+        let mut f = Fake::default();
+        f.env.push((String::from("TINYRUST_LIB"), String::from("/l")));
+        assert_eq!(link(&mut f, &CRT, &o, "hello.o", "hello", None, None), EXIT_ERROR);
+        assert!(f.err.contains("cannot find the target's crt1.o (in its -L directories and /l)"), "{}", f.err);
+        // a cc target's args around the objects; TINYRUST_CC replaces cc
+        static CC: Target<'static> = Target {
+            pre_link_args: &["-nostartfiles"],
+            post_link_args: &["-lextra"],
+            ..crate::target::THUMBV7EM_UNKNOWN_LINUX_MUSLEABI
+        };
+        let mut f = Fake::default();
+        f.env.push((String::from("TINYRUST_LIB"), String::from("/l")));
+        f.env.push((String::from("TINYRUST_CC"), String::from("tcc")));
+        assert_eq!(link(&mut f, &CC, &o, "hello.o", "hello", None, None), EXIT_OK, "{}", f.err);
+        assert_eq!(f.spawned, ["tcc", "-nostartfiles", "-o", "hello", "hello.o", "/l/libstd.a", "/l/librsrt.a", "-lextra", "-g"]);
         // a failed link
         let mut f = Fake::default();
         f.env.push((String::from("TINYRUST_CC"), String::from("x")));

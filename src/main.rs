@@ -110,11 +110,12 @@ impl Sys for HostSys {
     }
 }
 
-/// `--target NAME|FILE.json`: the target, and `args` without the option.
+/// `--target NAME|FILE.json`: the target, and `args` without the option
+/// (up to a `--`: what follows is another program's, `-Z spawn`'s).
 fn target(args: &mut Vec<String>) -> Result<&'static Target<'static>, String> {
     let mut t = None;
     let mut i = 0;
-    while i < args.len() {
+    while i < args.len() && args[i] != "--" {
         let v = if args[i] == "--target" {
             if i + 1 == args.len() {
                 return Err(String::from("--target needs a target name or a target-spec JSON file"));

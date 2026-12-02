@@ -13,14 +13,17 @@
 use alloc::{string::String, vec::Vec};
 use core::sync::atomic::{AtomicPtr, Ordering};
 
-/// How the linker is called.
+/// How the linker is called. A small build (a port's) links with a cc
+/// only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkerFlavor {
-    /// A C compiler driver (`cc`, TinyCC's): `-o OUT OBJ.. LIBS`. It
-    /// brings the C runtime objects and libc itself.
+    /// A C compiler driver (`cc`, TinyCC's; rustc's `gcc`/`gnu-cc`, and
+    /// `gnu-lld-cc` with `-fuse-ld=lld`): `PRE.. -o OUT OBJ.. LIBS
+    /// POST..`. It brings the C runtime objects and libc itself.
     Cc,
-    /// `ld.lld` or `rust-lld` (gnu-lld): the target's link args name the
-    /// layout, the C runtime objects and libgcc; tinyrust adds `-lc`.
+    /// `ld.lld` or `rust-lld` (rustc's `ld.lld`/`gnu-lld`): the target's
+    /// link args name the layout, the C runtime objects and libgcc;
+    /// tinyrust adds `-static` and `-lc`.
     Lld,
 }
 
@@ -47,16 +50,20 @@ pub struct Target<'a> {
     pub linker: &'a str,
     pub linker_flavor: LinkerFlavor,
     /// Linker arguments before the objects (the spec's `pre-link-args`
-    /// for the flavor, then its `pre-link-objects`).
+    /// for the flavor, then its `pre-link-objects`), for either flavor. A
+    /// bare `X.o` among them and [`Target::post_link_args`] is looked
+    /// for in their `-L` directories, then the runtime directory (a
+    /// small build passes them as given).
     pub pre_link_args: &'a [&'a str],
     /// Linker arguments after the libraries (`late-link-args`,
     /// `post-link-objects`, `post-link-args`).
     pub post_link_args: &'a [&'a str],
 }
 
-/// Static musl Linux on a Cortex-M class core, Thumb-2 and soft-float: the
-/// spec rustc gives `thumbv7em-unknown-linux-musleabi`'s family. Linked
-/// with the system's `cc`.
+/// Static musl Linux on a Cortex-M class core, Thumb-2 and soft-float,
+/// linked with the system's `cc`. tinyrust's own built-in target: the
+/// name is the LLVM triple (rustc has no built-in target of this name;
+/// a rustc build for it takes a target-spec JSON file).
 pub static THUMBV7EM_UNKNOWN_LINUX_MUSLEABI: Target<'static> = Target {
     name: "thumbv7em-unknown-linux-musleabi",
     arch: "arm",
@@ -127,13 +134,30 @@ impl Target<'_> {
     }
 }
 
+/// The linker flavors a spec's flavor-keyed args can name, by what they
+/// mean: rustc's old and new names for one flavor are the same.
+#[cfg(not(feature = "small"))]
+fn flavor_class(f: &str) -> Option<u8> {
+    match f {
+        "gcc" | "gnu-cc" => Some(0),
+        "gnu-lld-cc" => Some(1),
+        "ld.lld" | "gnu-lld" => Some(2),
+        _ => None,
+    }
+}
+
 /// A target read from a target-spec JSON file, for the host binary: its
-/// strings leak (one target per process).
+/// strings leak (one target per process). Specs whose code tinyrust
+/// can't generate are refused: not a little-endian 32-bit Thumb-2 core
+/// (`llvm-target` thumbv7*, armv7* or thumbv8m.main*, with hardware
+/// divide), or a hard-float ABI. The `*-self-contained` crt objects are
+/// not used (tinyrust ships none).
 #[cfg(not(feature = "small"))]
 pub fn parse_json(name: &str, text: &str) -> Result<&'static Target<'static>, String> {
     let v = json::parse(text)?;
     let obj = v.obj().ok_or_else(|| String::from("a target spec is a JSON object"))?;
-    let get = |k: &str| obj.iter().find(|(n, _)| n == k).map(|(_, v)| v);
+    // a repeated key: the last (as rustc's JSON map)
+    let get = |k: &str| obj.iter().rev().find(|(n, _)| n == k).map(|(_, v)| v);
     let s = |k: &str, d: &str| -> Result<&'static str, String> {
         match get(k) {
             None => Ok(leak(String::from(d))),
@@ -145,20 +169,31 @@ pub fn parse_json(name: &str, text: &str) -> Result<&'static Target<'static>, St
     if arch != "arm" {
         return Err(alloc::format!("arch `{arch}`: tinyrust generates Thumb-2 code (arch `arm`) only"));
     }
+    let llvm = s("llvm-target", "")?;
+    if !["thumbv7", "armv7", "thumbv8m.main"].iter().any(|p| llvm.starts_with(p)) {
+        return Err(alloc::format!("llvm-target `{llvm}`: tinyrust's code needs a Thumb-2 core (thumbv7*, armv7*, thumbv8m.main*)"));
+    }
     let pointer_width = match get("target-pointer-width") {
-        Some(json::Value::Num(n)) => *n as u32,
+        Some(json::Value::Num(n)) if (*n as u32) as f64 == *n => *n as u32,
         Some(json::Value::Str(x)) => x.parse().map_err(|_| String::from("bad `target-pointer-width`"))?,
-        _ => 32,
+        None => 32,
+        Some(_) => return Err(String::from("bad `target-pointer-width`")),
     };
     if pointer_width != 32 {
         return Err(alloc::format!("target-pointer-width {pointer_width}: tinyrust is 32-bit only"));
     }
+    let endian = s("target-endian", "little")?;
+    if endian != "little" {
+        return Err(alloc::format!("target-endian `{endian}`: tinyrust's code is little-endian"));
+    }
+    if s("llvm-floatabi", "")? == "hard" || s("abi", "")?.ends_with("hf") {
+        return Err(String::from("a hard-float ABI: tinyrust's code is soft-float"));
+    }
     let flavor_name = s("linker-flavor", "gcc")?;
-    let linker_flavor = match flavor_name {
-        "gcc" | "gnu-cc" => LinkerFlavor::Cc,
-        "ld.lld" | "gnu-lld" | "gnu-lld-cc" => LinkerFlavor::Lld,
-        f => return Err(alloc::format!("linker-flavor `{f}` is not supported (gcc or gnu-lld)")),
+    let Some(class) = flavor_class(flavor_name) else {
+        return Err(alloc::format!("linker-flavor `{flavor_name}` is not supported (gcc, gnu-cc, gnu-lld-cc, ld.lld or gnu-lld)"));
     };
+    let linker_flavor = if class == 2 { LinkerFlavor::Lld } else { LinkerFlavor::Cc };
     let family = match get("target-family") {
         Some(json::Value::Arr(xs)) => xs.iter().filter_map(|x| x.str().map(|s| leak(String::from(s)))).collect(),
         Some(json::Value::Str(x)) => alloc::vec![leak(x.clone())],
@@ -169,7 +204,7 @@ pub fn parse_json(name: &str, text: &str) -> Result<&'static Target<'static>, St
     let by_flavor = |k: &str, out: &mut Vec<&'static str>| {
         if let Some(json::Value::Obj(m)) = get(k) {
             for (f, a) in m {
-                if f == flavor_name || (linker_flavor == LinkerFlavor::Lld && f == "gnu-lld") || (linker_flavor == LinkerFlavor::Cc && f == "gnu-cc") {
+                if flavor_class(f) == Some(class) {
                     push_strs(a, out);
                 }
             }
@@ -185,6 +220,10 @@ pub fn parse_json(name: &str, text: &str) -> Result<&'static Target<'static>, St
         }
     };
     let mut pre = Vec::new();
+    if class == 1 {
+        // gnu-lld-cc: a cc that links with lld
+        pre.push("-fuse-ld=lld");
+    }
     by_flavor("pre-link-args", &mut pre);
     objects("pre-link-objects", &mut pre);
     let mut post = Vec::new();
@@ -198,7 +237,7 @@ pub fn parse_json(name: &str, text: &str) -> Result<&'static Target<'static>, St
         os: s("os", "none")?,
         env: s("env", "")?,
         vendor: s("vendor", "unknown")?,
-        endian: s("target-endian", "little")?,
+        endian,
         pointer_width,
         family: alloc::vec::Vec::leak(family),
         linker: s("linker", if linker_flavor == LinkerFlavor::Lld { "rust-lld" } else { "cc" })?,
@@ -253,7 +292,7 @@ mod json {
     }
 
     pub fn parse(text: &str) -> Result<Value, String> {
-        let mut p = P { b: text.as_bytes(), i: 0 };
+        let mut p = P { b: text.as_bytes(), i: 0, depth: 0 };
         let v = p.value()?;
         p.ws();
         if p.i != p.b.len() {
@@ -265,6 +304,8 @@ mod json {
     struct P<'a> {
         b: &'a [u8],
         i: usize,
+        /// arrays and objects open (a spec nests three deep)
+        depth: u32,
     }
 
     impl P<'_> {
@@ -298,6 +339,16 @@ mod json {
         }
 
         fn value(&mut self) -> Result<Value, String> {
+            if self.depth == 64 {
+                return Err(self.err("nested too deep"));
+            }
+            self.depth += 1;
+            let v = self.value1();
+            self.depth -= 1;
+            v
+        }
+
+        fn value1(&mut self) -> Result<Value, String> {
             self.ws();
             match self.b.get(self.i) {
                 Some(b'{') => {
@@ -377,22 +428,42 @@ mod json {
                             b'r' => out.push(b'\r'),
                             b'b' => out.push(8),
                             b'f' => out.push(12),
+                            b'"' | b'\\' | b'/' => out.push(e),
                             b'u' => {
-                                let h = self.b.get(self.i..self.i + 4).and_then(|h| core::str::from_utf8(h).ok()).and_then(|h| u32::from_str_radix(h, 16).ok());
-                                let Some(ch) = h.and_then(char::from_u32) else {
+                                let mut u = self.hex4()?;
+                                // a surrogate pair: two escapes
+                                if (0xD800..0xDC00).contains(&u) && self.b.get(self.i..self.i + 2) == Some(b"\\u") {
+                                    self.i += 2;
+                                    let lo = self.hex4()?;
+                                    if (0xDC00..0xE000).contains(&lo) {
+                                        u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00);
+                                    }
+                                }
+                                let Some(ch) = char::from_u32(u) else {
                                     return Err(self.err("bad \\u escape"));
                                 };
-                                self.i += 4;
                                 let mut buf = [0; 4];
                                 out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
                             }
-                            _ => out.push(e),
+                            _ => return Err(self.err("bad escape")),
                         }
                     }
+                    0..0x20 => return Err(self.err("a control character in a string")),
                     _ => out.push(c),
                 }
             }
             String::from_utf8(out).map_err(|_| self.err("not UTF-8"))
+        }
+
+        /// The 4 hex digits of a `\u` escape.
+        fn hex4(&mut self) -> Result<u32, String> {
+            let mut u = 0;
+            for _ in 0..4 {
+                let d = self.b.get(self.i).and_then(|&c| (c as char).to_digit(16)).ok_or_else(|| self.err("bad \\u escape"))?;
+                u = u * 16 + d;
+                self.i += 1;
+            }
+            Ok(u)
         }
     }
 }
@@ -416,12 +487,12 @@ mod tests {
 
     #[test]
     fn spec_json() {
-        let spec = r#"{"abi":"eabi","arch":"arm","env":"musl","os":"linux","vendor":"atrans",
+        let spec = r#"{"abi":"eabi","arch":"arm","env":"musl","os":"linux","vendor":"atrans","llvm-target":"thumbv7em-unknown-linux-musleabi",
             "target-family":["unix"],"target-pointer-width":32,"linker":"rust-lld","linker-flavor":"gnu-lld",
             "pre-link-args":{"gnu-lld":["-zmax-page-size=4096"]},
             "pre-link-objects":{"static-nopic-exe":["crt1.o","crti.o"],"dynamic-pic-exe":["Scrt1.o"]},
             "post-link-objects":{"static-nopic-exe":["crtn.o"]},
-            "late-link-args":{"gnu-lld":["-lgcc"]},"features":"+thumb-mode,+soft-float","x":[1,2.5,null,true,"aé\n"]}"#;
+            "late-link-args":{"ld.lld":["-lgcc"]},"features":"+thumb-mode,+soft-float","x":[1,2.5,null,true,"aé\n\u00e9\ud83d\ude00\/"]}"#;
         let t = parse_json("thumbv7em-atrans-linux-musleabi", spec).unwrap();
         assert_eq!(t.vendor, "atrans");
         assert_eq!(t.endian, "little");
@@ -429,6 +500,35 @@ mod tests {
         assert_eq!(t.pre_link_args, &["-zmax-page-size=4096", "crt1.o", "crti.o"]);
         assert_eq!(t.post_link_args, &["-lgcc", "crtn.o"]);
         assert!(parse_json("x", r#"{"arch":"x86","target-pointer-width":32}"#).is_err());
-        assert!(parse_json("x", r#"{"arch":"arm","target-pointer-width":"64"}"#).is_err());
+        let arm = |rest: &str| parse_json("x", &alloc::format!(r#"{{"arch":"arm","llvm-target":"thumbv7m-none-eabi"{rest}}}"#));
+        assert!(arm("").is_ok());
+        assert!(arm(r#","target-pointer-width":"64""#).is_err());
+        assert!(arm(r#","target-pointer-width":32.5"#).is_err());
+        // code tinyrust can't generate: big-endian, hard-float, no Thumb-2
+        assert!(arm(r#","target-endian":"big""#).is_err());
+        assert!(arm(r#","llvm-floatabi":"hard""#).is_err());
+        assert!(arm(r#","abi":"eabihf""#).is_err());
+        assert!(parse_json("x", r#"{"arch":"arm","llvm-target":"thumbv6m-none-eabi"}"#).is_err());
+        // the last of a repeated key
+        assert_eq!(arm(r#","os":"none","os":"linux""#).unwrap().os, "linux");
+        // flavors: a cc's args around the objects, gnu-lld-cc's -fuse-ld;
+        // the old and new names of one flavor's keys
+        let t = arm(r#","linker-flavor":"gnu-cc","pre-link-args":{"gcc":["-nostartfiles"],"gnu-lld":["-zx"]},"post-link-args":{"gnu-cc":["-lextra"]}"#).unwrap();
+        assert_eq!((t.linker_flavor, t.linker, t.pre_link_args, t.post_link_args), (LinkerFlavor::Cc, "cc", &["-nostartfiles"][..], &["-lextra"][..]));
+        let t = arm(r#","linker-flavor":"gnu-lld-cc","pre-link-args":{"gnu-lld-cc":["-Wl,-zx"],"gnu-lld":["-zy"]}"#).unwrap();
+        assert_eq!((t.linker_flavor, t.linker, t.pre_link_args), (LinkerFlavor::Cc, "cc", &["-fuse-ld=lld", "-Wl,-zx"][..]));
+        let t = arm(r#","linker-flavor":"gnu-lld","pre-link-args":{"ld.lld":["-zx"]}"#).unwrap();
+        assert_eq!((t.linker_flavor, t.linker, t.pre_link_args), (LinkerFlavor::Lld, "rust-lld", &["-zx"][..]));
+    }
+
+    #[test]
+    fn json_errors() {
+        for bad in [r#"{"a":"\q"}"#, "{\"a\":\"\t\"}", r#"{"a":"\u12"}"#, r#"{"a":1,}"#, r#"{"a" 1}"#, "[1] x"] {
+            assert!(json::parse(bad).is_err(), "{bad}");
+        }
+        let deep = alloc::format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+        assert!(json::parse(&deep).is_err());
+        let ok = alloc::format!("{}{}", "[".repeat(60), "]".repeat(60));
+        assert!(json::parse(&ok).is_ok());
     }
 }
