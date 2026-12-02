@@ -12,7 +12,9 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use crate::sys::{errno_text, Sys};
-use crate::target::{LinkerFlavor, Target};
+#[cfg(not(feature = "small"))]
+use crate::target::LinkerFlavor;
+use crate::target::Target;
 
 /// `tinyrust --version` (build.rs: the package version and BUILD_ID).
 pub use crate::meta::VERSION;
@@ -235,8 +237,9 @@ pub fn parse<'a>(sys: &mut dyn Sys, args: &'a [&'a str]) -> Result<Options<'a>, 
                     },
                     "opt-level" => {}
                     "debuginfo" => o.debug = val != "0",
-                    "linker" if !val.is_empty() => o.linker = Some(val),
-                    "link-arg" => o.link_args.push(val),
+                    // (host only: a port links as its target says)
+                    "linker" if cfg!(not(feature = "small")) && !val.is_empty() => o.linker = Some(val),
+                    "link-arg" if cfg!(not(feature = "small")) => o.link_args.push(val),
                     _ => return usage_err(sys, "unknown -C option", v),
                 }
             }
@@ -1118,7 +1121,8 @@ const LINK_SH: &str = "\"$@\";s=$?;rm -f \"$0\";[ $s = 0 ]||echo \"tinyrust: err
 /// - lld: `LD [-flavor gnu] PRE.. -o OUT OBJ [FILE.o..] RUNTIME/libstd.a
 ///   RUNTIME/librsrt.a -lc POST..` (rust-lld needs the flavor; a bare `X.o`
 ///   among the target's args is looked for in the `-L` directories, as
-///   rustc's crt objects are), `-s` without -g.
+///   rustc's crt objects are), `-s` without -g. Not in a small build (a
+///   port's), whose target links with a cc.
 ///
 /// `-C link-arg`s come after the object. TCC_LINK_SCRATCH for a big
 /// object. Without -Z time-passes, tinyrust execs `/bin/sh -c LINK_SH` to
@@ -1130,15 +1134,16 @@ fn link(sys: &mut dyn Sys, t: &Target, opts: &Options, obj: &str, out: &str, scr
         Some(l) => String::from(l),
         None => sys.getenv("TINYRUST_CC").filter(|c| !c.is_empty()).unwrap_or_else(|| String::from(t.linker)),
     };
+    // (a small build, a port's, links with a cc only: its target's)
+    #[cfg(not(feature = "small"))]
     let lld = t.linker_flavor == LinkerFlavor::Lld;
     let dir = runtime_dir(sys, t);
     let (std, lib) = (join(&dir, "libstd.a"), join(&dir, "librsrt.a"));
     #[cfg(not(feature = "small"))]
     let found: Vec<String> = if lld { crt_objects(sys, t, &opts.link_args) } else { Vec::new() };
-    #[cfg(feature = "small")]
-    let found: Vec<String> = Vec::new();
     // sh's argv, then the linker's (argv[4..])
     let mut argv: Vec<&str> = alloc::vec!["/bin/sh", "-c", LINK_SH, rm.unwrap_or(""), &cc];
+    #[cfg(not(feature = "small"))]
     if lld {
         if cc.ends_with("rust-lld") {
             argv.extend_from_slice(&["-flavor", "gnu"]);
@@ -1146,6 +1151,7 @@ fn link(sys: &mut dyn Sys, t: &Target, opts: &Options, obj: &str, out: &str, scr
         argv.extend(t.pre_link_args.iter().map(|a| crt_path(a, &found)));
     }
     argv.extend_from_slice(&["-o", out, obj]);
+    #[cfg(not(feature = "small"))]
     argv.extend_from_slice(&opts.link_args);
     argv.extend_from_slice(&opts.link_inputs);
     // std's code before the runtime it calls (a one-pass archive search)
@@ -1153,6 +1159,7 @@ fn link(sys: &mut dyn Sys, t: &Target, opts: &Options, obj: &str, out: &str, scr
         argv.push(&std);
     }
     argv.push(&lib);
+    #[cfg(not(feature = "small"))]
     if lld {
         argv.push("-lc");
         argv.extend(t.post_link_args.iter().map(|a| crt_path(a, &found)));
@@ -1160,6 +1167,10 @@ fn link(sys: &mut dyn Sys, t: &Target, opts: &Options, obj: &str, out: &str, scr
             argv.push("-s");
         }
     } else if opts.debug {
+        argv.push("-g");
+    }
+    #[cfg(feature = "small")]
+    if opts.debug {
         argv.push("-g");
     }
     let env: Vec<(&str, &str)> = match scratch {
@@ -1204,6 +1215,7 @@ fn crt_objects(sys: &mut dyn Sys, t: &Target, user: &[&str]) -> Vec<String> {
 }
 
 /// `a`, or its path among `found` ([`crt_objects`]).
+#[cfg(not(feature = "small"))]
 fn crt_path<'a>(a: &'a str, found: &'a [String]) -> &'a str {
     if a.ends_with(".o") && !a.contains('/') {
         if let Some(p) = found.iter().find(|p| p.ends_with(a) && p.as_bytes()[p.len() - a.len() - 1] == b'/') {
