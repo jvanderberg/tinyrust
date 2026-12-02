@@ -1,6 +1,6 @@
 //@ milestone: M6
 //@ expect: accept
-// Closure probe 19 (docs/rsc-m6-closures-borrowck.md 1.1): two closures writing `(*r).0` and `(*r).1`.
+// Closure probe 19 (docs/m6-closures-borrowck.md 1.1): two closures writing `(*r).0` and `(*r).1`.
 
 fn main() {
     let mut x = (1, 2);

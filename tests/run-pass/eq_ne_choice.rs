@@ -4,7 +4,7 @@
 // a slice's and a Vec's `==` and `!=` call the elements' `ne` (through a
 // tuple element too); a reference's `!=` calls `ne`; a tuple's `==`,
 // Option's `!=` and a derived `!=` call `eq`. (A tuple's own `!=` calls
-// its fields' `ne` in rustc; rsc's is still `!eq`, not tested here.)
+// its fields' `ne` in rustc; tinyrust's is still `!eq`, not tested here.)
 #[derive(Clone, Copy)]
 struct P(i32, i32);
 impl PartialEq for P {

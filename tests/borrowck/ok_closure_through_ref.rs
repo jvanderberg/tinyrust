@@ -1,6 +1,6 @@
 //@ milestone: M6
 //@ expect: accept
-// Closure probe 4 (docs/rsc-m6-closures-borrowck.md 1.1): the same without `move`: `(*r).0` captured by unique borrow, `(*r).1` free.
+// Closure probe 4 (docs/m6-closures-borrowck.md 1.1): the same without `move`: `(*r).0` captured by unique borrow, `(*r).1` free.
 
 fn main() {
     let mut x = (1, 2);

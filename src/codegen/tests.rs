@@ -9,7 +9,7 @@ use crate::codegen::thumb::asm::Asm;
 use crate::codegen::thumb::enc::{Addr, Dp, Mem};
 use crate::codegen::thumb::{Cond, Flags, Op2, Reg};
 
-const MSG: &[u8] = b"hello from rsc's Thumb-2 backend\0";
+const MSG: &[u8] = b"hello from tinyrust's Thumb-2 backend\0";
 
 /// The link-test program. `main` (exit status 42 when all is well):
 ///
@@ -241,7 +241,7 @@ rs_ret:
 	bx lr
 
 	.section .rodata
-msg:	.asciz "hello from rsc's Thumb-2 backend"
+msg:	.asciz "hello from tinyrust's Thumb-2 backend"
 	.data
 	.p2align 2
 counter: .word 0
@@ -274,7 +274,7 @@ fn relocs(dir: &std::path::PathBuf, file: &str) -> Vec<(String, u32, String, Str
 #[test]
 fn object_matches_gas_and_reads_back() {
     let obj = build_link_object();
-    if let Some(p) = std::env::var_os("RSC_LINK_OBJ") {
+    if let Some(p) = std::env::var_os("TINYRUST_LINK_OBJ") {
         std::fs::write(p, &obj).unwrap();
     }
     if skip_without("as") || skip_without("readelf") || skip_without("objdump") {

@@ -638,7 +638,7 @@ static int schedule(void)
  * mmap takes the lowest free run from 16 KiB above brk, else the block
  * grows (grow_target); after munmap it gives back its top (shrink). The
  * kernel's RSS is the block plus the text window's pages, so getrusage's
- * ru_maxrss here is the text plus the block's high-water: what rsc's
+ * ru_maxrss here is the text plus the block's high-water: what tinyrust's
  * `peak memory` reads on the board. Inert for other programs. */
 #define AT_WIN 0x11000000u
 #define AT_MAX (4u << 20)

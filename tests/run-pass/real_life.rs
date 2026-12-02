@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_life: a copy of rsc/tests/ports/life.rs (worker P's ports; keep the two in step).
+// real_life: a copy of tests/ports/life.rs (worker P's ports; keep the two in step).
 // life: a port of extras/games/life.c (Conway's Game of Life on a wrapping
 // grid, two cells per character with half blocks, redrawing only the
 // characters that changed). The terminal parts are replaced by a scripted

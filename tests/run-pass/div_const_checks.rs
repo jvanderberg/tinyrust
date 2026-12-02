@@ -1,6 +1,6 @@
 //@ milestone: M2
 // `/` and `%` by a constant divisor: a nonzero constant needs no zero check,
-// and a signed constant other than -1 no overflow check (rsc emits neither).
+// and a signed constant other than -1 no overflow check (tinyrust emits neither).
 // Every int width, signed and unsigned; the dividends include MIN and MAX.
 // The checks that must stay are the div_const_checks_*.rs panics.
 

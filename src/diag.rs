@@ -1,5 +1,5 @@
 //! Source positions and diagnostics, shared by every pass.
-//! Owner: the coordinator. Change it only by agreement (rsc/README.md).
+//! Owner: the coordinator. Change it only by agreement (README.md).
 
 use alloc::string::String;
 

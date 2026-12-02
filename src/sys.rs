@@ -1,7 +1,7 @@
 //! The operating system interface. The board implementation uses raw ARM
-//! EABI system calls (`src/bin/rsc/arm.rs`, as claude-remote/src/sys.rs
+//! EABI system calls (`src/bin/tinyrust/arm.rs`, as claude-remote/src/sys.rs
 //! does); the host one uses std (`src/bin/host.rs`). Owner: the infra
-//! workstream (rsc/README.md).
+//! workstream (README.md).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -65,7 +65,7 @@ pub trait Sys {
     fn peak_kib(&mut self) -> u32;
     /// A monotonic clock in microseconds, for `-Z time-passes`.
     fn now_us(&mut self) -> u64;
-    /// The allocator's (bytes mapped now, most ever mapped), where rsc has
+    /// The allocator's (bytes mapped now, most ever mapped), where tinyrust has
     /// its own allocator (the board); None on the host.
     fn heap_stats(&mut self) -> Option<(usize, usize)>;
     /// The running executable's path (`/proc/self/exe`), to find the
@@ -93,8 +93,8 @@ pub trait Sys {
 
 /// Called at each level of the recursions over a program's expressions
 /// (typeck's, the IR builder's): on the board, when less than
-/// `STACK_RESERVE` of the stack is left, rsc stops with an error
-/// (`rsc_stack_full`, the board binary's) instead of faulting below the data
+/// `STACK_RESERVE` of the stack is left, tinyrust stops with an error
+/// (`tinyrust_stack_full`, the board binary's) instead of faulting below the data
 /// window. The stack is [0x11000000, the data): 64 KiB (link-arm.x). The
 /// parser's MAX_DEPTH bounds nesting; this catches what it lets through but
 /// the later passes can't hold (about 1.2 KiB of stack a level). The host's
@@ -109,9 +109,9 @@ pub fn stack_check() {
         unsafe { core::arch::asm!("mov {}, sp", out(reg) sp, options(nomem, nostack, preserves_flags)) };
         if sp < STACK_BOTTOM + STACK_RESERVE {
             extern "Rust" {
-                fn rsc_stack_full() -> !;
+                fn tinyrust_stack_full() -> !;
             }
-            unsafe { rsc_stack_full() }
+            unsafe { tinyrust_stack_full() }
         }
     }
 }

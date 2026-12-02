@@ -1,16 +1,16 @@
-# rsc/harness/fuzz: the differential fuzzer
+# harness/fuzz: the differential fuzzer
 
-Random, valid, deterministic programs in rsc's subset, compiled by rustc
-(the oracle) and by rsc, run and compared as `harness/run.sh` compares
+Random, valid, deterministic programs in tinyrust's subset, compiled by rustc
+(the oracle) and by tinyrust, run and compared as `harness/run.sh` compares
 the run-pass corpus (plan section 8, "Fuzzing"). Owner: workstream I.
 
 ```sh
-rsc/harness/fuzz.sh --minutes 30              # fuzz; mismatches reduced into found/
-rsc/harness/fuzz.sh --n 480 --seed 1000       # 480 programs from seed 1000 on
-rsc/harness/fuzz.sh --n 96 --no-reduce        # classify only
-rsc/harness/fuzz.sh --reduce found/X/orig.rs  # reduce one program again (writes X/orig.min.rs)
-rsc/harness/fuzz.sh --check a.rs b.rs         # classify given programs
-python3 rsc/harness/fuzz/gen.py 1234          # one program on stdout
+harness/fuzz.sh --minutes 30              # fuzz; mismatches reduced into found/
+harness/fuzz.sh --n 480 --seed 1000       # 480 programs from seed 1000 on
+harness/fuzz.sh --n 96 --no-reduce        # classify only
+harness/fuzz.sh --reduce found/X/orig.rs  # reduce one program again (writes X/orig.min.rs)
+harness/fuzz.sh --check a.rs b.rs         # classify given programs
+python3 harness/fuzz/gen.py 1234          # one program on stdout
 ```
 
 Options: `--batch B` (programs per container run, default 48), `--jobs J`
@@ -19,22 +19,22 @@ run-time budget), `--hazard P` (the rate of raw, possibly panicking
 operations; default: chosen per seed from 0 to 0.08), `--max-reduce N`
 (reductions per session), `--no-known` (report the known bugs too),
 `--known-triggers` (also generate what triggers them),
-`--rsc-flags "-Z regalloc=off"` (or `RSC_FLAGS`), `--drop 0|1` (non-Copy
+`--tinyrust-flags "-Z regalloc=off"` (or `TINYRUST_FLAGS`), `--drop 0|1` (non-Copy
 types, moves and Drop in no or every program; default half), `--m5`
 (generics and traits), `--m6` (closures), `--m7` (iterators, sorts and
 HashMap; implies `--m6`), `--num` (the primitive types' methods), `--enums`
 (enum, Option and Result values and returns three times as often, and 2-4
 more enums of up to two words: a tag and one word of payload), `--io` (stdin,
 `env::args`, fs, io::Error, `process::exit`; below). `FUZZ_TIMEOUT` is
-qemu's timeout per program (default 10 s); `RSC_HOST` is the rsc-host to
-test (default `rsc/target/release/rsc-host`), to check a finding against
+qemu's timeout per program (default 10 s); `TINYRUST_HOST` is the tinyrust-host to
+test (default `target/release/tinyrust-host`), to check a finding against
 another branch's build.
 
 Known bugs: `KNOWN` in fuzz.py lists reported, unfixed bugs common
 enough to hide others (name, class, signature regex), and gen.py stops
 generating their triggers unless `--known-triggers`. Both are retired
 when the fix is merged. Now: tuple `!=` (rustc 1.97 calls each element's
-`ne`, rsc `eq`, on purpose: bug 18's fix, b6a8548, covers arrays, slices
+`ne`, tinyrust `eq`, on purpose: bug 18's fix, b6a8548, covers arrays, slices
 and Vecs): no `==`/`!=` (or `same`/`differ`, `PartialEq::eq`/`ne`) on a
 type that reaches a hand PartialEq with its own `ne` through a tuple
 (`ne_split`). At 0ea0dd7 KNOWN is empty: keep-call, bound-output,
@@ -45,7 +45,7 @@ for M6). assert!'s condition temporaries (G200), an Option of a
 negative-discriminant enum in registers (G202) and a skip past the end before an
 in-place collect (G206) are fixed by 2bd3bb28, 6e98d682 and 0730dd9a, lifted and
 retired. A `flat_map` after a `zip` over a `..=` range, folded (G233, fixed by
-67b66754), lifted and retired; the rsc-bloat finds (G221: match guards lowered
+67b66754), lifted and retired; the tinyrust-bloat finds (G221: match guards lowered
 once per path, fixed by c56cd5b1) retired. VecDeque by value (G111), zip-skip-intoiter (G123) and
 skip-take-past-end (G130) are fixed by d4cd7ebe, lifted and retired.
 stepby-fold (G99) and
@@ -59,10 +59,10 @@ panics at a location of its own).
 1. `gen.py` makes B programs from consecutive seeds.
 2. On the host, in parallel: `rustc +1.97.1 --target
    armv7-unknown-linux-musleabi -C overflow-checks=on` (static, rust-lld:
-   the run.sh oracle flags) and `rsc-host --emit=obj`.
+   the run.sh oracle flags) and `tinyrust-host --emit=obj`.
 3. One `docker exec` into a container (`rp2350-native-tcc`, started with
    `--rm`, replaced every 25 batches and removed at exit) runs
-   `harness/in-container.sh` on the batch, in its own `/work/rsc-fuzz-…`
+   `harness/in-container.sh` on the batch, in its own `/work/tinyrust-fuzz-…`
    directory that is removed afterwards: the oracle under qemu-arm, each candidate linked by the
    board's cross tcc with `librsrt.a` and run under qemu-arm. With the
    native runner (`harness/runner.sh`: the default once
@@ -77,7 +77,7 @@ panics at a location of its own).
    (0, 101, other), a panic's `LINE:COL`.
 
 The oracle is built with `-C panic=abort` (otherwise run.sh's flags):
-rsc doesn't unwind, so a panic runs no destructors, and under unwind
+tinyrust doesn't unwind, so a panic runs no destructors, and under unwind
 rustc would print the drops of everything live at the panic. Its SIGABRT
 after a panic message counts as class 101. Core dumps are off
 (`--ulimit core=0` and `ulimit -c 0`): qemu-arm as root wrote a 155 MB
@@ -91,7 +91,7 @@ then stops the run: it is never reported as a link failure. The
 container runs as root, so a change of `/work`'s owner by another job
 can't make in-container.sh's `mktemp` fail.
 
-Each batch gets its own directory, `rsc/target/harness/fuzz-PID-…`,
+Each batch gets its own directory, `target/harness/fuzz-PID-…`,
 removed when the batch is done, so several fuzzers can run at once and
 nothing but `found/` stays on disk. About 440 programs a minute on a
 10-core Mac with no mismatches (reductions take 30 s to a few minutes
@@ -101,31 +101,31 @@ each).
 
 | Class | Meaning |
 |---|---|
-| `rsc-reject` | rsc reports an error on a program rustc accepts (the worst) |
-| `rsc-unsupported` | rsc says "not supported" / "not implemented" |
-| `rsc-crash` | rsc-host panics or dies |
-| `rsc-bloat` | a function in rsc's object (an STT_FUNC symbol) is over 64 KiB (`FN_MAX`) at over 2x its fn's source bytes (`FN_RATIO`: seed 20500632's 36 KiB `main_body` made 64 KiB, the program's size, not bloat), or over 4 KiB at over 6x its fn's source bytes (`RATIO_MIN`, `RATIO_MAX`; generic instances aside); signature: which, and the function's name shape (`rs.S.fN`). On 400 generated programs 19% have a fn over 16 KiB, 1.5% one over 64 KiB, 2.5% one over 6x; no whole program is over 6x (the most is 3.3x) |
-| `rsc-slow` | rsc-host takes over 5 s (`SLOW_S`, confirmed alone), signature: the slowest pass of `-Z time-passes`; or it times out (60 s: saved with orig.rs, not reduced) |
+| `tinyrust-reject` | tinyrust reports an error on a program rustc accepts (the worst) |
+| `tinyrust-unsupported` | tinyrust says "not supported" / "not implemented" |
+| `tinyrust-crash` | tinyrust-host panics or dies |
+| `tinyrust-bloat` | a function in tinyrust's object (an STT_FUNC symbol) is over 64 KiB (`FN_MAX`) at over 2x its fn's source bytes (`FN_RATIO`: seed 20500632's 36 KiB `main_body` made 64 KiB, the program's size, not bloat), or over 4 KiB at over 6x its fn's source bytes (`RATIO_MIN`, `RATIO_MAX`; generic instances aside); signature: which, and the function's name shape (`rs.S.fN`). On 400 generated programs 19% have a fn over 16 KiB, 1.5% one over 64 KiB, 2.5% one over 6x; no whole program is over 6x (the most is 3.3x) |
+| `tinyrust-slow` | tinyrust-host takes over 5 s (`SLOW_S`, confirmed alone), signature: the slowest pass of `-Z time-passes`; or it times out (60 s: saved with orig.rs, not reduced) |
 
-`rsc-bloat` and `rsc-slow` count even when the outcomes agree (a mismatch
+`tinyrust-bloat` and `tinyrust-slow` count even when the outcomes agree (a mismatch
 wins, noting them in its detail), and reduce without a container. Every
 candidate compile runs with `-Z time-passes`; info.txt has the pass times.
-| `link-fail` | rsc's object doesn't link with the cross tcc and librsrt.a |
+| `link-fail` | tinyrust's object doesn't link with the cross tcc and librsrt.a |
 | `cand-crash` | the candidate dies (signal, timeout) where the oracle doesn't |
 | `wrong-outcome` | the status class or the panic location differs |
 | `wrong-output` | stdout differs |
 | `gen-invalid` | rustc rejects the program: a generator bug, saved unreduced |
 | `known` | a known, unfixed bug's signature (`KNOWN`); counted only |
-| `limit` | one of rsc's documented limits (`LIMITS`: 256 levels of nesting); counted only |
+| `limit` | one of tinyrust's documented limits (`LIMITS`: 256 levels of nesting); counted only |
 
 ## found/
 
 One directory per finding: `min.rs` (the reduced reproducer), `info.txt`
 (class, signature, seed and options, the difference, both outputs of
 `min.rs`), `seeds.txt` (every seed with the signature, its options and
-the gen.py commit that made it: `git show REV:rsc/harness/fuzz/gen.py`
+the gen.py commit that made it: `git show REV:harness/fuzz/gen.py`
 regenerates it) and `sigs.txt` (the signatures the directory covers).
-The signature is the normalized message (rejects, link failures), rsc's
+The signature is the normalized message (rejects, link failures), tinyrust's
 panic location (crashes), the status classes (outcomes) or the shape of
 the first differing stdout line (output): a seed whose signature has a
 reduced reproducer is only appended to `seeds.txt`. An unreduced
@@ -185,7 +185,7 @@ bounded recursion (`n`, at most 7 deep), destructuring lets, shadowing,
 3-5 and in 30% of programs expressions of 6-12 operands. At most 24
 expressions nested (`NEST_MAX`) and 400 nodes in one outermost expression
 (`NODE_MAX`; `--node-max N`, 0 for no bound: before it, one seed in a few
-thousand made a 600 KB line, and rsc's codegen is superlinear in function
+thousand made a 600 KB line, and tinyrust's codegen is superlinear in function
 size: 4 MB of code took 70 s, since fixed). At most 20000 nodes in the
 whole program (`TOTAL_MAX`, even with `--node-max 0`: that seed is 250 KB
 now, no ordinary program has over 7100), and lines over 4 KiB are wrapped
@@ -228,7 +228,7 @@ program's Drop locals moved into a closure. A third of the closure
 bodies see only their parameters (no captures). Nothing in a closure
 body moves, so every closure is Fn unless it assigns. Not generated:
 return-position `impl Fn` and capture-free closures coerced to `fn`
-pointers (out of scope for M6: docs/rsc-m6-closures-borrowck.md
+pointers (out of scope for M6: docs/m6-closures-borrowck.md
 section 7), and iterators (`--m7`).
 
 From 61fafed (std's 3.7, G34), with `--m7`: `a..=b` as a source (up to
@@ -255,7 +255,7 @@ statements: a `Vec<Box<dyn>>` pushed, iterated, bumped through
 Fn>` of a moving closure, `&dyn Fn` of one, `&mut dyn FnMut` pushing or
 accumulating; a struct of Box<dyn> fields (destructured); `Option<Box<dyn>>`
 reassigned and taken; a `Box<dyn>` reassigned. Also `sort_unstable_by` and
-`sort_unstable_by_key` (gen.py asserts 20 elements at most: past that rsc's
+`sort_unstable_by_key` (gen.py asserts 20 elements at most: past that tinyrust's
 tie order may differ from ipnsort's, an accepted difference).
 From b90a62a3 (G122 fixed, its entry retired): a generic ADT unsized to a
 dyn with its argument inferred (`DyWr { v: x as i32 }`), and `dyn
@@ -269,7 +269,7 @@ x.wrapping_add(k))`, `&|x| x.rotate_left(..)`), VecDeque by value
 bool or char field, `Result<bool, C3>`, ..) and values of them built,
 matched, flattened, replaced and taken. Not generated (`--known-triggers`
 does): an adapter or consumer on a dyn Iterator
-(`rsc-unsupported-dyn-iterator-adapters`, G132: std-lite has no Iterator
+(`tinyrust-unsupported-dyn-iterator-adapters`, G132: std-lite has no Iterator
 for `Box<I: ?Sized>` or `&mut I: ?Sized`), and `Box<dyn Error>` (L's
 3.4.10, after G65).
 
@@ -281,7 +281,7 @@ formatted with fill and alignment, the `+ # 0` flags, widths and
 precisions (literal, `w$`, `p$`, `.*`), under `{}`, `{:?}`, `format!` and a
 Vec's `{:?}`, and `f.pad` from a user Debug impl (G147, fixed in 485fe789,
 lifted and retired). Never generated:
-`pad_integral` (`rsc-reject-pad-integral`, G148, deferred: not in std-lite's Formatter).
+`pad_integral` (`tinyrust-reject-pad-integral`, G148, deferred: not in std-lite's Formatter).
 
 From 5e200eb0, with `--m7` (`cgen` statements): G3's const generics as
 plan 3.9 scopes them, user `impl<T, const N: usize> Tr for [T; N]` and
@@ -307,14 +307,14 @@ With `--m7`, `th` statements: std threads, with values computed on the main
 thread and only wrapping arithmetic in the spawned ones, so the output is
 deterministic. They cover `thread::scope` over `chunks` (joined in order)
 and `chunks_mut`, and commutative ops on `AtomicI32`/`AtomicU32`. The board
-has no 64-bit atomics, so rsc's std has no `AtomicI64`. They also cover
+has no 64-bit atomics, so tinyrust's std has no `AtomicI64`. They also cover
 `Arc<Mutex<Vec>>` with `spawn` and `join` (sorted, then `strong_count`),
 and mpsc `channel`/`sync_channel`, with either one ordered producer or many
 producers whose values are collected and sorted. Last are a Vec moved into
 `spawn` (also through `Builder::name`) and the `JoinHandle`'s result. `pa`
 statements cover `std::path`: `Path`'s queries and components, `PathBuf`'s
 `push`, `pop`, `set_extension`, `set_file_name` and `with_*`, comparisons,
-`starts_with`/`ends_with`, `join`, and a collected `PathBuf`. rsc's std has
+`starts_with`/`ends_with`, `join`, and a collected `PathBuf`. tinyrust's std has
 no `Path::strip_prefix` yet, so only `--known-triggers` generates it.
 
 `rc` statements (with `--m7`) cover layout. Each program gets one to three
@@ -327,7 +327,7 @@ integer fields and a `repr(transparent)` newtype. The statements print
 (`&T` and `&F` cast to `usize`). They also print array strides, and a union
 written through one field and read through each field no wider than that
 write, so every byte read is initialized. Last are discriminant casts and a
-`match` from an integer back to a variant. rsc doesn't support `packed` and
+`match` from an integer back to a variant. tinyrust doesn't support `packed` and
 `align` reprs, so the generator doesn't make them.
 
 `--m7`: iterators over std-lite's `iter.rs`, each statement in a block
@@ -356,7 +356,7 @@ skip/take, rev().take().for_each, retain, sort_by_key, zip, chain,
 peekable then drop, a for with break, last, max_by_key, map, filter_map
 collect, by_ref().take()) and a `Tw` partial move (`map(|w| w.a)`).
 Not generated: `inspect` (not in std-lite), `wrapping_add`/`wrapping_mul`
-(not in rsc's std; masks instead), `RangeInclusive` as an iterator and
+(not in tinyrust's std; masks instead), `RangeInclusive` as an iterator and
 arrays by value (`IntoIterator` for `[T; N]` needs const generics, G3),
 and rev after copied/cloned or filter_map (no DoubleEndedIterator in
 std-lite, G10, G19).
@@ -377,9 +377,9 @@ classes (`is_alphabetic`, `is_numeric`, `is_alphanumeric`,
 family over a set of edge characters (titlecase, Roman numerals,
 non-ASCII digits and spaces, U+10FFFF; a wide char only as an escape:
 `wide-char-column`, rustc counts it as two columns in a panic's location;
-won't fix (M6): rsc counts columns in chars, rustc in display width). Not generated: what panics inside
+won't fix (M6): tinyrust counts columns in chars, rustc in display width). Not generated: what panics inside
 core (`pow` and `abs` overflow, a radix over 36), whose location is
-core's in rustc and std-lite's in rsc.
+core's in rustc and std-lite's in tinyrust.
 
 `--io`: the program's input in its header, as run.sh's corpus has it:
 `//@ run-args: ..` (0-4 words) and `//@ stdin: "<JSON string>"` (empty,
@@ -403,7 +403,7 @@ makes the io part, so the rest of the program is that of the seed
 without it.
 
 Range-fact hazards (with the hazard rate): raw checks at their edge,
-where a bounds or overflow check rsc may drop must stay: `for i in
+where a bounds or overflow check tinyrust may drop must stay: `for i in
 0..=a.len()` and `while i <= a.len()` indexing `a[i]`, an index bumped
 after the loop test (`i += 2`, `bump(&mut i)`), a bound that grows in
 the loop, a slice that shrinks in it (`s = &s[1..]`), another slice's
@@ -419,7 +419,7 @@ parameter-derived where possible, so edge values (MIN, MAX, ±2^k±1, 0,
 -1, which call sites pass often) arrive at run time. Also
 `match x % C { 0 => .., _ => .. }`, `let r = x % C;` printed with
 `r == 0` (a value and a compare: not just a mask), and among the raw
-hazards `T::MIN / p` with p a parameter (rsc's zero and MIN / -1 checks). Under -1 the
+hazards `T::MIN / p` with p a parameter (tinyrust's zero and MIN / -1 checks). Under -1 the
 dividend is usually `x >> 1`, so `MIN / -1` panics only now and then,
 and never where rustc's lints can see it.
 

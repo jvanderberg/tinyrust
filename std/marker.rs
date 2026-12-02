@@ -1,8 +1,8 @@
 //! std::marker: PhantomData (G175, P's g175-phantom draft). Copy and Sized
 //! stay compiler-known (a `std::marker::Copy` path resolves by its last
-//! segment); Send, Sync and Unpin stay unsupported. rsc-only: rustc
+//! segment); Send, Sync and Unpin stay unsupported. tinyrust-only: rustc
 //! rejects this definition (E0392), so the host build has core's.
-//! No Debug yet: core's prints `PhantomData<{type_name}>`, and rsc has no
+//! No Debug yet: core's prints `PhantomData<{type_name}>`, and tinyrust has no
 //! type_name (a derived Debug holding one is S's G184).
 
 use super::clone::Clone;
@@ -11,7 +11,7 @@ use super::default::Default;
 use super::hash::{Hash, Hasher};
 use super::option::Option::{self, Some};
 
-/// A zero-sized marker that acts as though it owns a `T` (core's). rsc
+/// A zero-sized marker that acts as though it owns a `T` (core's). tinyrust
 /// takes an unused type parameter as is.
 pub struct PhantomData<T: ?Sized>;
 

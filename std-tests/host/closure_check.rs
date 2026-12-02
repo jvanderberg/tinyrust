@@ -798,7 +798,7 @@ mod s {
         stdlite::slice::SliceExt::iter(v)
     }
     zips!();
-    /// rsc lowers an array's by-value into_iter to vec::IntoIter's.
+    /// tinyrust lowers an array's by-value into_iter to vec::IntoIter's.
     pub fn arr9(lo: u32) -> stdlite::vec::IntoIter<u32> {
         IntoIterator::into_iter(vecu(lo, 9))
     }

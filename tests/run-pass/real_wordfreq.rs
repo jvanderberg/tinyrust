@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_wordfreq: a copy of rsc/tests/ports/wordfreq.rs (worker P's ports; keep the two in step).
+// real_wordfreq: a copy of tests/ports/wordfreq.rs (worker P's ports; keep the two in step).
 // wordfreq: the N most common words on stdin, case-folded, with ties broken
 // alphabetically; then a histogram of word lengths.
 //@ run-args: 12

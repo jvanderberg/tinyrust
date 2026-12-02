@@ -1,4 +1,4 @@
-/* panics.rs: the panic calls rsc's generated code makes. The locations are
+/* panics.rs: the panic calls tinyrust's generated code makes. The locations are
  * the ones rustc reports for panics.rs. */
 #include <string.h>
 #include "rsrt.h"

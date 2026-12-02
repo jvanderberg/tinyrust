@@ -12,7 +12,7 @@
 #             (import-rustc-tests.py reads more: see there)
 #
 # A sparse, blobless, depth-1 fetch of that one commit: only those two
-# directories are downloaded. Classifying them (rsc --parse-only, then
+# directories are downloaded. Classifying them (tinyrust --parse-only, then
 # accept/reject and codes against rustc --emit=metadata) comes later.
 set -euo pipefail
 COMMIT=${COMMIT:-8bab26f4f68e0e26f0bb7960be334d5b520ea452}

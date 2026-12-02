@@ -1,5 +1,5 @@
-class: rsc-unsupported (rustc accepts; G132, L)
-signature: error: this use of a `dyn` is not supported in rsc (at std/iter.rs)
+class: tinyrust-unsupported (rustc accepts; G132, L)
+signature: error: this use of a `dyn` is not supported in tinyrust (at std/iter.rs)
 head: b90a62a3 (plan batch 9a, after G122's fix)
 area: std-lite iter.rs: no `impl<I: Iterator + ?Sized> Iterator for Box<I>`,
   and `impl<I: Iterator> Iterator for &mut I` (iter.rs:667) lacks `?Sized`

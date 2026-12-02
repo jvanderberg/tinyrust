@@ -282,7 +282,7 @@ mod c {
     scenarios!();
 }
 
-/// Over std-lite's: write! as rsc lowers it (3.5.3), through FmtAdapter.
+/// Over std-lite's: write! as tinyrust lowers it (3.5.3), through FmtAdapter.
 mod s {
     use stdlite::io::{BufRead, BufReader, BufWriter, Read, Write};
     #[allow(unused_imports)]

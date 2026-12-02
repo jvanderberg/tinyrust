@@ -1,7 +1,7 @@
 //! `std::f64` (P's port): six of core's `f64::consts`, in core 1.97's literal
 //! text (so the bits are core's). Each const is eager at import until C's
 //! lazy consts, so the other 15 stable ones wait (README). The primitive's
-//! own items (`f64::MAX`, `f64::NAN`, ..) are rsc's, not this module's.
+//! own items (`f64::MAX`, `f64::NAN`, ..) are tinyrust's, not this module's.
 
 pub mod consts {
     /// Archimedes' constant (π)

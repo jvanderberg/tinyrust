@@ -12,14 +12,14 @@ R=$(dirname "$H")
 REPO=${RP2350_LINUX:-$(dirname "$R")}
 "$R/build.sh" --board >/dev/null
 . "$H/runner.sh"
-if [[ $RSC_RUNNER == native ]]; then	# on the host: armrun for qemu-arm (runner.sh)
+if [[ $TINYRUST_RUNNER == native ]]; then	# on the host: armrun for qemu-arm (runner.sh)
 	run() { N=$REPO TR=$R Q=$NATIVE_WORK/bin/armrun bash -s; }
 else
-	run() { docker run --rm -i -e N=/native -e TR=/native/rsc -e Q=qemu-arm -v "$REPO:/native:ro" rp2350-native-tcc bash -s; }
+	run() { docker run --rm -i -e N=/native -e TR=/native/tinyrust -e Q=qemu-arm -v "$REPO:/native:ro" rp2350-native-tcc bash -s; }
 fi
 run <<'IN'
 cd "$TR"
-B=target/thumbv7m-none-eabi/release/rsc
+B=target/thumbv7m-none-eabi/release/tinyrust
 fail=0
 check() {	# check NAME WANT-STATUS WANT-SUBSTRING CMD...
 	n=$1 st=$2 want=$3; shift 3
@@ -28,13 +28,13 @@ check() {	# check NAME WANT-STATUS WANT-SUBSTRING CMD...
 	else echo "FAIL $n: status $got: $out"; fail=1; fi
 }
 OBJDUMP=arm-none-eabi-objdump READELF=arm-none-eabi-readelf check check-atrans 0 "ok   $B" python3 "$N/atrans/check-atrans.py" $B
-check version 0 "rsc 0.6.0 (" $Q $B --version
+check version 0 "tinyrust 0.6.0 (" $Q $B --version
 check report 0 "src/sys.rs: " $Q $B src/sys.rs
 # without std.rmeta beside the binary, a compile stops at the import (M5 on)
 check no-std 1 "std.rmeta" $Q $B -c src/sys.rs
 check missing-file 1 "no such file or directory" $Q $B nope.rs
 check usage 2 "unknown option" $Q $B --bogus
-check spawn 0 "spawn: /bin/sh: status 7" $Q $B -Z spawn -- /bin/sh -c 'test "$RSC_SPAWN_TEST" = 1 && exit 7'
+check spawn 0 "spawn: /bin/sh: status 7" $Q $B -Z spawn -- /bin/sh -c 'test "$TINYRUST_SPAWN_TEST" = 1 && exit 7'
 check spawn-signal 0 "status 137" $Q $B -Z spawn -- /bin/sh -c 'kill -9 $$'
 check alloc-stress 0 "alloc-stress: ok" $Q $B -Z alloc-stress
 [ $fail = 0 ] && echo "smoke: PASS" || { echo "smoke: FAIL"; exit 1; }

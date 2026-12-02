@@ -1,7 +1,7 @@
 //! Tokens. A token is 12 bytes: a kind and a byte range. Its text is
 //! always read back from the source, so the lexer copies nothing.
 
-/// The Rust edition. Only 2021 (the default) and 2024 exist in `rsc`.
+/// The Rust edition. Only 2021 (the default) and 2024 exist in `tinyrust`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Edition {
     E2021,

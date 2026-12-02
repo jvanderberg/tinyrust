@@ -4,7 +4,7 @@
 //! `'env`-only signature (no HRTB: the elided `&Scope` is higher-ranked
 //! already), sleep, yield_now, and current() / Thread / ThreadId.
 //!
-//! rsc has no unwinding: a panic in any thread ends the process with 101,
+//! tinyrust has no unwinding: a panic in any thread ends the process with 101,
 //! so `join()` never returns `Err`. current() finds the calling thread
 //! by its stack: each spawned thread registers its stack's range (the
 //! runtime allocates every stack apart) and is found by a local's address;
@@ -103,7 +103,7 @@ impl fmt::Debug for Thread {
     }
 }
 
-/// std's `thread::Result`: the error is a panic's payload, which rsc
+/// std's `thread::Result`: the error is a panic's payload, which tinyrust
 /// never makes (no unwinding); its Debug is std's for `Box<dyn Any>`.
 pub type Result<T> = super::result::Result<T, Box<Payload>>;
 
@@ -349,7 +349,7 @@ impl Builder {
 }
 
 /// `thread::scope`'s: the threads spawned in it, joined before it ends.
-/// std's `Scope<'scope, 'env>` without `'scope` (no HRTB in rsc): a
+/// std's `Scope<'scope, 'env>` without `'scope` (no HRTB in tinyrust): a
 /// spawned closure must outlive `'env`, the scope body's region.
 /// A scoped thread's handle, not yet joined (a type of its own: a
 /// `Vec<u32>` instance in std would stand in for a crate's own).

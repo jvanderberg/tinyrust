@@ -1,6 +1,6 @@
 //@ milestone: M6
 //@ expect: E0501
-// Closure probe 16 (docs/rsc-m6-closures-borrowck.md 1.1): borrowing `r` while a closure holds it uniquely.
+// Closure probe 16 (docs/m6-closures-borrowck.md 1.1): borrowing `r` while a closure holds it uniquely.
 
 fn main() {
     let mut x = (1, 2);

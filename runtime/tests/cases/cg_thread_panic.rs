@@ -1,5 +1,5 @@
 // A panic in a spawned thread (G244): its header names the thread, and
-// rsc ends the process with 101 (no unwinding); here main does the same
+// tinyrust ends the process with 101 (no unwinding); here main does the same
 // after join returns the Err rustc gives it.
 fn main() {
     println!("start");

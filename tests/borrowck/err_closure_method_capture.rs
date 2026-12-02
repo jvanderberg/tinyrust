@@ -1,6 +1,6 @@
 //@ milestone: M6
 //@ expect: E0502
-// Closure probe 17 (docs/rsc-m6-closures-borrowck.md 1.1): `v.push` while a closure that reads `v` is still to be called.
+// Closure probe 17 (docs/m6-closures-borrowck.md 1.1): `v.push` while a closure that reads `v` is still to be called.
 
 fn main() {
     let mut v = vec![1];

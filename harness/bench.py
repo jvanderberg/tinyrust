@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """bench.py DIR NAME...: bench.sh's report from a run directory.
 
-Per program and compiler (rsc, rustc -Oz, tcc): the text of the program's
+Per program and compiler (tinyrust, rustc -Oz, tcc): the text of the program's
 own object file, the instructions executed in its own functions (those the
 object defines, found by name in the executable's symbol table) and in all,
 and whether the output matches rustc's. Writes DIR/report.md and prints it.
@@ -67,15 +67,15 @@ def main():
     d, names = sys.argv[1], sys.argv[2:]
     rows = []
     lines = [
-        "| program | text rsc | text rustc -Oz | text tcc | rsc/rustc | insns rsc | insns rustc | insns tcc | rsc/rustc | output |",
+        "| program | text tinyrust | text rustc -Oz | text tcc | tinyrust/rustc | insns tinyrust | insns rustc | insns tcc | tinyrust/rustc | output |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---|",
     ]
     hot = []
     for n in names:
-        m = {c: measure(d, c, n) for c in ("rsc", "rustc", "tcc")}
-        r, o, t = m["rsc"], m["rustc"], m["tcc"]
+        m = {c: measure(d, c, n) for c in ("tinyrust", "rustc", "tcc")}
+        r, o, t = m["tinyrust"], m["rustc"], m["tcc"]
         ok = []
-        for c in ("rsc", "tcc"):
+        for c in ("tinyrust", "tcc"):
             if m[c] and o:
                 ok.append(c + (" ok" if m[c]["out"] == o["out"] and m[c]["status"] == o["status"] else " DIFFERS"))
         g = lambda x, k: str(x[k]) if x else "-"
@@ -83,7 +83,7 @@ def main():
             n, g(r, "text"), g(o, "text"), g(t, "text"), ratio(r and r["text"], o and o["text"]),
             g(r, "own"), g(o, "own"), g(t, "own"), ratio(r and r["own"], o and o["own"]), ", ".join(ok)))
         rows.append((n, m))
-        for c in ("rsc", "rustc", "tcc"):
+        for c in ("tinyrust", "rustc", "tcc"):
             if m[c]:
                 top = sorted(m[c]["per"].items(), key=lambda kv: -kv[1])[:4]
                 hot.append("- %s %s (all %d): %s" % (n, c, m[c]["total"], ", ".join("%s %d" % kv for kv in top)))

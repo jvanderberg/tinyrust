@@ -4950,7 +4950,7 @@ fn through_ref(&Box<S>) -> () {{
     ));
 }
 
-// ---- closures (M6 prep: docs/rsc-m6-closures-borrowck.md) ----
+// ---- closures (M6 prep: docs/m6-closures-borrowck.md) ----
 
 #[test]
 fn closure_env_slots() {
@@ -5290,7 +5290,7 @@ fn closure_generic_slots() {
     assert_eq!((f1.r.ty, f1.r.off), (r, 2));
 }
 
-// ---- closures, M6 (docs/rsc-m6-closures-borrowck.md 2 and 3) ----
+// ---- closures, M6 (docs/m6-closures-borrowck.md 2 and 3) ----
 //
 // The probes of the note's 1.1 and the textbook cases, as sema lowers
 // them (contract 4.2 to 4.4): a by-reference capture is a borrow into a

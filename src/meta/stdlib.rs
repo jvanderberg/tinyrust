@@ -1,4 +1,4 @@
-//! std as a library (docs/rsc-m5-rmeta.md): `std.rmeta`, read through a
+//! std as a library (docs/m5-rmeta.md): `std.rmeta`, read through a
 //! [`Pread`] (the open file on the board: only the trailer, the sections
 //! while they are imported, and each body blob when mono needs it are in
 //! memory), its tables imported into the user crate's `Tcx` and
@@ -186,7 +186,7 @@ impl crate::ty::LazyFns for StdFns {
 
 impl StdLib {
     /// Open `std.rmeta`'s bytes: an `.rmeta` of this format
-    /// ([`Error::Format`]), marked std and written by this rsc build
+    /// ([`Error::Format`]), marked std and written by this tinyrust build
     /// ([`Error::Stale`]).
     pub fn open(bytes: Vec<u8>) -> R<StdLib> {
         StdLib::open_reader(Box::new(Owned(bytes)))

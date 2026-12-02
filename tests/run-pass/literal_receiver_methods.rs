@@ -1,6 +1,6 @@
 //@ milestone: M5
 // A method of a blanket impl on an integer or float literal's type
-// (`5.to_string()`'s shape, docs/rsc-m5-format.md gap C): found through the
+// (`5.to_string()`'s shape, docs/m5-format.md gap C): found through the
 // impl that applies to any T, the literal then defaulting to i32 (f64);
 // and with a trait's one impl for an integer type, the literal becomes
 // that type (as rustc's inference).

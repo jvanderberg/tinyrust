@@ -1,6 +1,6 @@
 //@ milestone: M6
 // G118: `match e {}` on an empty enum (the Infallible idiom) is
-// exhaustive; rsc said E0004 "`_` not covered".
+// exhaustive; tinyrust said E0004 "`_` not covered".
 enum Never {}
 fn f(r: Result<u32, Never>) -> u32 {
     match r {

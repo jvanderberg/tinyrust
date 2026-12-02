@@ -2,7 +2,7 @@
 // G121: in a generic fn, a trait impl for `&mut T` (or `&T`) whose bound
 // fails was taken at the receiver's own autoderef step, ahead of the
 // inherent method one step on (rustc drops it: its bound fails).
-// Std-free; each of the three shapes rsc rejected or mis-resolved.
+// Std-free; each of the three shapes tinyrust rejected or mis-resolved.
 trait Other {}
 trait Mine {
     fn as_ref(&self) -> u32;

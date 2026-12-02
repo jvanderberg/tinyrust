@@ -1,4 +1,4 @@
-//! `std::fs` (docs/rsc-m6-plan.md 3.5.4): File and the whole-file
+//! `std::fs` (docs/m6-plan.md 3.5.4): File and the whole-file
 //! helpers, over librsrt's open/read/write/close/unlink (3.5.1); G170's
 //! directories over rs_mkdir, rs_rmdir, rs_opendir and rs_getdents. A path is
 //! std's `P: AsRef<Path>` (G171). A path with a NUL in it fails as rustc's

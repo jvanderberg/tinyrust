@@ -1,4 +1,4 @@
-//! Traits with static dispatch (docs/rsc-m5-sema.md, "Traits").
+//! Traits with static dispatch (docs/m5-sema.md, "Traits").
 //!
 //! A trait's methods are declared as generic FnDefs: `Param(0)` is Self,
 //! `Param(1..=g)` the trait's parameters, then the method's own; a default

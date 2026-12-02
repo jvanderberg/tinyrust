@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""bench-compile.py: the cost of one rsc compile, by phase (bench-compile.sh).
+"""bench-compile.py: the cost of one tinyrust compile, by phase (bench-compile.sh).
 
-    bench-compile.py map NM RSC > MAP     (host) each function's address
+    bench-compile.py map NM TINYRUST > MAP     (host) each function's address
                                           range, category and name
     bench-compile.py attr MAP < TRACE     (container) a qemu-arm -singlestep
                                           -d exec trace: instructions by
@@ -28,28 +28,28 @@ import sys
 SEGS = ["before", "strings", "files", "closures", "tys", "adts", "adt_regions", "fns", "data", "lang", "sema+rest"]
 # Rmeta::section, whatever Rmeta is generic over (Owned once, now
 # Box<dyn Pread>): a name in the map, its spaces as `_`.
-SECTION = re.compile(r"rsc::meta::rmeta::Rmeta<[^|]*>>::section(?:\||$)")
+SECTION = re.compile(r"tinyrust::meta::rmeta::Rmeta<[^|]*>>::section(?:\||$)")
 
 
 def category(n):
     n = n.lstrip("<")
-    if n.startswith("rsc::meta::body"):
+    if n.startswith("tinyrust::meta::body"):
         return "rmeta-bodies"
-    if n.startswith("rsc::meta"):
+    if n.startswith("tinyrust::meta"):
         return "rmeta-tables"
-    if n.startswith("rsc::sema::stdmeta"):
+    if n.startswith("tinyrust::sema::stdmeta"):
         return "rmeta-sema"
-    if n.startswith(("rsc::sema", "rsc::ir")):
+    if n.startswith(("tinyrust::sema", "tinyrust::ir")):
         return "sema"
-    if n.startswith("rsc::syntax::intern"):
+    if n.startswith("tinyrust::syntax::intern"):
         return "-"
-    if n.startswith("rsc::syntax"):
+    if n.startswith("tinyrust::syntax"):
         return "parse"
-    if n.startswith("rsc::borrowck"):
+    if n.startswith("tinyrust::borrowck"):
         return "borrowck"
-    if n.startswith("rsc::codegen"):
+    if n.startswith("tinyrust::codegen"):
         return "codegen"
-    if n.startswith(("rsc::driver", "rsc::main")):
+    if n.startswith(("tinyrust::driver", "tinyrust::main")):
         return "driver"
     return "-"
 

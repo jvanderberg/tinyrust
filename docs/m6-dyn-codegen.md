@@ -1,7 +1,7 @@
-# rsc M6: dyn Trait in codegen (what C has, and what it needs from 3.4)
+# tinyrust M6: dyn Trait in codegen (what C has, and what it needs from 3.4)
 
 Worker C (codegen, `.rmeta`, the runtime), for the coordinator to fold into
-contract 3.4 (docs/rsc-m6-plan.md). Plan section 3.4 fixes the runtime
+contract 3.4 (docs/m6-plan.md). Plan section 3.4 fixes the runtime
 shape: vtables `{drop, size, align, methods…}` in `.rodata`, a virtual call
 as `ldr` + `blx`, `&dyn` in two registers, and `Box<dyn>` dropped through
 the vtable's drop and size. This note says what codegen has built for that,
@@ -114,7 +114,7 @@ upcasting.
   `call()`/`emit_call()` split, whose first-word and slot paths stay in
   the binary. `Cx::vtable`, `call_virtual` and `drop_box_dyn` are
   unreachable until the IR drives them, and rsrt is linked into
-  programs, not into rsc.
+  programs, not into tinyrust.
 - Wiring, estimated:
   - the layout arm: about 50 B;
   - `Callee::Virtual` in the call path: about 150 B;

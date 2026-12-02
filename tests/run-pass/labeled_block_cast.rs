@@ -1,5 +1,5 @@
 //@ milestone: M2
-// fuzz: rsc-reject-labeled-block-under-cast (bug 8).
+// fuzz: tinyrust-reject-labeled-block-under-cast (bug 8).
 // A labeled block (or a `loop`) under `as`: the cast's type is only a hint
 // (rustc's ExpectCastableToType), so the block's `break` values and tail
 // have their own type, which is then cast.

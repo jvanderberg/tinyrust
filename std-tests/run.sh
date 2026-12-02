@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# run.sh: std-lite's tests under host rustc, before rsc can compile them.
+# run.sh: std-lite's tests under host rustc, before tinyrust can compile them.
 #
-#   rsc/std-tests/run.sh [--bless] [--keep] [NAME...]
+#   std-tests/run.sh [--bless] [--keep] [NAME...]
 #
-# The programs are rsc's M5 std corpus, rsc/tests/run-pass/std_*.rs, plus
+# The programs are tinyrust's M5 std corpus, tests/run-pass/std_*.rs, plus
 # the oracle-only ones here. Each NAME.rs is an ordinary Rust program (no inner attributes, no
-# `?` or iterators: what M5's rsc will have; `vec!` and `format!` are
-# std-lite's, std/host/lib.rs's, as rsc lowers them). It is built
+# `?` or iterators: what M5's tinyrust will have; `vec!` and `format!` are
+# std-lite's, std/host/lib.rs's, as tinyrust lowers them). It is built
 # twice with the pinned rustc (rust-toolchain.toml), edition 2021,
 # overflow checks on, panic=unwind:
 #   1. the oracle: as it is, against real std;
-#   2. the candidate: against std-lite (rsc/std/host/lib.rs, the crate
+#   2. the candidate: against std-lite (std/host/lib.rs, the crate
 #      `stdlite`), through a wrapper that glob-imports stdlite::prelude
 #      (which shadows std's prelude: Vec, String, Box, Option, Result,
 #      drop) and stdlite's `vec!` and `format!`, and include!s the program. The wrapper also checks at exit
@@ -23,8 +23,8 @@
 # the oracle. host/ext_check.rs then checks the std-lite code it uses.
 # Both run, and stdout, the exit status, and a panic's LINE:COL and
 # message must match. --bless writes NAME.stdout and NAME.outcome (the
-# oracle's, in rsc/tests/run-pass's format) so the files can join the
-# rsc corpus at M5 step 4. The work directory, rsc/target/std-tests, is
+# oracle's, in tests/run-pass's format) so the files can join the
+# tinyrust corpus at M5 step 4. The work directory, target/std-tests, is
 # removed at the end unless --keep.
 set -euo pipefail
 D=$(cd "$(dirname "$0")" && pwd)
@@ -61,7 +61,7 @@ RUSTC=(rustc "+$TC" --edition 2021 -C overflow-checks=on -C panic=unwind)
 
 "${RUSTC[@]}" --crate-type rlib --crate-name stdlite -D warnings "$R/std/host/lib.rs" --out-dir "$W"
 
-# outcome ERRFILE STATUS: rsc/tests/run-pass's NAME.outcome line
+# outcome ERRFILE STATUS: tests/run-pass's NAME.outcome line
 outcome() {
 	if [[ $2 -eq 0 ]]; then
 		echo "class=0"
@@ -115,7 +115,7 @@ static STDLITE_INIT: extern "C" fn() = stdlite_init;
 WRAP
 	why=
 	only=0
-	# inputs, as the harness's (docs/rsc-m6-plan.md 3.5.6): NAME.stdin
+	# inputs, as the harness's (docs/m6-plan.md 3.5.6): NAME.stdin
 	# and "//@ run-args:"; each run in a fresh directory
 	inp=/dev/null
 	[[ -f $dir/$n.stdin ]] && inp=$dir/$n.stdin

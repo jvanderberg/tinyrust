@@ -1,6 +1,6 @@
 //! `std::time` (G141): `Duration` as core 1.97's, `{secs: u64, nanos:
 //! u32}` with `nanos < 1_000_000_000`. Not here: `Instant` and `SystemTime`
-//! (docs/rsc-coverage.md row 36, by design), the u128 forms (`as_millis`,
+//! (docs/coverage.md row 36, by design), the u128 forms (`as_millis`,
 //! `as_micros`, `as_nanos`, `from_nanos_u128`: G142), and the float
 //! conversions into a Duration (`from_secs_f64` and the rest, `mul_f64`,
 //! `div_f64`, `try_from_secs_*`: core's exact rounding, not yet).

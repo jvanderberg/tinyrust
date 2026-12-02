@@ -3,7 +3,7 @@
 // eight stack words: both sides copy the stack part with one memcpy,
 // whatever the alignment. (They went a word at a time through byte and
 // halfword stores and loads, 3-13 bytes of code per byte of data: fuzz
-// rsc-bloat, gen.py seed 2100048.) Odd sizes end in a partial word; an
+// tinyrust-bloat, gen.py seed 2100048.) Odd sizes end in a partial word; an
 // argument after the split one goes on the stack after it.
 //@ max-text: 8192
 //@ max-text-v0: 24576

@@ -1,5 +1,5 @@
 //@ milestone: M6
-// G124 (fuzz found/rsc-reject-dyn-fn-closure-infer): a closure in
+// G124 (fuzz found/tinyrust-reject-dyn-fn-closure-infer): a closure in
 // `Box::new(..)` or behind `&` at an expected `dyn Fn*(A) -> R` takes its
 // parameter types from the dyn's signature, as from an `F: Fn(A) -> R`.
 fn adder(k: i64) -> Box<dyn Fn(i64) -> i64> {

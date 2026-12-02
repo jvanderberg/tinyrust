@@ -1,8 +1,8 @@
 //@ milestone: M2
 // A match guard whose block declares a `let`, in a `for` loop, with a later
-// arm overlapping the guarded range: rsc lowers the guard once per range
+// arm overlapping the guarded range: tinyrust lowers the guard once per range
 // segment, and each copy needs its own StorageLive/StorageDead (the
-// fuzzer's rsc-reject-guard-let-in-loop: a false E0384).
+// fuzzer's tinyrust-reject-guard-let-in-loop: a false E0384).
 fn f(a1: u32) -> u32 {
     let mut n = 0;
     for _ in 0..2 {

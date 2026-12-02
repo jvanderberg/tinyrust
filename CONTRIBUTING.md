@@ -1,4 +1,4 @@
-# Working on rsc
+# Working on tinyrust
 
 How the compiler is laid out, the interfaces between its parts, the
 conventions it follows, and where it differs from rustc on purpose. For an
@@ -6,7 +6,6 @@ overview, see [README.md](README.md). The design and its decisions are in
 [docs/rust-compiler-plan.md](docs/rust-compiler-plan.md).
 
 ```sh
-cd rsc
 cargo test                                     # host: library unit tests
 cargo build --lib --target thumbv7m-none-eabi  # the library builds for the board too
 ```
@@ -26,26 +25,26 @@ The differential suites, fuzzer and memory check are described in
 | `src/codegen/` | Layout, lowering to Thumb-2, register allocation, the ELF writer |
 | `src/meta/` | The `.rmeta` format for std-lite |
 | `src/driver.rs` | Command-line options, the pass pipeline, linking |
-| `src/sys.rs`, `src/bin/` | Host and board system interfaces; `rsc-host` and the board `rsc` |
+| `src/sys.rs`, `src/bin/` | Host and board system interfaces; `tinyrust-host` and the board `tinyrust` |
 | `std/`, `std-tests/` | std-lite (subset Rust source) and its tests under rustc |
 | `runtime/` | `librsrt.a`, the C runtime; its header is the codegen ABI |
 | `tests/`, `harness/` | Test corpora and the differential harness |
 
 ## Install layout (on the board)
 
-`rsc` finds its runtime and linker like this (`src/driver.rs`):
+`tinyrust` finds its runtime and linker like this (`src/driver.rs`):
 
 | What | Where |
 |---|---|
-| Runtime and std | `std.rmeta`, `libstd.a` and `librsrt.a`, all from one directory: `RSC_LIB/` if `RSC_LIB` is set. Otherwise, for `PREFIX/bin/rsc`, `PREFIX/lib/rsc/` (`/usr/bin/rsc` → `/usr/lib/rsc/`); for `rsc` anywhere else, `lib/` beside it (`/mnt/sd/extras/rsc/lib/`). Without its own path, `/mnt/sd/extras/rsc/lib/`. |
-| std | `LIB/std.rmeta`, read at every compile. It's an error if it is missing or from another rsc build. `rsc-host -Z build-std -o LIB` makes it and `libstd.a`; `-Z std=source` uses the std embedded in `rsc-host` instead ([docs/rsc-m5-rmeta.md](docs/rsc-m5-rmeta.md)). |
-| Linker | `/usr/bin/cc` (tcc), or `RSC_CC`: `cc -o OUT OBJ LIB/libstd.a LIB/librsrt.a [-g]` |
-| Scratch (the object before linking) | `RSC_TMP`; then `/mnt/sd/.rsc-tmp` (created) when `/mnt/sd` is mounted; then the output's directory. Never `/tmp` (a 512 KiB RAM tmpfs). |
+| Runtime and std | `std.rmeta`, `libstd.a` and `librsrt.a`, all from one directory: `TINYRUST_LIB/` if `TINYRUST_LIB` is set. Otherwise, for `PREFIX/bin/tinyrust`, `PREFIX/lib/tinyrust/` (`/usr/bin/tinyrust` → `/usr/lib/tinyrust/`); for `tinyrust` anywhere else, `lib/` beside it (`/mnt/sd/extras/tinyrust/lib/`). Without its own path, `/mnt/sd/extras/tinyrust/lib/`. |
+| std | `LIB/std.rmeta`, read at every compile. It's an error if it is missing or from another tinyrust build. `tinyrust-host -Z build-std -o LIB` makes it and `libstd.a`; `-Z std=source` uses the std embedded in `tinyrust-host` instead ([docs/m5-rmeta.md](docs/m5-rmeta.md)). |
+| Linker | `/usr/bin/cc` (tcc), or `TINYRUST_CC`: `cc -o OUT OBJ LIB/libstd.a LIB/librsrt.a [-g]` |
+| Scratch (the object before linking) | `TINYRUST_TMP`; then `/mnt/sd/.tinyrust-tmp` (created) when `/mnt/sd` is mounted; then the output's directory. Never `/tmp` (a 512 KiB RAM tmpfs). |
 | Big links | `TCC_LINK_SCRATCH` is set to the scratch directory when the object is over 256 KiB |
 
-`harness/pack-board.sh` packs `rsc/` for `/mnt/sd/extras/` with
+`harness/pack-board.sh` packs `tinyrust/` for `/mnt/sd/extras/` with
 `lib/librsrt.a`, and `lib/std.rmeta` and `lib/libstd.a` from the same
-tree's `rsc-host`. The harness (`run.sh`, `bench.sh`, the fuzzer) builds std
+tree's `tinyrust-host`. The harness (`run.sh`, `bench.sh`, the fuzzer) builds std
 into each run's `std/`.
 
 ## Interfaces
@@ -59,7 +58,7 @@ into each run's `std/`.
   borrowck checks it once (with opaque `Param`s; `FnDef.copy_params` says
   which are `Copy`). sema then makes instances: concrete FnDefs with
   `instance_of`, substituted copies of the generic body, which skip
-  borrowck. Design: [docs/rsc-m5-sema.md](docs/rsc-m5-sema.md).
+  borrowck. Design: [docs/m5-sema.md](docs/m5-sema.md).
 - **Drops.** Drop elaboration is an IR rewrite (`borrowck::elaborate`, run
   after `check_body`, before a body is stored or lowered). Drop glue is IR
   that sema synthesizes, and codegen lowers a `Drop` as a call to the
@@ -111,23 +110,23 @@ into each run's `std/`.
 
 ## Known differences from rustc (accepted)
 
-Places where rsc's observable behaviour differs from rustc's on purpose,
+Places where tinyrust's observable behaviour differs from rustc's on purpose,
 because matching it would cost more board text than it's worth. Each has a
 fuzz gate or a test note pointing here.
 
-- **Panic location column with wide characters.** rsc counts a location's
+- **Panic location column with wide characters.** tinyrust counts a location's
   column in chars; rustc counts display width, so an East Asian Wide
-  character earlier on the same line moves rustc's column by 2 and rsc's by
+  character earlier on the same line moves rustc's column by 2 and tinyrust's by
   1. Matching it needs a Unicode width table (1 KB or more of text).
 - **`Range<u64>`/`Range<i64>` `.len()` is accepted** by std-lite, because
-  rsc doesn't fall back to `i32` for `(0..3).len()`. rustc rejects it on
+  tinyrust doesn't fall back to `i32` for `(0..3).len()`. rustc rejects it on
   32-bit targets.
 - **`array.into_iter()` and `for x in array` go through a
   `vec::IntoIter`**, one heap allocation. The output and drop order are
   rustc's; only the type's name and the allocation differ.
 - **HashMap and HashSet iterate in a different order** (FNV-1a and open
   addressing, not SipHash). rustc's order is randomized anyway.
-- **A fn returning `impl Trait` shows callers its body's type.** rsc checks
+- **A fn returning `impl Trait` shows callers its body's type.** tinyrust checks
   the bound on the hidden type, then lets callers see the concrete type. A
   caller can use that type's inherent methods and other traits, or assign
   it to a variable of the concrete type; rustc rejects those. Two such fns
@@ -148,6 +147,6 @@ fuzz gate or a test note pointing here.
   E0393. Missed errors, for board text: E0038 for a `trait T: Sized`, and
   E0224 for a `dyn` with no trait (`dyn 'a`). A dyn prints as `dyn Tr`,
   without its arguments.
-- **`fmt::Formatter`'s fields are reachable** (`f.spec`, `f.out`): rsc's
+- **`fmt::Formatter`'s fields are reachable** (`f.spec`, `f.out`): tinyrust's
   Formatter is a compiler-built struct whose fields std's accessors read.
   rustc says E0616 (private field). A missed error only.

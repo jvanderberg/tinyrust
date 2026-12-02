@@ -723,7 +723,7 @@ pub fn relate(tcx: &Tcx, pool: &[u32], var: &AdtVariance, a: Rty, b: Rty, v: Var
         }
         // One closure type: its upvars, as a tuple's (rustc relates a
         // closure's arguments invariantly; borrowck relates its upvars by
-        // `v`, the permissive side, docs/rsc-m6-closures-borrowck.md 4.1).
+        // `v`, the permissive side, docs/m6-closures-borrowck.md 4.1).
         (TyKind::Closure(x, xa), TyKind::Closure(y, xb)) if x == y => {
             let (Some(ta), Some(tb)) = (upvar_tys(tcx, *x, xa), upvar_tys(tcx, *y, xb)) else { return };
             let (mut oa, mut ob) = (a.off, b.off);

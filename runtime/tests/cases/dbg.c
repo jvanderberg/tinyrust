@@ -1,4 +1,4 @@
-/* dbg.rs, as rsc's generated Debug impls would call the runtime. */
+/* dbg.rs, as tinyrust's generated Debug impls would call the runtime. */
 #include <string.h>
 #include "rsrt.h"
 #define W(s) rs_write(&rs_stdout, s, sizeof s - 1)

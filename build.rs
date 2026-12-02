@@ -1,10 +1,10 @@
-//! The board binary's link (src/bin/rsc/, an ATRANS v3 program): link-arm.x
+//! The board binary's link (src/bin/tinyrust/, an ATRANS v3 program): link-arm.x
 //! gives the two segments, with 4 KiB pages instead of lld's 64 KiB so the
 //! file has no padding. Owner: the infra workstream.
 //!
 //! And for every build, `OUT_DIR/build_id.rs`: `BUILD_ID`, a 64-bit FNV-1a
-//! hash of rsc's sources (`src/`) and std-lite's (`std/*.rs`), which
-//! `.rmeta` files and libstd.a carry (docs/rsc-m5-rmeta.md section 4;
+//! hash of tinyrust's sources (`src/`) and std-lite's (`std/*.rs`), which
+//! `.rmeta` files and libstd.a carry (docs/m5-rmeta.md section 4;
 //! workstream F).
 
 use std::path::{Path, PathBuf};
@@ -15,8 +15,8 @@ fn main() {
     if std::env::var("TARGET").as_deref() == Ok("thumbv7m-none-eabi") {
         let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
         println!("cargo:rustc-link-search={dir}");
-        println!("cargo:rustc-link-arg-bin=rsc=-Tlink-arm.x");
-        println!("cargo:rustc-link-arg-bin=rsc=-zmax-page-size=4096");
+        println!("cargo:rustc-link-arg-bin=tinyrust=-Tlink-arm.x");
+        println!("cargo:rustc-link-arg-bin=tinyrust=-zmax-page-size=4096");
     }
     build_id();
 }
@@ -42,7 +42,7 @@ fn build_id() {
     println!("cargo:rerun-if-changed=std");
     let mut files = Vec::new();
     sources(&root.join("src"), true, &mut files);
-    // std/host/ is rustc's shims, never read by rsc
+    // std/host/ is rustc's shims, never read by tinyrust
     sources(&root.join("std"), false, &mut files);
     files.sort();
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -63,8 +63,8 @@ fn build_id() {
         "/// FNV-1a of src/ and std/*.rs (build.rs).\npub const BUILD_ID: u64 = {h:#018x};\n\
          /// `rs_std_` and BUILD_ID in hex: std.o's symbol (codegen::lower::CgOpts::lib).\n\
          pub const STD_ID_SYMBOL: &str = \"rs_std_{h:016x}\";\n\
-         /// `rsc --version`: the package version and BUILD_ID.\n\
-         pub const VERSION: &str = \"rsc {v} (a Rust subset, milestone 6; build {h:016x})\";\n",
+         /// `tinyrust --version`: the package version and BUILD_ID.\n\
+         pub const VERSION: &str = \"tinyrust {v} (a Rust subset, milestone 6; build {h:016x})\";\n",
         v = std::env::var("CARGO_PKG_VERSION").unwrap()
     );
     if std::fs::read_to_string(&out).ok().as_deref() != Some(s.as_str()) {

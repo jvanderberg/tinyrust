@@ -2,11 +2,11 @@
 # build.sh: build librsrt.a.
 #
 #   build.sh gcc [OUT]    atrans-gcc -Os: the shipped library, in OUT
-#                         (default /work/rsc-runtime-build/gcc) and copied
-#                         to rsc/runtime/librsrt.a, where rsc's harness
+#                         (default /work/tinyrust-runtime-build/gcc) and copied
+#                         to runtime/librsrt.a, where tinyrust's harness
 #                         looks for it (RSRT=path overrides it there)
 #   build.sh tcc [OUT]    the board's tcc under qemu-arm (ROOT = its root),
-#                         default OUT /work/rsc-runtime-build/tcc
+#                         default OUT /work/tinyrust-runtime-build/tcc
 #   build.sh board [OUT]  on the board itself, with cc; default ./build-board
 #   build.sh native [OUT] on the host, no container: arm-none-eabi-gcc -Os
 #                         (NATIVE_GCC) for the atrans gcc's target (cortex-m4,
@@ -19,7 +19,7 @@
 #   build.sh              gcc, then tcc
 #
 # gcc and tcc run in the rp2350-native-tcc image:
-#   ROOT=/work/rsc-spike/root tcc/run-host.sh sh /native/rsc/runtime/build.sh
+#   ROOT=/work/rsc-spike/root tcc/run-host.sh sh /native/tinyrust/runtime/build.sh
 # Plain POSIX sh: the board's is busybox. OUT gets the objects, librsrt.a
 # and rsrt.h.
 set -eu
@@ -40,7 +40,7 @@ build() {	# build MODE OUT
 	native)
 		G=${NATIVE_GCC:-arm-none-eabi-gcc}
 		SR=${SYSROOT:-${NATIVE_WORK:-$HOME/.cache/rp2350-native-work}/tcc-sysroot-board}
-		[ -d "$SR/include" ] || { echo "build.sh: no $SR/include: run rsc/harness/native-setup.sh" >&2; exit 2; }
+		[ -d "$SR/include" ] || { echo "build.sh: no $SR/include: run harness/native-setup.sh" >&2; exit 2; }
 		CC="$G -mcpu=cortex-m4 -mthumb -mfloat-abi=soft -fno-short-enums -Os -Wall -Wextra
 		 -fno-unwind-tables -fno-asynchronous-unwind-tables -nostdinc -isystem $SR/include
 		 -isystem $($G -print-file-name=include) -D__linux__ -D__unix__ -D__gnu_linux__"
@@ -71,7 +71,7 @@ default_out() {
 	case $1 in
 	board) echo ./build-board ;;
 	native) echo "$S/build-native" ;;
-	*) echo "/work/rsc-runtime-build/$1" ;;
+	*) echo "/work/tinyrust-runtime-build/$1" ;;
 	esac
 }
 

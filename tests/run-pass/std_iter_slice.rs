@@ -70,7 +70,7 @@ fn main() {
     for i in 0..5 {
         n.push(Noisy { id: i });
     }
-    // (the type written out until rsc normalizes `into_iter()`'s
+    // (the type written out until tinyrust normalizes `into_iter()`'s
     // projection, gap G2)
     let mut it: std::vec::IntoIter<Noisy> = n.into_iter();
     let a = it.next();

@@ -1,5 +1,5 @@
 //! The driver: the command line and the passes it runs, shared by the board
-//! binary (`src/bin/rsc/`) and the host one (`src/bin/host.rs`). Everything
+//! binary (`src/bin/tinyrust/`) and the host one (`src/bin/host.rs`). Everything
 //! it touches goes through [`crate::sys::Sys`]. Owner: the infra workstream.
 //!
 //! Phase 1: it parses the options, reads the input and reports on it. It
@@ -12,23 +12,23 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use crate::sys::{errno_text, Sys};
 
-/// `rsc --version` (build.rs: the package version and BUILD_ID).
+/// `tinyrust --version` (build.rs: the package version and BUILD_ID).
 pub use crate::meta::VERSION;
 
 /// Exit statuses, as rustc's: 0 success, 1 a compile error; 2 a usage
-/// error; 101 an internal error (a panic in rsc).
+/// error; 101 an internal error (a panic in tinyrust).
 pub const EXIT_OK: i32 = 0;
 pub const EXIT_ERROR: i32 = 1;
 pub const EXIT_USAGE: i32 = 2;
 
-const USAGE: &str = "usage: rsc [OPTIONS] INPUT.rs [FILE.c|FILE.o..]
+const USAGE: &str = "usage: tinyrust [OPTIONS] INPUT.rs [FILE.c|FILE.o..]
   -o PATH                 output file (default: INPUT without .rs)
   -c                      object file only (--emit=obj)
   --emit=KIND[,KIND]      link (default), obj, metadata, ir, lir, listing
   --parse-only            parse, then stop
   --edition 2021|2024     the language edition (default 2021)
   -C overflow-checks=on|off
-  -O, -C opt-level=N      accepted and ignored: rsc has one level
+  -O, -C opt-level=N      accepted and ignored: tinyrust has one level
   -g                      keep the symbol table at link time
   -W unchecked            say where borrow checking was skipped
   -Z time-passes          pass times and peak memory, to stderr
@@ -70,9 +70,9 @@ pub struct Options<'a> {
     /// `-Z build-std -o DIR`: std-lite as a library, DIR/libstd.a and
     /// DIR/std.rmeta, with no input (host only)
     pub build_std: bool,
-    /// `-Z std=source`: std from the source embedded in rsc-host, not from
+    /// `-Z std=source`: std from the source embedded in tinyrust-host, not from
     /// RUNTIME/std.rmeta and libstd.a (host only; for one step:
-    /// docs/rsc-m5-rmeta.md)
+    /// docs/m5-rmeta.md)
     pub std_source: bool,
     pub help: bool,
     pub version: bool,
@@ -116,7 +116,7 @@ impl Out {
 }
 
 fn err(sys: &mut dyn Sys, msg: &str) {
-    sys.stderr("rsc: error: ");
+    sys.stderr("tinyrust: error: ");
     sys.stderr(msg);
     sys.stderr("\n");
 }
@@ -124,9 +124,9 @@ fn err(sys: &mut dyn Sys, msg: &str) {
 fn usage_err(sys: &mut dyn Sys, msg: &str, arg: &str) -> Result<Options<'static>, i32> {
     let mut o = Out::new();
     o.s(msg).s(": ").s(arg).s("\n");
-    sys.stderr("rsc: error: ");
+    sys.stderr("tinyrust: error: ");
     sys.stderr(o.as_str());
-    sys.stderr("try 'rsc --help'\n");
+    sys.stderr("try 'tinyrust --help'\n");
     Err(EXIT_USAGE)
 }
 
@@ -283,7 +283,7 @@ pub fn default_output(input: &str) -> &str {
 }
 
 fn spawn_test(sys: &mut dyn Sys, argv: &[&str]) -> i32 {
-    match sys.spawn_wait(argv, &[("RSC_SPAWN_TEST", "1")]) {
+    match sys.spawn_wait(argv, &[("TINYRUST_SPAWN_TEST", "1")]) {
         Ok(st) => {
             let mut o = Out::new();
             o.s("spawn: ").s(argv[0]).s(": status ").i(st as i64).s("\n");
@@ -884,37 +884,37 @@ fn join(dir: &str, name: &str) -> String {
     s
 }
 
-/// The runtime archive. `RSC_LIB=DIR` names its directory; otherwise it
-/// is found from rsc's own path (plan 6.1): `PREFIX/bin/rsc` uses
-/// `PREFIX/lib/rsc/` (the rootfs: /usr/bin/rsc, /usr/lib/rsc/), and rsc
+/// The runtime archive. `TINYRUST_LIB=DIR` names its directory; otherwise it
+/// is found from tinyrust's own path (plan 6.1): `PREFIX/bin/tinyrust` uses
+/// `PREFIX/lib/tinyrust/` (the rootfs: /usr/bin/tinyrust, /usr/lib/tinyrust/), and tinyrust
 /// anywhere else uses `lib/` beside it (the SD extras:
-/// /mnt/sd/extras/rsc/rsc, /mnt/sd/extras/rsc/lib/). Without its own
-/// path, /mnt/sd/extras/rsc/lib.
+/// /mnt/sd/extras/tinyrust/tinyrust, /mnt/sd/extras/tinyrust/lib/). Without its own
+/// path, /mnt/sd/extras/tinyrust/lib.
 pub fn runtime_dir(sys: &mut dyn Sys) -> String {
-    if let Some(d) = sys.getenv("RSC_LIB") {
+    if let Some(d) = sys.getenv("TINYRUST_LIB") {
         if !d.is_empty() {
             return d;
         }
     }
     match sys.exe_path() {
         Some(exe) => runtime_dir_for(&exe),
-        None => String::from("/mnt/sd/extras/rsc/lib"),
+        None => String::from("/mnt/sd/extras/tinyrust/lib"),
     }
 }
 
 pub fn runtime_dir_for(exe: &str) -> String {
     let d = dir_of(exe);
     if d == "/bin" || d.ends_with("/bin") {
-        join(dir_of(d), "lib/rsc")
+        join(dir_of(d), "lib/tinyrust")
     } else {
         join(d, "lib")
     }
 }
 
-/// Scratch space (plan 4.1): RSC_TMP, else /mnt/sd/.rsc-tmp when /mnt/sd
+/// Scratch space (plan 4.1): TINYRUST_TMP, else /mnt/sd/.tinyrust-tmp when /mnt/sd
 /// is mounted, else beside the output. Never /tmp.
 pub fn scratch_dir(sys: &mut dyn Sys, out: &str) -> String {
-    if let Some(d) = sys.getenv("RSC_TMP") {
+    if let Some(d) = sys.getenv("TINYRUST_TMP") {
         if !d.is_empty() {
             let _ = sys.mkdir(&d);
             return d;
@@ -922,7 +922,7 @@ pub fn scratch_dir(sys: &mut dyn Sys, out: &str) -> String {
     }
     if let Ok(m) = sys.read_file("/proc/mounts") {
         if m.split(|&b| b == b'\n').any(|l| l.split(|&b| b == b' ').nth(1) == Some(b"/mnt/sd")) {
-            let d = "/mnt/sd/.rsc-tmp";
+            let d = "/mnt/sd/.tinyrust-tmp";
             if sys.mkdir(d).is_ok() {
                 return String::from(d);
             }
@@ -960,7 +960,7 @@ fn build(sys: &mut dyn Sys, opts: &Options, r: Result<(crate::codegen::elf::Obj,
             Some(i) => &out[i + 1..],
             None => out,
         };
-        let mut n = String::from(".rsc-");
+        let mut n = String::from(".tinyrust-");
         n.push_str(base);
         n.push_str(".o");
         join(&scratch, &n)
@@ -1023,7 +1023,7 @@ impl crate::meta::Pread for StdFile {
     }
 }
 
-/// std from RUNTIME/std.rmeta (docs/rsc-m5-rmeta.md section 2): this rsc
+/// std from RUNTIME/std.rmeta (docs/m5-rmeta.md section 2): this tinyrust
 /// build's, or an error naming the file (no fallback to the embedded std:
 /// that is `-Z std=source`).
 fn open_std(sys: &mut dyn Sys) -> Option<crate::meta::StdLib> {
@@ -1049,7 +1049,7 @@ fn open_std(sys: &mut dyn Sys) -> Option<crate::meta::StdLib> {
     }
 }
 
-/// `-Z build-std -o DIR`: std-lite as a library (docs/rsc-m5-rmeta.md
+/// `-Z build-std -o DIR`: std-lite as a library (docs/m5-rmeta.md
 /// section 6): an empty root crate and every std fn checked; DIR/libstd.a,
 /// std.o with each fn a global, and DIR/std.rmeta, the tables and the
 /// generic bodies. Where `runtime_dir` looks: next to librsrt.a.
@@ -1094,19 +1094,19 @@ fn write_out(sys: &mut dyn Sys, path: &str, data: &[u8]) -> i32 {
     }
 }
 
-/// The link as rsc's last act (where the system can exec): `$@` is cc's
+/// The link as tinyrust's last act (where the system can exec): `$@` is cc's
 /// argv, `$0` the scratch object to remove (or empty: `rm -f ""` does
 /// nothing), and the failure
 /// message is the spawned link's.
-const LINK_SH: &str = "\"$@\";s=$?;rm -f \"$0\";[ $s = 0 ]||echo \"rsc: error: linking with $1 failed (status $s)\">&2;exit $s";
+const LINK_SH: &str = "\"$@\";s=$?;rm -f \"$0\";[ $s = 0 ]||echo \"tinyrust: error: linking with $1 failed (status $s)\">&2;exit $s";
 
-/// `cc -o OUT OBJ [FILE.c|FILE.o..] RUNTIME/libstd.a RUNTIME/librsrt.a [-g]` (RSC_CC: another cc), with
-/// TCC_LINK_SCRATCH for a big object. Without -Z time-passes, rsc execs
+/// `cc -o OUT OBJ [FILE.c|FILE.o..] RUNTIME/libstd.a RUNTIME/librsrt.a [-g]` (TINYRUST_CC: another cc), with
+/// TCC_LINK_SCRATCH for a big object. Without -Z time-passes, tinyrust execs
 /// `/bin/sh -c LINK_SH` to run it (removing `rm`, the scratch object, after),
-/// so that none of rsc (its text, stack and heap) is resident while cc
+/// so that none of tinyrust (its text, stack and heap) is resident while cc
 /// runs; where exec fails, it spawns cc and waits.
 fn link(sys: &mut dyn Sys, opts: &Options, obj: &str, out: &str, scratch: Option<&str>, rm: Option<&str>) -> i32 {
-    let cc = sys.getenv("RSC_CC").filter(|c| !c.is_empty()).unwrap_or_else(|| String::from("/usr/bin/cc"));
+    let cc = sys.getenv("TINYRUST_CC").filter(|c| !c.is_empty()).unwrap_or_else(|| String::from("/usr/bin/cc"));
     let dir = runtime_dir(sys);
     let (std, lib) = (join(&dir, "libstd.a"), join(&dir, "librsrt.a"));
     // sh's argv, then cc's (argv[4..])
@@ -1270,7 +1270,7 @@ mod tests {
             crate::sys::ENOSYS
         }
         fn exe_path(&mut self) -> Option<String> {
-            Some(String::from("/mnt/sd/extras/rsc/rsc"))
+            Some(String::from("/mnt/sd/extras/tinyrust/tinyrust"))
         }
         fn mkdir(&mut self, p: &str) -> Result<(), Errno> {
             self.mkdirs.push(String::from(p));
@@ -1358,15 +1358,15 @@ mod tests {
 
     #[test]
     fn link_paths() {
-        assert_eq!(runtime_dir_for("/usr/bin/rsc"), "/usr/lib/rsc");
-        assert_eq!(runtime_dir_for("/mnt/sd/extras/rsc/rsc"), "/mnt/sd/extras/rsc/lib");
-        assert_eq!(runtime_dir_for("/bin/rsc"), "/lib/rsc");
+        assert_eq!(runtime_dir_for("/usr/bin/tinyrust"), "/usr/lib/tinyrust");
+        assert_eq!(runtime_dir_for("/mnt/sd/extras/tinyrust/tinyrust"), "/mnt/sd/extras/tinyrust/lib");
+        assert_eq!(runtime_dir_for("/bin/tinyrust"), "/lib/tinyrust");
         assert_eq!(dir_of("hello"), ".");
         let mut f = Fake::default();
         assert_eq!(scratch_dir(&mut f, "out/hello"), "out");
         f.mounts = Some("/dev/mmcblk0p1 /mnt/sd vfat rw 0 0\n");
-        assert_eq!(scratch_dir(&mut f, "hello"), "/mnt/sd/.rsc-tmp");
-        f.env.push((String::from("RSC_TMP"), String::from("/x/tmp")));
+        assert_eq!(scratch_dir(&mut f, "hello"), "/mnt/sd/.tinyrust-tmp");
+        f.env.push((String::from("TINYRUST_TMP"), String::from("/x/tmp")));
         assert_eq!(scratch_dir(&mut f, "hello"), "/x/tmp");
     }
 
@@ -1382,21 +1382,21 @@ mod tests {
         let mut f = Fake::default();
         f.mounts = Some("/dev/mmcblk0p1 /mnt/sd vfat rw 0 0\n");
         assert_eq!(build(&mut f, &opts(0, true), hello(), 0, "bin/hello"), EXIT_OK);
-        assert_eq!(f.written[0].0, "/mnt/sd/.rsc-tmp/.rsc-hello.o");
+        assert_eq!(f.written[0].0, "/mnt/sd/.tinyrust-tmp/.tinyrust-hello.o");
         assert_eq!(
             f.spawned,
-            ["/usr/bin/cc", "-o", "bin/hello", "/mnt/sd/.rsc-tmp/.rsc-hello.o", "/mnt/sd/extras/rsc/lib/libstd.a", "/mnt/sd/extras/rsc/lib/librsrt.a", "-g"]
+            ["/usr/bin/cc", "-o", "bin/hello", "/mnt/sd/.tinyrust-tmp/.tinyrust-hello.o", "/mnt/sd/extras/tinyrust/lib/libstd.a", "/mnt/sd/extras/tinyrust/lib/librsrt.a", "-g"]
         );
         assert!(f.spawn_env.is_empty());
-        assert_eq!(f.removed, ["/mnt/sd/.rsc-tmp/.rsc-hello.o"]);
+        assert_eq!(f.removed, ["/mnt/sd/.tinyrust-tmp/.tinyrust-hello.o"]);
         // first the exec of sh, which runs cc and removes the object (the
         // fake's fails, so the spawn above ran)
-        assert_eq!(f.execd[..4], ["/bin/sh", "-c", LINK_SH, "/mnt/sd/.rsc-tmp/.rsc-hello.o"]);
+        assert_eq!(f.execd[..4], ["/bin/sh", "-c", LINK_SH, "/mnt/sd/.tinyrust-tmp/.tinyrust-hello.o"]);
         assert_eq!(f.execd[4..], f.spawned[..]);
-        // --emit=obj,link keeps OUT.o; RSC_CC, RSC_LIB
+        // --emit=obj,link keeps OUT.o; TINYRUST_CC, TINYRUST_LIB
         let mut f = Fake::default();
-        f.env.push((String::from("RSC_CC"), String::from("/opt/tcc")));
-        f.env.push((String::from("RSC_LIB"), String::from("/l")));
+        f.env.push((String::from("TINYRUST_CC"), String::from("/opt/tcc")));
+        f.env.push((String::from("TINYRUST_LIB"), String::from("/l")));
         assert_eq!(build(&mut f, &opts(EMIT_OBJ | EMIT_LINK, false), hello(), 0, "hello"), EXIT_OK);
         assert_eq!(f.spawned, ["/opt/tcc", "-o", "hello", "hello.o", "/l/libstd.a", "/l/librsrt.a"]);
         assert!(f.removed.is_empty());
@@ -1409,14 +1409,14 @@ mod tests {
         assert!(f.execd.is_empty() && !f.spawned.is_empty());
         // extra .c and .o inputs: to cc after the object, before std
         let mut f = Fake::default();
-        f.env.push((String::from("RSC_LIB"), String::from("/l")));
+        f.env.push((String::from("TINYRUST_LIB"), String::from("/l")));
         let mut o = opts(EMIT_OBJ | EMIT_LINK, false);
         o.link_inputs = alloc::vec!["helper.c", "x.o"];
         assert_eq!(build(&mut f, &o, hello(), 0, "hello"), EXIT_OK);
         assert_eq!(f.spawned, ["/usr/bin/cc", "-o", "hello", "hello.o", "helper.c", "x.o", "/l/libstd.a", "/l/librsrt.a"]);
         // a failed link
         let mut f = Fake::default();
-        f.env.push((String::from("RSC_CC"), String::from("x")));
+        f.env.push((String::from("TINYRUST_CC"), String::from("x")));
         assert_eq!(build(&mut f, &opts(0, false), hello(), 0, "hello"), EXIT_ERROR);
         assert!(f.err.contains("linking with x failed (status 7)"));
     }
@@ -1617,7 +1617,7 @@ mod tests {
         assert!(has(&o, "rs.std.string.String.push") && has(&o, crate::meta::STD_ID_SYMBOL), "no call into libstd.a");
         let mut f = Fake { no_std: true, ..Fake::default() };
         assert_eq!(run(&mut f, &["-c", "-o", "s.o", "s.rs"]), EXIT_ERROR);
-        assert!(f.err.contains("/mnt/sd/extras/rsc/lib/std.rmeta: "), "{}", f.err);
+        assert!(f.err.contains("/mnt/sd/extras/tinyrust/lib/std.rmeta: "), "{}", f.err);
         let mut f = Fake { no_std: true, ..Fake::default() };
         assert_eq!(run(&mut f, &["-c", "-Z", "std=source", "-o", "s.o", "s.rs"]), EXIT_OK, "{}", f.err);
         assert!(!has(&obj(&f), crate::meta::STD_ID_SYMBOL), "embedded std calls into libstd.a");

@@ -676,12 +676,12 @@ fn generic_errors() {
     assert!(d.iter().any(|d| d.msg.contains("recursion limit")), "{}", show(&d));
 }
 
-/// Instances and the generic store of the files in `RSC_MEASURE`
+/// Instances and the generic store of the files in `TINYRUST_MEASURE`
 /// (space-separated paths): `cargo test generic_store_report -- --ignored --nocapture`.
 #[test]
 #[ignore]
 fn generic_store_report() {
-    let paths = std::env::var("RSC_MEASURE").unwrap_or_default();
+    let paths = std::env::var("TINYRUST_MEASURE").unwrap_or_default();
     for p in paths.split_whitespace() {
         let src = std::fs::read(p).unwrap();
         let mut s = Sema::new(opts(), Interner::new());
@@ -848,11 +848,11 @@ fn use_self_in_enum_list() {
 
 /// Hello's analysis time with std-lite embedded, and std-lite's share
 /// (parse only, then parse + collect without user items). Run with
-/// RSC_MEASURE=1 cargo test --release -- --ignored std_cost --nocapture.
+/// TINYRUST_MEASURE=1 cargo test --release -- --ignored std_cost --nocapture.
 #[test]
 #[ignore]
 fn std_cost() {
-    if std::env::var("RSC_MEASURE").is_err() {
+    if std::env::var("TINYRUST_MEASURE").is_err() {
         return;
     }
     let hello = "fn main() {\n    println!(\"Hello, world!\");\n}\n";
@@ -906,7 +906,7 @@ fn std_cost() {
 
 #[test]
 fn std_files_listed() {
-    // every rsc/std/*.rs is embedded (std/host/ is not)
+    // every std/*.rs is embedded (std/host/ is not)
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
     let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
@@ -917,7 +917,7 @@ fn std_files_listed() {
         .collect();
     on_disk.sort();
     let listed: Vec<String> = stdsrc::STD_FILES.iter().map(|f| String::from(f.0)).collect();
-    assert_eq!(listed, on_disk, "src/sema/stdsrc.rs's STD_FILES and rsc/std/*.rs differ");
+    assert_eq!(listed, on_disk, "src/sema/stdsrc.rs's STD_FILES and std/*.rs differ");
 }
 
 #[test]
@@ -1010,7 +1010,7 @@ fn std_refs_have_bodies() {
 }
 
 /// A method on an integer or float literal's type through a trait in
-/// scope with an impl that may apply (docs/rsc-m5-format.md gap C): a
+/// scope with an impl that may apply (docs/m5-format.md gap C): a
 /// blanket one (`5.show()`, then i32), or the one impl for an integer type,
 /// which makes the literal that type; two such impls: i32, E0277.
 #[test]
@@ -1101,7 +1101,7 @@ fn main() { let a = V(1); let mut b = -(a + a); b += a; let _ = g(a, b); let _ =
 }
 
 /// A guard is lowered once, not once per literal case of the arms after
-/// it (fuzz rsc-bloat-match-guard-dup): the rows from the first that
+/// it (fuzz tinyrust-bloat-match-guard-dup): the rows from the first that
 /// doesn't test the switch's place are compiled where the earlier ones
 /// fail (with a catch-all among them, so no exhaustiveness error can come
 /// from them); without one, each case keeps its copy.
@@ -1125,7 +1125,7 @@ fn main() {{ late(5); }}");
 
 /// rustc's tests/ui/pattern/complexity_limit.rs, without its unstable
 /// limit attribute (stable rustc then runs for minutes): 30 independent
-/// bool fields. rsc stops at its own limit with rustc's message.
+/// bool fields. tinyrust stops at its own limit with rustc's message.
 #[test]
 fn pattern_complexity_limit() {
     let mut src = String::from("struct S {");
@@ -1692,7 +1692,7 @@ fn main() { let d: S = Some(\"x\").into(); let _ = d.0; }"), ["E0277"]);
 
 /// Free and block-local consts are evaluated used or not, as rustc does
 /// (statics already were); an associated const waits for a use, and so
-/// does a form rsc can't evaluate (but in a static at the crate root).
+/// does a form tinyrust can't evaluate (but in a static at the crate root).
 #[test]
 fn unused_consts_evaluated() {
     let cases: [(&str, &[&str]); 10] = [
@@ -1702,7 +1702,7 @@ fn unused_consts_evaluated() {
         ("fn main() { if true { const D: u8 = 1 % 0; } }", &["E0080"]),
         ("const C: i32 = 1;\nconst D: i32 = C + 1;\nfn main() {}", &[]),
         ("struct S;\nimpl S { const K: u8 = 1; }\nfn main() {}", &[]),
-        // a form rsc can't evaluate is reported on a use only
+        // a form tinyrust can't evaluate is reported on a use only
         ("const C: i32 = { let y = 1; y };\nfn main() {}", &[]),
         ("fn main() { static A: &char = &'A'; }", &[]),
         // (a reference in a static: its own data, G58)

@@ -2,7 +2,7 @@
 //! (docs/rust-compiler-plan.md 3.2). It is the contract between semantic
 //! analysis, which builds it; borrowck, move checking and drop elaboration,
 //! which check and rewrite it; and code generation, which lowers it.
-//! Owner: the coordinator; change by agreement (rsc/README.md). Passes may
+//! Owner: the coordinator; change by agreement (README.md). Passes may
 //! add their own side tables, but not fields here without asking.
 //!
 //! Conventions, as in rustc's MIR:

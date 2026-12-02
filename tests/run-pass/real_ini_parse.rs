@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_ini_parse: a copy of rsc/tests/ports/ini_parse.rs (worker P's ports; keep the two in step).
+// real_ini_parse: a copy of tests/ports/ini_parse.rs (worker P's ports; keep the two in step).
 // ini_parse: parse an INI file from stdin into sections of typed values,
 // with comments, quoted strings, continuation lines and ${section.key}
 // interpolation; then query it and write it back out normalized.

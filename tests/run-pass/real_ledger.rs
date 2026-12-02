@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_ledger: a copy of rsc/tests/ports/ledger.rs (worker P's ports; keep the two in step).
+// real_ledger: a copy of tests/ports/ledger.rs (worker P's ports; keep the two in step).
 // ledger: a small bank ledger over files. It reads a journal (stdin, saved
 // to journal.txt first), applies deposits, withdrawals and transfers with
 // validation, writes a report and a CSV export through BufWriter, appends

@@ -58,10 +58,10 @@ control/loop_break	1	works
 control/loop_value	1	works		
 control/while_loop	1	works		
 design/arc_mutex	3	works		
-design/async	3	design	async: error: an `async fn` is not supported in rsc	5:1: error: an `async fn` is not supported in rsc
-design/command	4	design	processes (std::process::Command): error: this part of the standard library is not supported in rsc	5:19: error: this part of the standard library is not supported in rsc
-design/const_generic	2	design	const generics: error: a const generic parameter is not supported in rsc	8:12: error: a const generic parameter is not supported in rsc | 8:41: error[E0425]: cannot find value `N` in this scope | 9:1: error[E0116]: cannot define inherent `impl` for `()` | 9:22: error[E0107]: wrong number of generic arguments: expected 0, found 1 | 9:26: error[E0412]: cannot find type `N` in this scope
-design/instant	3	design	clocks (std::time): error: this part of the standard library is not supported in rsc	5:27: error: this part of the standard library is not supported in rsc
+design/async	3	design	async: error: an `async fn` is not supported in tinyrust	5:1: error: an `async fn` is not supported in tinyrust
+design/command	4	design	processes (std::process::Command): error: this part of the standard library is not supported in tinyrust	5:19: error: this part of the standard library is not supported in tinyrust
+design/const_generic	2	design	const generics: error: a const generic parameter is not supported in tinyrust	8:12: error: a const generic parameter is not supported in tinyrust | 8:41: error[E0425]: cannot find value `N` in this scope | 9:1: error[E0116]: cannot define inherent `impl` for `()` | 9:22: error[E0107]: wrong number of generic arguments: expected 0, found 1 | 9:26: error[E0412]: cannot find type `N` in this scope
+design/instant	3	design	clocks (std::time): error: this part of the standard library is not supported in tinyrust	5:27: error: this part of the standard library is not supported in tinyrust
 design/mpsc	3	works		
 design/thread_spawn	2	works		
 errors/asserts	1	works		
@@ -173,10 +173,10 @@ iter/sum_count	1	works
 iter/sum_float	2	works		
 iter/take_while	3	works		
 iter/zip	2	works		
-macros/multi_arm	3	design	macro_rules (out of scope; decided 2026-11-29): error: a macro definition or item macro is not supported in rsc	5:1: error: a macro definition or item macro is not supported in rsc | 11:1: error: a macro definition or item macro is not supported in rsc | 16:1: error: a macro definition or item macro is not supported in rsc
-macros/recursive	4	design	macro_rules (out of scope; decided 2026-11-29): error: a macro definition or item macro is not supported in rsc	5:1: error: a macro definition or item macro is not supported in rsc
-macros/repetition	3	design	macro_rules (out of scope; decided 2026-11-29): error: a macro definition or item macro is not supported in rsc	5:1: error: a macro definition or item macro is not supported in rsc | 14:1: error: a macro definition or item macro is not supported in rsc
-macros/simple	3	design	macro_rules (out of scope; decided 2026-11-29): error: a macro definition or item macro is not supported in rsc	5:1: error: a macro definition or item macro is not supported in rsc
+macros/multi_arm	3	design	macro_rules (out of scope; decided 2026-11-29): error: a macro definition or item macro is not supported in tinyrust	5:1: error: a macro definition or item macro is not supported in tinyrust | 11:1: error: a macro definition or item macro is not supported in tinyrust | 16:1: error: a macro definition or item macro is not supported in tinyrust
+macros/recursive	4	design	macro_rules (out of scope; decided 2026-11-29): error: a macro definition or item macro is not supported in tinyrust	5:1: error: a macro definition or item macro is not supported in tinyrust
+macros/repetition	3	design	macro_rules (out of scope; decided 2026-11-29): error: a macro definition or item macro is not supported in tinyrust	5:1: error: a macro definition or item macro is not supported in tinyrust | 14:1: error: a macro definition or item macro is not supported in tinyrust
+macros/simple	3	design	macro_rules (out of scope; decided 2026-11-29): error: a macro definition or item macro is not supported in tinyrust	5:1: error: a macro definition or item macro is not supported in tinyrust
 modules/attributes	2	works		
 modules/cfg_macro	3	works		
 modules/inline_mod	2	works		
@@ -343,7 +343,7 @@ traits/impl_on_vec	2	works
 traits/impl_ord	2	works		
 traits/impl_partialeq	2	works		
 traits/impl_trait_arg	2	works		
-traits/inherent_dyn	4	design	inherent impls on dyn (dyn draft 3.4.1, until revisited): error: an inherent `impl` for a `dyn` is not supported in rsc	8:1: error: an inherent `impl` for a `dyn` is not supported in rsc
+traits/inherent_dyn	4	design	inherent impls on dyn (dyn draft 3.4.1, until revisited): error: an inherent `impl` for a `dyn` is not supported in tinyrust	8:1: error: an inherent `impl` for a `dyn` is not supported in tinyrust
 traits/multi_bounds	2	works		
 traits/newtype	3	works		
 traits/op_add	2	works		

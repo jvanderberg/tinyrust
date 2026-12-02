@@ -1,5 +1,5 @@
 //! `str` methods that need no closures or iterators, as a trait in the
-//! prelude (rsc has `len`, `is_empty` and `as_bytes` built in).
+//! prelude (tinyrust has `len`, `is_empty` and `as_bytes` built in).
 
 use super::option::Option::{self, None, Some};
 use super::result::Result;

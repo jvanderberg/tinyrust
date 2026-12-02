@@ -1,7 +1,7 @@
 //! Types and the crate's definition tables: the contract between semantic
 //! analysis (which fills them), the IR passes and borrowck (which read
 //! them) and code generation (which lays them out). Owner: the coordinator;
-//! change by agreement (rsc/README.md). docs/rust-compiler-plan.md 3.2–3.4.
+//! change by agreement (README.md). docs/rust-compiler-plan.md 3.2–3.4.
 //!
 //! Types are interned: a `TyId` is an index into `Tcx::tys`, and two equal
 //! types have the same id. IR types carry no regions: borrowck gives each
@@ -141,7 +141,7 @@ pub enum ClosureKind {
     FnOnce,
 }
 
-/// How one place is captured (docs/rsc-m6-closures-borrowck.md 1.1).
+/// How one place is captured (docs/m6-closures-borrowck.md 1.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CaptureKind {
     /// Moved (or copied) into the environment: the upvar's type is the
@@ -354,7 +354,7 @@ pub struct FnDef {
 }
 
 /// A constant object that code refers to by address. Code generation gives
-/// each its own local symbol (rsc/README.md, "Interface decisions").
+/// each its own local symbol (README.md, "Interface decisions").
 #[derive(Clone, Debug)]
 pub enum DataDef {
     /// String bytes (a `&str` literal's contents; no terminator).

@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_adventure: a copy of rsc/tests/ports/adventure.rs (worker P's ports; keep the two in step).
+// real_adventure: a copy of tests/ports/adventure.rs (worker P's ports; keep the two in step).
 // adventure: a tiny text adventure driven by stdin. Rooms and exits in a
 // HashMap, items that move between rooms and the inventory, a verb/noun
 // parser with aliases, match guards and nested enums, a game state machine,

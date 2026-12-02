@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_bst: a copy of rsc/tests/ports/bst.rs (worker P's ports; keep the two in step).
+// real_bst: a copy of tests/ports/bst.rs (worker P's ports; keep the two in step).
 // bst: a binary search tree map with Option<Box<Node>>, generic over
 // K: Ord and V: insert/get/remove (with the in-order successor), height,
 // an in-order iterator with an explicit stack, range queries, map-style

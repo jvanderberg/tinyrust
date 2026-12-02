@@ -1,5 +1,5 @@
 //! `flt::parse` against core's `f64::from_str` and `f32::from_str`, bit
-//! for bit. `RSC_FLT_N` sets the number of random strings (default one
+//! for bit. `TINYRUST_FLT_N` sets the number of random strings (default one
 //! million in a release build, 100,000 in a debug one).
 
 extern crate std;
@@ -156,7 +156,7 @@ fn midpoints(a: f64, b: f64) -> [String; 3] {
 fn random_literals() {
     // a million in a release build (`cargo test --release flt`, about 10 s)
     let dflt = if cfg!(debug_assertions) { 100_000 } else { 1_000_000 };
-    let n: u64 = std::env::var("RSC_FLT_N").ok().and_then(|v| v.parse().ok()).unwrap_or(dflt);
+    let n: u64 = std::env::var("TINYRUST_FLT_N").ok().and_then(|v| v.parse().ok()).unwrap_or(dflt);
     let mut r = Rng(0x2545_f491_4f6c_dd1d);
     for _ in 0..n {
         check(&random(&mut r));

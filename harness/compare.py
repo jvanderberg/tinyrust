@@ -4,7 +4,7 @@
     compare.py run-pass OUT TESTS [--bless] [--milestone M1] [--only NAME...]
     compare.py borrowck OUT TESTS [--only NAME...]
 
-OUT is the harness's work directory (run.sh: rsc/target/harness), TESTS the
+OUT is the harness's work directory (run.sh: target/harness), TESTS the
 corpus directory. What is compared is the operating outcome, not bytes:
 
 - stdout, with numbers that look like floats compared as values (Rust
@@ -16,15 +16,15 @@ corpus directory. What is compared is the operating outcome, not bytes:
 
 run-pass: each TESTS/NAME.rs has NAME.stdout and NAME.outcome, the oracle's
 results (written by --bless). The oracle's fresh run must still agree with
-them (a toolchain change shows up here), and the candidate's run (rsc-host,
+them (a toolchain change shows up here), and the candidate's run (tinyrust-host,
 linked by the cross tcc) is compared with them. A test with `//@ max-text:
-BYTES` fails if the text of rsc's object (its executable sections) is
+BYTES` fails if the text of tinyrust's object (its executable sections) is
 larger; `//@ max-text-v0: BYTES` is the bound under -Z regalloc=off (in
-RSC_FLAGS, as run.sh passes it), the default's otherwise.
+TINYRUST_FLAGS, as run.sh passes it), the default's otherwise.
 
 borrowck: each TESTS/NAME.rs says `//@ expect: accept` or
 `//@ expect: E0502` (codes separated by commas). The oracle (rustc
---emit=metadata) must agree; the candidate (rsc-host --emit=metadata) is
+--emit=metadata) must agree; the candidate (tinyrust-host --emit=metadata) is
 compared with it. A false reject (the oracle accepts, the candidate
 rejects) is the error that blocks (plan 8); a missed error is counted.
 A test with `//@ known: OWNER: REASON` is a known bug: a difference is
@@ -40,11 +40,11 @@ import sys
 
 PANIC_RE = re.compile(r"panicked at (.*?):(\d+):(\d+)")
 NUM_RE = re.compile(r"-?(?:\d+(?:\.\d*)?(?:[eE][-+]?\d+)?|inf|NaN)")
-# rustc starts the line with it; rsc prints "FILE:LINE:COL: error[CODE]"
+# rustc starts the line with it; tinyrust prints "FILE:LINE:COL: error[CODE]"
 CODE_RE = re.compile(r"(?:^|: )error\[(E\d{4})\]", re.M)
 MILESTONE_RE = re.compile(r"^//@ milestone: (M\d+)", re.M)
 EXPECT_RE = re.compile(r"^//@ expect: (.*)$", re.M)
-# `//@ known: OWNER: REASON`: a borrowck test rsc is known to get wrong (a
+# `//@ known: OWNER: REASON`: a borrowck test tinyrust is known to get wrong (a
 # bug with an owner); its difference is reported, not failed.
 KNOWN_RE = re.compile(r"^//@ known: (.*)$", re.M)
 MAX_TEXT_RE = re.compile(r"^//@ max-text: (\d+)", re.M)
@@ -164,7 +164,7 @@ def text_size(path):
 
 def max_text(src):
     """The test's text bound for this run's lowering, or None."""
-    v0 = "regalloc=off" in os.environ.get("RSC_FLAGS", "")
+    v0 = "regalloc=off" in os.environ.get("TINYRUST_FLAGS", "")
     m = (MAX_TEXT_V0_RE if v0 else MAX_TEXT_RE).search(src)
     return int(m.group(1)) if m else None
 
@@ -220,7 +220,7 @@ def run_pass(out, tdir, bless, milestone, only):
             if cerr is not None and "not implemented" in cerr:
                 c["skip"] += 1
                 continue
-            reason = "rsc failed: " + cerr.strip().splitlines()[-1] if cerr and cerr.strip() else "no candidate run"
+            reason = "tinyrust failed: " + cerr.strip().splitlines()[-1] if cerr and cerr.strip() else "no candidate run"
             lerr = read(cand + ".lerr")
             if lerr and lerr.strip():
                 reason = "link failed: " + lerr.strip().splitlines()[-1]
@@ -245,7 +245,7 @@ def run_pass(out, tdir, bless, milestone, only):
             c["pass"] += 1
     for ms in sorted(counts):
         c = counts[ms]
-        print("%s: %d tests, the oracle agrees on %d; candidate %d passed, %d failed, %d skipped (rsc can't compile yet)"
+        print("%s: %d tests, the oracle agrees on %d; candidate %d passed, %d failed, %d skipped (tinyrust can't compile yet)"
               % (ms, c["tests"], c["agree"], c["pass"], c["fail"], c["skip"]))
     return fails
 
@@ -285,7 +285,7 @@ def borrowck(out, tdir, only):
         agreed += 1
         cst = read(base + ".cand.status")
         cerr = read(base + ".cand.stderr") or ""
-        if cst is None or "not implemented" in cerr or "not supported in rsc" in cerr:
+        if cst is None or "not implemented" in cerr or "not supported in tinyrust" in cerr:
             skipped += 1
             continue
         cv = verdict(int(cst), cerr)
@@ -296,7 +296,7 @@ def borrowck(out, tdir, only):
                 passed += 1
                 fails += 1
             else:
-                what = "FALSE REJECT: rsc says %s" % cv if want == "accept" else "rsc says %s, rustc says %s" % (cv, want)
+                what = "FALSE REJECT: tinyrust says %s" % cv if want == "accept" else "tinyrust says %s, rustc says %s" % (cv, want)
                 print("KNOWN %s: %s [%s]" % (n, what, k.group(1)))
                 known += 1
             continue
@@ -304,17 +304,17 @@ def borrowck(out, tdir, only):
             print("PASS %s (%s)" % (n, want))
             passed += 1
         elif want == "accept":
-            print("FAIL %s: FALSE REJECT: rsc says %s" % (n, cv))
+            print("FAIL %s: FALSE REJECT: tinyrust says %s" % (n, cv))
             false_rejects += 1
             fails += 1
         elif cv == "accept":
-            print("MISS %s: rsc accepts, rustc says %s" % (n, want))
+            print("MISS %s: tinyrust accepts, rustc says %s" % (n, want))
             missed += 1
         else:
-            print("FAIL %s: rsc says %s, rustc says %s" % (n, cv, want))
+            print("FAIL %s: tinyrust says %s, rustc says %s" % (n, cv, want))
             fails += 1
     print("borrowck: the oracle agrees on %d; candidate %d passed, %d failed (%d false rejects), "
-          "%d missed errors, %d known, %d skipped (rsc can't check yet)"
+          "%d missed errors, %d known, %d skipped (tinyrust can't check yet)"
           % (agreed, passed, fails, false_rejects, missed, known, skipped))
     return fails
 

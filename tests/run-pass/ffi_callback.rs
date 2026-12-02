@@ -1,6 +1,6 @@
 //@ milestone: M6
 // G226: `extern "C" fn` definitions and `extern "C" fn(..)` pointer types of
-// scalars (rsc's own convention is AAPCS's there): libc calls back into
+// scalars (tinyrust's own convention is AAPCS's there): libc calls back into
 // them (qsort's comparator, an atexit handler), and Rust calls them, by
 // name and through a pointer (i64s in register pairs).
 extern "C" {

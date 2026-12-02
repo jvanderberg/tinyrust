@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_aoc_crates: a copy of rsc/tests/ports/aoc_crates.rs (worker P's ports; keep the two in step).
+// real_aoc_crates: a copy of tests/ports/aoc_crates.rs (worker P's ports; keep the two in step).
 // aoc_crates: an Advent-of-Code-style puzzle in two parts. The input is a
 // drawing of crate stacks, a blank line, then "move N from A to B" lines.
 // Parse the drawing column by column, parse each move into a struct with

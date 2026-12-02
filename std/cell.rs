@@ -1,7 +1,7 @@
-//! `std::cell` (docs/rsc-m6-plan.md 3.5.4): UnsafeCell, Cell, RefCell with
+//! `std::cell` (docs/m6-plan.md 3.5.4): UnsafeCell, Cell, RefCell with
 //! Ref and RefMut, BorrowError and BorrowMutError, in core's shapes.
 //! UnsafeCell needs no compiler hook (3.5.5): `get` hands out a raw
-//! pointer to the value, and rsc assumes nothing about memory behind a `&`
+//! pointer to the value, and tinyrust assumes nothing about memory behind a `&`
 //! across a write through one.
 
 use super::clone::Clone;

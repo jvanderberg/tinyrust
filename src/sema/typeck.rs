@@ -452,7 +452,7 @@ impl Sema {
             if let Err(m) = crate::ir::validate::validate(&self.tcx, &body) {
                 let sym = self.tcx.func(body.func).symbol.clone();
                 let text = crate::ir::print::print_body(&self.tcx, &self.sy, &body);
-                panic!("rsc: invalid IR for {}: {}\n{}", sym, m, text);
+                panic!("tinyrust: invalid IR for {}: {}\n{}", sym, m, text);
             }
         }
         self.bodies.push(body);
@@ -2648,7 +2648,7 @@ impl<'a> Ck<'a> {
         }
     }
 
-    /// A closure expression (M6, docs/rsc-m6-closures-borrowck.md 4.10,
+    /// A closure expression (M6, docs/m6-closures-borrowck.md 4.10,
     /// 4.13): typed here, in its parent's tables. Its signature comes from
     /// its annotations and the pending `Fn*` bound on the expected type
     /// (rustc's deduce_closure_signature), which also forces its kind;
@@ -4764,7 +4764,7 @@ impl<'a> Ck<'a> {
             }
             // none: a blanket impl's, below (`impl<I: It> IntoIt for I`);
             // not for a trait's own Self, which is ?Sized where such an
-            // impl's T is Sized (rsc doesn't track sizedness: rustc's
+            // impl's T is Sized (tinyrust doesn't track sizedness: rustc's
             // issue-93078 autorefs to `&mut Self` instead)
             if !out.is_empty() || self.own_trait.is_some() && Some(st) == self.self_ty {
                 return out;

@@ -4,7 +4,7 @@
 //! with its fixed offset basis (not SipHash: hashes, and so HashMap's
 //! order, differ from rustc's).
 //!
-//! No `Hash for [T; N]`: rsc has no const generics (G3); `&a[..]` hashes
+//! No `Hash for [T; N]`: tinyrust has no const generics (G3); `&a[..]` hashes
 //! as rustc hashes the array. `#[derive(Hash)]` is the compiler's.
 
 use super::boxed::Box;
@@ -434,7 +434,7 @@ impl<T: Hash> Hash for Bound<T> {
 
 // ---- DefaultHasher: FNV-1a 64 ----
 
-/// `a + b` mod 2^64, in 32-bit halves (no `wrapping_add` in rsc yet: G4).
+/// `a + b` mod 2^64, in 32-bit halves (no `wrapping_add` in tinyrust yet: G4).
 fn wadd(a: u64, b: u64) -> u64 {
     let lo = (a & 0xffff_ffff) + (b & 0xffff_ffff);
     let hi = (a >> 32) + (b >> 32) + (lo >> 32);

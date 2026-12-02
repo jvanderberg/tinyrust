@@ -1,15 +1,15 @@
-# How rsc is built: agents, a merge queue and an oracle
+# How tinyrust is built: agents, a merge queue and an oracle
 
-rsc is written by a team of AI agents working in parallel on one Mac. One
+tinyrust is written by a team of AI agents working in parallel on one Mac. One
 agent coordinates, and one worker owns each area of the compiler. Workers
 choose their own work from a shared backlog. A merge queue lands their
 commits after a full gate, and rustc is the oracle for every result. The
 user sets scope and the hard budgets. This document describes that process,
 the files that run it, and the rules that keep it working.
 
-For the compiler itself, see [rsc/README.md](../README.md) and
-[rsc/CONTRIBUTING.md](../CONTRIBUTING.md). The test harness is described
-in [rsc/harness/README.md](../harness/README.md).
+For the compiler itself, see [README.md](../README.md) and
+[CONTRIBUTING.md](../CONTRIBUTING.md). The test harness is described
+in [harness/README.md](../harness/README.md).
 
 ## The shape of it
 
@@ -43,7 +43,7 @@ queues it.
 |---|---|---|
 | **Coordinator** | The backlog's triage (owner, priority), the queue's health, budget check-ins, infrastructure (`harness/mq.sh`, `gate.sh`, `heavy.sh`), board smoke tests | Infrastructure only |
 | **S**, sema | Parsing, name resolution, types, traits, method resolution | Yes |
-| **L**, std | std-lite, the subset std in `rsc/std/` | Yes |
+| **L**, std | std-lite, the subset std in `std/` | Yes |
 | **C**, codegen | Lowering, register allocation, the ELF writer, `.rmeta`, the C runtime, memory, armrun | Yes |
 | **B**, borrowck | Moves, initialization, NLL loans, drop elaboration | Yes |
 | **A**, coverage | The coverage audit (probes of common Rust), and research packages for builder items | No, unless an item says so |
@@ -75,7 +75,7 @@ filed: 12-01 19:47 by L
 
 measured: board text +632 B (679084 -> 679716); gate fast run-pass borrowck PASS
 sha: 2047ef8d...
-touches: rsc/src/sema/collect.rs, tests/run-pass/alias_output_lifetime*.rs
+touches: src/sema/collect.rs, tests/run-pass/alias_output_lifetime*.rs
 note (M): triaged P2 todo
 ```
 
@@ -88,17 +88,17 @@ note (M): triaged P2 todo
   `deferred` (known, not worth it now), `excluded` (out of scope), `dropped`,
   `duplicate`.
 - `package:` names a research directory, `~/.cache/rsc-share/<dir>/`. It holds
-  a minimal repro, rustc's output, rsc's output, the cause at file:line and
+  a minimal repro, rustc's output, tinyrust's output, the cause at file:line and
   often a draft patch. Research agents write these ahead of the builders.
 - A worker takes its own lowest-priority-number `todo` item, sets `doing`,
   and does one item at a time.
 
 **The ranking** decides priority, and every size trade-off:
 
-1. **Wrong code**: rsc accepts a program and produces different output from rustc. Always first.
-2. **False rejects**: rsc rejects a program rustc accepts.
+1. **Wrong code**: tinyrust accepts a program and produces different output from rustc. Always first.
+2. **False rejects**: tinyrust rejects a program rustc accepts.
 3. **Board size**: the compiler's own text on the board, and its compile memory.
-4. **Missed errors**: rsc accepts a program rustc rejects.
+4. **Missed errors**: tinyrust accepts a program rustc rejects.
 
 A missed error is worth fixing only when the fix is small, about 300 B of
 board text. Board size outranks missed errors, while false rejects still
@@ -106,14 +106,14 @@ get fixed even when they cost bytes.
 
 ## The oracle
 
-Every test compares rsc with rustc, never with a hand-written expectation.
+Every test compares tinyrust with rustc, never with a hand-written expectation.
 
 - The oracle is the pinned rustc building for `armv7-unknown-linux-musleabi`:
   32-bit Arm, static, so `usize`, overflow and layout match the board's.
   Expected output is blessed from it (`harness/run.sh --bless`), never from
   the 64-bit host rustc.
 - Both programs run under **armrun**, an Arm Linux user-mode emulator on
-  Unicorn (`rsc/harness/armrun/armrun.c`). It implements the syscalls the
+  Unicorn (`harness/armrun/armrun.c`). It implements the syscalls the
   board's musl uses, including threads, futexes, signals and terminal
   ioctls. When armrun can't run a valid program, that's a gap like any
   other, and it gets an item.
@@ -122,13 +122,13 @@ Every test compares rsc with rustc, never with a hand-written expectation.
 
 ## The gate
 
-`rsc/harness/gate.sh` runs everything with one exit status.
+`harness/gate.sh` runs everything with one exit status.
 
 | Area | What it checks |
 |---|---|
 | `cargo-test` | The library's unit tests, with default and `--no-default-features` builds |
 | `thumb` | The library builds for the board (`thumbv7m-none-eabi`) |
-| `run-pass` | Every `tests/run-pass` program: rsc's output against the oracle's |
+| `run-pass` | Every `tests/run-pass` program: tinyrust's output against the oracle's |
 | `v0` | The same, with the register allocator off |
 | `borrowck` | Accept/reject tests against rustc, reporting false rejects and missed errors (the missed ones that are known are listed in `KNOWN.md`) |
 | `std` | `std-tests/`: std-lite under rustc, against the real std |
@@ -156,7 +156,7 @@ One line per head, as `BRANCH SHA OWNER NOTE`. A later line for the same
 branch replaces an earlier one that is still waiting, so a worker queues its
 newest head and keeps working.
 
-`rsc/harness/mq.sh` runs one round:
+`harness/mq.sh` runs one round:
 
 1. It takes every waiting head and merges them onto the plan branch in a
    scratch worktree, `~/.cache/rsc-queue/wt`. A head that conflicts only with
@@ -246,13 +246,13 @@ each one is.
   their source.
 - **The coverage audit (A)** keeps a matrix of common Rust features as small
   probes, run against each new plan head. The result is
-  [rsc-coverage.md](rsc-coverage.md).
+  [coverage.md](coverage.md).
 - **Ports (P, and one-off threads)** port real programs: small ones as
   `tests/ports`, and larger ones like `extras/rust/mc` (about 6,700 lines)
   and `extras/rust/pulse`. Each port first runs correctly under rustc on
-  the host, and only then compiles with rsc, so every difference is rsc's.
+  the host, and only then compiles with tinyrust, so every difference is tinyrust's.
   The port keeps a `GAPS.md`, files each gap as an item, and works around
-  it with a `// rsc gap` comment until the fix lands.
+  it with a `// tinyrust gap` comment until the fix lands.
 
 ## The board
 
@@ -269,10 +269,10 @@ The board is the real test, and it's shared and fragile.
   pool's largest free block. A compile needs about its data block plus
   200 KiB in one piece. Starting one with too little free once hung the
   whole board. Large compiles are done after a fresh boot.
-- **Smoke tests:** `rsc/harness/pack-board.sh` builds the board tree (rsc
+- **Smoke tests:** `harness/pack-board.sh` builds the board tree (tinyrust
   with `std.rmeta`, `libstd.a` and `librsrt.a`), and
-  `harness/board-run.sh` (installed as `rsc/tests/board-run.sh`) with test
-  names compiles each test with rsc on the board, runs
+  `harness/board-run.sh` (installed as `tests/board-run.sh`) with test
+  names compiles each test with tinyrust on the board, runs
   it, and compares it with the oracle's results. The board's compile peaks
   come from `-Z time-passes`.
 
@@ -308,7 +308,7 @@ routine changes.
 - **A worker's poll includes its own items,** not only other owners' items
   that need research.
 - **A memory number has to be measured the way the board measures it.**
-  armrun needs `RSC_TMP` set, or it reads about 250 KiB high. A single
+  armrun needs `TINYRUST_TMP` set, or it reads about 250 KiB high. A single
   peak can jump by a growth step of the kernel's memory block without any
   real change, so compare the need and the heap, not only the total.
 - **Approved board work isn't handed back to the user.** When the user
@@ -338,7 +338,7 @@ routine changes.
 ```sh
 #!/bin/sh
 # new-item.sh OWNER "TITLE" [PACKAGE]: file a new work item; prints its id.
-Q=${RSC_QUEUE:-$HOME/.cache/rsc-queue}
+Q=${TINYRUST_QUEUE:-$HOME/.cache/rsc-queue}
 owner=$1 title=$2 pkg=${3:-}
 n=$(cat "$Q/next-g" 2>/dev/null || echo 157)
 while ! mkdir "$Q/ids/G$n" 2>/dev/null; do n=$((n + 1)); done
@@ -350,7 +350,7 @@ priority: 3
 status: new
 package: $pkg
 title: $title
-filed: $(date '+%m-%d %H:%M') by ${RSC_AGENT:-?}
+filed: $(date '+%m-%d %H:%M') by ${TINYRUST_AGENT:-?}
 
 ITEM
 echo "G$n"
@@ -360,10 +360,10 @@ echo "G$n"
 `mq.sh`):
 
 ```sh
-Q=${RSC_QUEUE:-$HOME/.cache/rsc-queue}
+Q=${TINYRUST_QUEUE:-$HOME/.cache/rsc-queue}
 if [ -f "$Q/loopd.pid" ] && kill -0 "$(cat "$Q/loopd.pid")" 2>/dev/null; then echo "loopd.sh: already running" >&2; exit 1; fi
 echo $$ > "$Q/loopd.pid"
-MQ=${MQ:?the path to rsc/harness/mq.sh in the coordinator's worktree}
+MQ=${MQ:?the path to harness/mq.sh in the coordinator's worktree}
 while :; do
 	if [ -d "$Q/lock.d" ]; then sleep 30
 	elif [ -s "$Q/queue" ] || [ -s "$Q/pending" ] || [ -s "$Q/solo" ]; then

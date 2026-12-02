@@ -1,5 +1,5 @@
 //@ milestone: M6
-// A guard is built once (Z's rsc-bloat-guard-closure-dup): a range arm
+// A guard is built once (Z's tinyrust-bloat-guard-closure-dup): a range arm
 // with a guard beside overlapping arms. Each value runs the guard (and
 // its closure) once, as rustc's match does.
 use std::cell::Cell;

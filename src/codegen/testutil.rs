@@ -27,7 +27,7 @@ pub fn skip_without(name: &str) -> bool {
 
 /// A fresh scratch directory for one test.
 pub fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("rsc-codegen-{}-{}", name, std::process::id()));
+    let d = std::env::temp_dir().join(format!("tinyrust-codegen-{}-{}", name, std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d

@@ -94,7 +94,7 @@ impl<'a> B<'a> {
     /// at a tuple or reference) is `!rs.eq.N`, so a user `ne` inside it is
     /// not called; rustc's is the fields' `ne`. It needs a second
     /// synthesized fn (`rs.ne.N`), +452 B of board text: kept on the local
-    /// branch rsc/sema-tuple-ne (b9640b8), left out (2026-11-29).
+    /// branch tinyrust/sema-tuple-ne (b9640b8), left out (2026-11-29).
     fn eq_inline(&mut self, x: Place, y: Place, ty: TyId, no: Bb, top: bool, ne: bool, span: Sp) {
         let p = self.s.p;
         match self.s.tcx.kind(ty).clone() {

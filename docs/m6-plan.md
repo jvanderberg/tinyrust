@@ -1,4 +1,4 @@
-# rsc M6: plan, contract and working rules
+# tinyrust M6: plan, contract and working rules
 
 M6 is Tier 2b (plan section 9): closures (Fn, FnMut, FnOnce, captures and
 their borrow checking), `dyn Trait` and `Box<dyn Trait>`, HashMap,
@@ -81,7 +81,7 @@ pieces directly and building on each other's stale messages.
 
 ### 3.1 Closures (frozen)
 
-This is docs/rsc-m6-closures-borrowck.md section 4, items 1 to 13, merged
+This is docs/m6-closures-borrowck.md section 4, items 1 to 13, merged
 in 5d7cc70. Its ty.rs and ir parts are in the tree:
 - `TyKind::Closure(ClosureId, parent args)`;
 - `Tcx.closures` with `ClosureDef { upvars, kind, body, pending }`;
@@ -122,7 +122,7 @@ L also provides:
   The Range lang id names that item. `RangeInclusive` comes later, if the
   corpus needs it. (Decided 2026-11-29, L's H2.)
 
-std's files are flat: rsc embeds `std/*.rs` (stdsrc.rs STD_FILES), so the
+std's files are flat: tinyrust embeds `std/*.rs` (stdsrc.rs STD_FILES), so the
 new modules are std/iter.rs, std/hash.rs, std/borrow.rs and
 std/collections.rs. L adds their four STD_FILES lines and the one OPS_SRC
 line itself; that's its only exception to section 2.
@@ -190,9 +190,9 @@ closures).
 derives it (fields in order, and an enum's discriminant first as an isize),
 synthesized like derive(PartialEq). That's lang ids for Hash and `Hash::hash`.
 
-### 3.4 `dyn Trait` (frozen 2026-11-29: docs/rsc-m6-dyn-draft.md)
+### 3.4 `dyn Trait` (frozen 2026-11-29: docs/m6-dyn-draft.md)
 
-**Frozen** as docs/rsc-m6-dyn-draft.md (S's draft with the coordinator's
+**Frozen** as docs/m6-dyn-draft.md (S's draft with the coordinator's
 and C's changes; budget S 4.5 KB, C 1.2 KB). The original brief:
 
 This comes after closures. S drafts its contract once closures are merged;
@@ -200,7 +200,7 @@ the coordinator reviews it, asks C for codegen review, then freezes it here.
 It must cover:
 - the type: `TyKind::Dyn` and what it names, with the trait and its
   arguments, and the vtable's method order including supertraits;
-- object safety (E0038), with "unsupported" for the cases rsc leaves out;
+- object safety (E0038), with "unsupported" for the cases tinyrust leaves out;
 - unsizing: `&T`, `&mut T` and `Box<T>` to `dyn`, as a CastKind and at
   coercion sites;
 - the call: a virtual `Callee` with the receiver's data pointer and a
@@ -286,7 +286,7 @@ built on libc, for std-tests.
 
 Amended 2026-11-30 (G195): after `rs_getenv`, before `is_copy` (the
 runtime calls stay one run from `Intr::Read`; std.rmeta is rebuilt with
-rsc, so the indexes that move are no format change); their host versions
+tinyrust, so the indexes that move are no format change); their host versions
 are in std/host/intrinsics.rs (C's):
 
 ```rust
@@ -377,7 +377,7 @@ items go in the prelude, matching rustc.
     `read_to_string`, `read`, `write` and `remove_file`.
   - Path arguments take `P: AsPath`. `AsPath` is a std trait implemented
     for `&str`, `String` and `&String`. There's no `Path`/`PathBuf` in M6,
-    because rsc has no custom DSTs. A user's own `P: AsRef<Path>` bound
+    because tinyrust has no custom DSTs. A user's own `P: AsRef<Path>` bound
     therefore fails with "not supported"; write it in KNOWN.md.
   - fs::write's contents take `C: AsRef<[u8]>` if std has that impl, and
     a similar std trait if it doesn't.
@@ -411,7 +411,7 @@ doesn't either. Either one reports any such assumption to the coordinator
 instead of changing it.
 
 **3.5.6 Tests (the coordinator's harness).** Three run-pass changes:
-- A test may have `NAME.stdin`, which is fed to both the oracle and rsc.
+- A test may have `NAME.stdin`, which is fed to both the oracle and tinyrust.
 - A `//@ run-args: a b c` line passes arguments.
 - Each program runs in its own fresh, empty working directory, with argv[0]
   set to NAME for both compilers. File tests create their own files.
@@ -430,7 +430,7 @@ threads, one condvar for every futex):
 
 | C symbol and signature | Meaning |
 |---|---|
-| `int32_t rs_thread_spawn(rs_thread_fn f, uint8_t *arg, size_t stack, const uint8_t *name, size_t nlen, uint32_t *h)` | `f(arg)` on a new thread (`rs_thread_fn` is `void (*)(uint8_t *)`, rsc's `fn(*mut u8)`); `stack` 0 is 64 KiB, at least 16 KiB, allocated by the runtime (never musl's mmap and guard); `name` for its panics (`nlen` 0: `<unnamed>`); `*h` its handle; 0 or the errno |
+| `int32_t rs_thread_spawn(rs_thread_fn f, uint8_t *arg, size_t stack, const uint8_t *name, size_t nlen, uint32_t *h)` | `f(arg)` on a new thread (`rs_thread_fn` is `void (*)(uint8_t *)`, tinyrust's `fn(*mut u8)`); `stack` 0 is 64 KiB, at least 16 KiB, allocated by the runtime (never musl's mmap and guard); `name` for its panics (`nlen` 0: `<unnamed>`); `*h` its handle; 0 or the errno |
 | `int32_t rs_thread_join(uint32_t h)` | `JoinHandle::join`: waits and frees the thread; 0 or the errno |
 | `void rs_thread_drop(uint32_t h)` | a dropped JoinHandle: never detached (a detached thread unmapping its own stack could let the ATRANS block shrink below its sp); the next spawn reaps it with pthread_tryjoin_np |
 | `uint32_t rs_futex_wait(const uint32_t *a, uint32_t expect, uint64_t timeout_ns)` | FUTEX_WAIT_PRIVATE while `*a == expect`, at most `timeout_ns` (`u64::MAX`: no limit): 0 (woken, or spuriously), else Linux's EAGAIN (11) or ETIMEDOUT (110) |
@@ -448,7 +448,7 @@ They use only `__atomic_load`, `__atomic_store` and
 those (it has no `__atomic_fetch_*` or exchange ones), gcc inlines
 LDREX/STREX. thread.o is linked only into programs that use these.
 
-Not intrinsics: rsc brackets each `print!`, `println!`, `eprint!` and
+Not intrinsics: tinyrust brackets each `print!`, `println!`, `eprint!` and
 `eprintln!` with `rs_out_lock()`/`rs_out_unlock()` (RtFns, io.c) once its
 arguments are evaluated, as rustc's stdout lock: one lock for both
 streams, reentrant, a no-op until the first spawn; io::Stdout's writes take
@@ -486,7 +486,7 @@ method, one generic helper does the work, to keep std.rmeta small.
   behaviour, match rustc's, checked by a host comparison.
 - **For S, if needed:** associated-fn paths such as `i32::abs(x)` and
   `char::from_digit(d, 10)` need path resolution through a trait on a
-  primitive. If rsc rejects them, that's a gap for S, not a reason to
+  primitive. If tinyrust rejects them, that's a gap for S, not a reason to
   change std's shape.
 
 ### 3.7 Filling in the common API (L)
@@ -524,8 +524,8 @@ needs. It stays valid Rust, so the same source builds with rustc and libc.
 - **Codegen (C):** a call to the symbol with the same AAPCS lowering that
   runtime calls use (i64 in r0:r1, and so on), and an undefined symbol in
   the object. The fn takes no part in mono or .rmeta.
-- **The driver (C):** `rsc prog.rs helper.c other.o -o prog` passes the extra
-  `.c` and `.o` inputs to the board's cc at link time, and rsc-host passes
+- **The driver (C):** `tinyrust prog.rs helper.c other.o -o prog` passes the extra
+  `.c` and `.o` inputs to the board's cc at link time, and tinyrust-host passes
   them to the cross cc the same way.
 - **Tests:** run-pass `ffi_*` calls libc's own functions (`abs`, `strlen`
   over a `*const u8`, `getpid` as a value only), so the oracle needs no
@@ -587,7 +587,7 @@ Added so that std can write `impl<T, const N: usize> Tr for [T; N]`:
 
 ### 3.10 Niche layout (G57: C; S's two lang lines) (frozen 2026-11-29)
 
-Added because rsc laid out every enum with a tag, so `size_of::<Option<&T>>()`
+Added because tinyrust laid out every enum with a tag, so `size_of::<Option<&T>>()`
 and friends printed rustc-different values (a silent wrong output).
 - **Lang items (ty.rs, beside `boxed`):** `vec: Option<AdtId>` and
   `rc: Option<AdtId>`, std's `Vec<T>` and `Rc<T>`, whose field 0 (a raw
@@ -656,7 +656,7 @@ keep that cost to programs that use the code.
     contract.
   - L: Iterator, IntoIterator, the slice, vec and Range iterators, phase-1
     adapters, Hash/Hasher, Borrow and HashMap (3.2, 3.3). L tests them in
-    std-tests on the host first. They run through rsc in run-pass once S's
+    std-tests on the host first. They run through tinyrust in run-pass once S's
     `for` desugaring lands, which needs only `for`, not closures.
 - **Phase 2 (after S's closures merge):**
   - L: the phase-2 adapters, plus sort_by and retain.

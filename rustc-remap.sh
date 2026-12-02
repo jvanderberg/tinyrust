@@ -1,7 +1,7 @@
 #!/bin/sh
-# rustc-remap.sh RUSTC ARG...: cargo's rustc wrapper for rsc (.cargo/config.toml).
+# rustc-remap.sh RUSTC ARG...: cargo's rustc wrapper for tinyrust (.cargo/config.toml).
 # With the toolchain's rust-src component installed, rustc writes std's
-# source paths (panic locations in std code inlined into rsc) as their local
+# source paths (panic locations in std code inlined into tinyrust) as their local
 # path, $SYSROOT/lib/rustlib/src/rust/library/..., not /rustc/COMMIT/library/...:
 # the home directory lands in the binaries, and the board binary's .rodata
 # grows (~390 B). This maps them back, so a build is the same with rust-src

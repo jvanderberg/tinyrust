@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# board-smoke.sh [--run [HOST]]: a light smoke test of rsc's pieces on the
+# board-smoke.sh [--run [HOST]]: a light smoke test of tinyrust's pieces on the
 # board, a few seconds long (no alloc-stress: the board has about 3 MB free).
 #
-# On the host it packs rsc/target/board-smoke/:
-#   rsc                   the board binary (build.sh --board)
-#   sample.rs             a file for rsc to report on
+# On the host it packs target/board-smoke/:
+#   tinyrust                   the board binary (build.sh --board)
+#   sample.rs             a file for tinyrust to report on
 #   link.o, c_helper.c    the codegen link test's object and its C helper
 #   runtime/              librsrt's sources and build.sh, rebuilt with cc
 #   cases/                hello, dbg, casts and panics (runtime/tests/cases):
 #                         NAME.c, and per run NAME.ID.stdout plus a line of
 #                         NAME.list: ID|ARGS|STATUS|PANIC-LINE:COL
 #   smoke.sh              the on-board part (POSIX sh: busybox)
-# With --run it copies the package to /mnt/sd/rsc-smoke on HOST (default
+# With --run it copies the package to /mnt/sd/tinyrust-smoke on HOST (default
 # root@rp2350.local) over ssh, runs smoke.sh there and exits with its
-# status. Board runs are the coordinator's (rsc/README.md): a workstream
+# status. Board runs are the coordinator's (README.md): a workstream
 # packs and tests under qemu-arm only.
 #
 # The expected stdout of each run is the text between "--- stdout\n" and
@@ -33,7 +33,7 @@ P=$R/target/board-smoke
 rm -rf "$P"
 mkdir -p "$P/runtime" "$P/cases"
 "$R/build.sh" --board >/dev/null
-cp "$R/target/thumbv7m-none-eabi/release/rsc" "$P/rsc"
+cp "$R/target/thumbv7m-none-eabi/release/tinyrust" "$P/tinyrust"
 cp "$R/tests/run-pass/hello_board.rs" "$P/sample.rs"
 # the parser on the board: the largest source we have, and nesting at the
 # depth limit (the board's 64 KiB stack is the real limit; qemu's is large)
@@ -41,13 +41,13 @@ cp "$R/src/syntax/parse.rs" "$P/big.rs"
 python3 -c 'n=60; print("fn main() { let x = " + "(" * n + "1" + ")" * n + "; }")' > "$P/deep_parens.rs"
 python3 -c 'n=30; print("fn main() " + "{ " * n + "1" + " }" * n)' > "$P/deep_blocks.rs"
 python3 -c 'n=300; print("fn main() { let x = " + "(" * n + "1" + ")" * n + "; }")' > "$P/too_deep.rs"
-(cd "$R" && RSC_LINK_OBJ="$P/link.o" cargo test -q --lib codegen::tests::object_matches_gas_and_reads_back >/dev/null)
+(cd "$R" && TINYRUST_LINK_OBJ="$P/link.o" cargo test -q --lib codegen::tests::object_matches_gas_and_reads_back >/dev/null)
 cp "$REPO/spikes/rsc-backend/c_helper.c" "$P/"
 # workstream F's hand-built IR programs, lowered to objects (with their
 # .stdout, .status and .loc), to link with the board's cc: the M33 faults on
 # things qemu-arm's CPU allows (unaligned ldrd/ldm, for one)
 mkdir -p "$P/lower"
-(cd "$R" && RSC_LOWER_OUT="$P/lower" cargo test -q --lib codegen::lower_tests::lower_programs >/dev/null 2>&1)
+(cd "$R" && TINYRUST_LOWER_OUT="$P/lower" cargo test -q --lib codegen::lower_tests::lower_programs >/dev/null 2>&1)
 cp "$R"/runtime/*.c "$R"/runtime/*.h "$R/runtime/build.sh" "$P/runtime/"
 for c in $CASES; do
 	cp "$R/runtime/tests/cases/$c.c" "$P/cases/"
@@ -77,8 +77,8 @@ done
 
 cat > "$P/smoke.sh" <<'EOF'
 #!/bin/sh
-# smoke.sh: light on-board checks of rsc's pieces (busybox sh), packed by
-# rsc/harness/board-smoke.sh. EMU= a command to run Arm programs with
+# smoke.sh: light on-board checks of tinyrust's pieces (busybox sh), packed by
+# harness/board-smoke.sh. EMU= a command to run Arm programs with
 # (qemu-arm, when this is tested off the board); empty on the board.
 cd "$(dirname "$0")" || exit 2
 E=${EMU:-}
@@ -91,17 +91,17 @@ check() {	# check NAME WANT-STATUS WANT-SUBSTRING CMD...
 }
 t0=$(date +%s)
 echo "== the board binary"
-check version 0 "rsc 0.6.0 (" $E ./rsc --version
-check report 0 "sample.rs: " $E ./rsc sample.rs
-check not-implemented 1 "not implemented" $E ./rsc -c sample.rs
-check missing-file 1 "no such file or directory" $E ./rsc nope.rs
-check usage 2 "unknown option" $E ./rsc --bogus
-check spawn 0 "status 7" $E ./rsc -Z spawn -- /bin/sh -c 'test "$RSC_SPAWN_TEST" = 1 && exit 7'
-check spawn-signal 0 "status 137" $E ./rsc -Z spawn -- /bin/sh -c 'kill -9 $$'
-check parse-big 0 "0 errors" $E ./rsc --parse-only big.rs
-check parse-deep-parens 0 "0 errors" $E ./rsc --parse-only deep_parens.rs
-check parse-deep-blocks 0 "0 errors" $E ./rsc --parse-only deep_blocks.rs
-check parse-too-deep 1 "1 errors" $E ./rsc --parse-only too_deep.rs
+check version 0 "tinyrust 0.6.0 (" $E ./tinyrust --version
+check report 0 "sample.rs: " $E ./tinyrust sample.rs
+check not-implemented 1 "not implemented" $E ./tinyrust -c sample.rs
+check missing-file 1 "no such file or directory" $E ./tinyrust nope.rs
+check usage 2 "unknown option" $E ./tinyrust --bogus
+check spawn 0 "status 7" $E ./tinyrust -Z spawn -- /bin/sh -c 'test "$TINYRUST_SPAWN_TEST" = 1 && exit 7'
+check spawn-signal 0 "status 137" $E ./tinyrust -Z spawn -- /bin/sh -c 'kill -9 $$'
+check parse-big 0 "0 errors" $E ./tinyrust --parse-only big.rs
+check parse-deep-parens 0 "0 errors" $E ./tinyrust --parse-only deep_parens.rs
+check parse-deep-blocks 0 "0 errors" $E ./tinyrust --parse-only deep_blocks.rs
+check parse-too-deep 1 "1 errors" $E ./tinyrust --parse-only too_deep.rs
 
 echo "== the backend's object, linked by the board's cc"
 if cc -c c_helper.c -o c_helper.o && cc -o prog link.o c_helper.o; then
@@ -165,7 +165,7 @@ chmod +x "$P/smoke.sh"
 echo "board-smoke: packed $P"
 
 if [[ -n $run ]]; then
-	D=/mnt/sd/rsc-smoke
+	D=/mnt/sd/tinyrust-smoke
 	ssh "$host" "rm -rf $D && mkdir -p $D"
 	tar -C "$P" -cf - . | ssh "$host" "tar -xf - -C $D"
 	exec ssh "$host" "sh $D/smoke.sh"

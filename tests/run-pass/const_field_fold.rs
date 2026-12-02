@@ -1,6 +1,6 @@
 //@ milestone: M6
 // `C.a.b` of a constant is that field's value (G221, Z's
-// rsc-bloat-ee4a88ad): scalars, strings, Options, arrays and tuples, as
+// tinyrust-bloat-ee4a88ad): scalars, strings, Options, arrays and tuples, as
 // operands and as places (borrowed, indexed, a method's receiver).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct S0 {

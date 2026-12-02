@@ -5,7 +5,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::arch::asm;
-use rsc::sys::{Errno, FileAt, Sys, EINVAL, EIO, ENOMEM};
+use tinyrust::sys::{Errno, FileAt, Sys, EINVAL, EIO, ENOMEM};
 
 const AT_FDCWD: isize = -100;
 const O_RDONLY: usize = 0;
@@ -304,7 +304,7 @@ impl ArmSys {
 impl Sys for ArmSys {
     fn scratch_file(&mut self, dir: &str) -> Result<alloc::boxed::Box<dyn FileAt>, Errno> {
         let mut p = String::from(dir);
-        p.push_str("/.rsc-spill-");
+        p.push_str("/.tinyrust-spill-");
         let mut n = sc(nr::GETPID, [0; 6]).unwrap_or(0);
         let at = p.len();
         loop {
@@ -316,7 +316,7 @@ impl Sys for ArmSys {
         }
         let fd = open(&p, O_RDWR | O_CREAT | O_EXCL, 0o600).map_err(Errno)?;
         let f = Fd { fd, len: 0 };
-        // gone now; the open file lives until it is dropped or rsc exits
+        // gone now; the open file lives until it is dropped or tinyrust exits
         self.remove_file(&p)?;
         Ok(alloc::boxed::Box::new(f))
     }

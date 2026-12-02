@@ -1,16 +1,16 @@
-# rsc M5 step 6: std on `.rmeta` (design note)
+# tinyrust M5 step 6: std on `.rmeta` (design note)
 
 Workstream F (meta and codegen), for review by the coordinator, E (sema) and
 H (std-lite) before code. Scope: plan 4.2 and M5 step 6 ("`.rmeta` plus the
 SD IR store, with std moved onto it"), the format version the coordinator
-asked for, where the files live and how rsc finds them, the staleness
+asked for, where the files live and how tinyrust finds them, the staleness
 check, and a text estimate.
 
 ## 1. What changes
 
-Today std-lite is Rust source embedded in rsc (`sema/stdsrc.rs`, 9 files),
+Today std-lite is Rust source embedded in tinyrust (`sema/stdsrc.rs`, 9 files),
 parsed and collected on every compile. After step 6 it is built once, on
-the host, by `rsc-host` into two files:
+the host, by `tinyrust-host` into two files:
 
 - **`std.rmeta`**: the existing format (`meta/rmeta.rs`: strings, files,
   types, ADTs, fns, data, lang items, sema's trait and impl tables, the
@@ -18,7 +18,7 @@ the host, by `rsc-host` into two files:
   the header of section 3;
 - **`libstd.a`**: std's non-generic code. It is an ordinary object
   archive, one member per fn (section 5), with Global symbols under the
-  names that user objects call. This needs the FnDef `exported` flag of rsc-m5-sema.md
+  names that user objects call. This needs the FnDef `exported` flag of m5-sema.md
   section 3, and stable symbol names: section 5.
 
 A user compile reads `std.rmeta`'s index with `pread` (section 3 of the
@@ -34,18 +34,18 @@ only while step 6 lands (section 6), and then goes.
 They go in the directory `librsrt.a` already comes from: `runtime_dir`
 (driver.rs). All three files come from the same directory, never a mix:
 
-1. `RSC_LIB=DIR`, if set;
-2. `PREFIX/lib/rsc/` when rsc runs as `PREFIX/bin/rsc` (the rootfs:
-   `/usr/bin/rsc` gives `/usr/lib/rsc/`);
-3. `lib/` beside rsc anywhere else (the SD extras:
-   `/mnt/sd/extras/rsc/rsc` gives `/mnt/sd/extras/rsc/lib/`);
-4. without its own path, `/mnt/sd/extras/rsc/lib`.
+1. `TINYRUST_LIB=DIR`, if set;
+2. `PREFIX/lib/tinyrust/` when tinyrust runs as `PREFIX/bin/tinyrust` (the rootfs:
+   `/usr/bin/tinyrust` gives `/usr/lib/tinyrust/`);
+3. `lib/` beside tinyrust anywhere else (the SD extras:
+   `/mnt/sd/extras/tinyrust/tinyrust` gives `/mnt/sd/extras/tinyrust/lib/`);
+4. without its own path, `/mnt/sd/extras/tinyrust/lib`.
 
 The directory is resolved once per compile. A missing `std.rmeta` is an
 error that names the path it looked at ("no std: DIR/std.rmeta"), not a
 silent fallback, so a stray build can't use a different std from the one
 it links. `pack-board.sh` and the SD extras install copy `std.rmeta` and
-`libstd.a` with `rsc` and `librsrt.a`, made from the same tree.
+`libstd.a` with `tinyrust` and `librsrt.a`, made from the same tree.
 
 ## 3. The format version, and the header
 
@@ -55,7 +55,7 @@ The header is 24 bytes: the magic, unchanged, then three fields:
 "RSCMETA1"                    magic, unchanged
 u32 format                    FORMAT: the encoding, bumped on any change
 u32 flags                     bit 0: this is std
-u64 build                     BUILD_ID of the rsc that wrote it (section 4)
+u64 build                     BUILD_ID of the tinyrust that wrote it (section 4)
 ...                           body blobs, sections, trailer, footer as today
 ```
 
@@ -69,22 +69,22 @@ The reader checks, in order, and each failure is its own error:
 
 | check | message |
 |---|---|
-| magic and footer | "DIR/std.rmeta: not an rsc metadata file" |
-| `format == FORMAT` | "DIR/std.rmeta: format N, this rsc reads M: rebuild it" |
-| `build == BUILD_ID` (std only) | "DIR/std.rmeta: from another rsc build (X, this is Y): rebuild std" |
+| magic and footer | "DIR/std.rmeta: not an tinyrust metadata file" |
+| `format == FORMAT` | "DIR/std.rmeta: format N, this tinyrust reads M: rebuild it" |
+| `build == BUILD_ID` (std only) | "DIR/std.rmeta: from another tinyrust build (X, this is Y): rebuild std" |
 
 G's `param_bounds` and E's statics changed the encoding without a bump.
 That is fine, because no files exist yet. Step 6 starts at format 1.
 
-## 4. Staleness: one build id for rsc, std.rmeta and libstd.a
+## 4. Staleness: one build id for tinyrust, std.rmeta and libstd.a
 
 The format number catches an encoding change. It doesn't catch the usual
 stale case: an SD card with last week's `std.rmeta` and `libstd.a` and this
-week's `rsc`, where std's source or rsc's layout or calling convention
+week's `tinyrust`, where std's source or tinyrust's layout or calling convention
 changed. Then the index or the code no longer fits.
 
-`BUILD_ID` is a 64-bit FNV-1a hash of rsc's own source (`rsc/src/**/*.rs`)
-and std-lite's (`rsc/std/*.rs`), computed at build time. No crates are
+`BUILD_ID` is a 64-bit FNV-1a hash of tinyrust's own source (`src/**/*.rs`)
+and std-lite's (`std/*.rs`), computed at build time. No crates are
 involved: either a `build.rs` that walks the two trees and writes
 `OUT_DIR/build_id.rs`, or a `const fn` over `include_bytes!` of the files
 (their bytes are used only in const evaluation, so none reach the binary).
@@ -96,13 +96,13 @@ second.
 - **libstd.a** defines one data symbol, `rs_std_<16 hex digits of the
   id>`. Every user object that uses std references it, with one undefined
   symbol and one relocation. A stale `libstd.a` then fails at the link
-  with "undefined symbol rs_std_…". rsc runs tcc, so it can recognize the
-  name in tcc's error and say "libstd.a is from another rsc build:
+  with "undefined symbol rs_std_…". tinyrust runs tcc, so it can recognize the
+  name in tcc's error and say "libstd.a is from another tinyrust build:
   rebuild std". This catches a `libstd.a` that didn't come with its
   `std.rmeta`, which the index check can't see.
 
 User `.rmeta` files (library crates on the board, M6 or later) carry the id
-too. A dependency's id must equal the reading rsc's, for the same reason.
+too. A dependency's id must equal the reading tinyrust's, for the same reason.
 
 ## 5. Symbols across crates
 
@@ -153,20 +153,20 @@ Today every symbol is local to one object (`rs.NAME`, `rs.drop.N`,
 
 ## 6. The build, and the host
 
-- `rsc-host -Z build-std -o DIR` compiles the std that rsc embeds today
-  (`STD_FILES`: `rsc/std/NAME.rs` is `std::NAME`, and `std/host/` is
+- `tinyrust-host -Z build-std -o DIR` compiles the std that tinyrust embeds today
+  (`STD_FILES`: `std/NAME.rs` is `std::NAME`, and `std/host/` is
   never read), with an empty root crate and sema's `Options::lib` and
-  `all_std`, and writes `DIR/std.rmeta` and `DIR/libstd.a`. rsc-host
+  `all_std`, and writes `DIR/std.rmeta` and `DIR/libstd.a`. tinyrust-host
   writes the archive itself, with the symbol index tcc needs
   (`codegen::elf::archive`), so the build has no `ar` step. `build.sh
   --board` and `pack-board.sh` run it, and so does the harness before its
-  first compile (`RSC_LIB` points at the result).
+  first compile (`TINYRUST_LIB` points at the result).
 - **The reader:** `meta::StdLib` (`open` checks the format, the std flag
   and the build id; `import`; `sema`; `body(f)` by the crate's fn id).
   `std.rmeta` is read whole (45 KiB today) through `Sys::read_file`; a
   `pread` in `Sys` waits until its size or the heap peak says so.
 - **The host takes the same path,** so run-pass exercises the board's
-  std: rsc-host reads `std.rmeta` and links `libstd.a`. Embedded source
+  std: tinyrust-host reads `std.rmeta` and links `libstd.a`. Embedded source
   stays for one step as `-Z std=source`, to bisect, and is then removed
   (−20 KiB of board text: section 8).
 - **The writer** (`RmetaWriter`) is host-only until library crates are
@@ -178,7 +178,7 @@ Today every symbol is local to one object (`rs.NAME`, `rs.drop.N`,
 each and read back by offset. Behind the same interface the blobs can move
 to a file once they pass a threshold:
 
-- the file `/mnt/sd/.rsc-tmp/.rsc-PID.ir`, in the directory rsc already uses
+- the file `/mnt/sd/.tinyrust-tmp/.tinyrust-PID.ir`, in the directory tinyrust already uses
   for its temporary object;
 - moved at the threshold in one write, appended after, read with `pread`;
 - removed at exit, and at the next start if a crash left it (by its PID's
@@ -207,7 +207,7 @@ Board text (measured where marked, otherwise estimated):
 
 | step | text | delta |
 |---|---:|---:|
-| before (rsc/lower 574f3a7) | 588876 | |
+| before (tinyrust/lower 574f3a7) | 588876 | |
 | H's sema import merged (decoder 3848 B; the reader reachable) | 600084 | +11208 |
 | the driver reads std.rmeta, links libstd.a | 602584 | +2500 |
 | embedded std source out of the board build | 575828 | −26756 |
@@ -225,18 +225,18 @@ which stays. Only the source goes, at about 0.7 bytes of board text per
 byte of std source. std-lite still grows in M5 and M6 (HashMap, iterators, `fmt`), so the
 saving grows with it. The reader's cost doesn't.
 
-Step 4 kept std embedded because of time (rsc-m5-sema.md section 3:
+Step 4 kept std embedded because of time (m5-sema.md section 3:
 +180 ms, under the 300 ms rule). The reason to move now is text, with
 230 KiB left for M5 and M6. Time per compile: hello's analysis with embedded std measured 209 ms
 against 29 ms without (step 4). Reading the index is estimated at 50–100 ms
-(rsc-m5-sema.md section 3), and linking `libstd.a` adds 50–150 ms to the
+(m5-sema.md section 3), and linking `libstd.a` adds 50–150 ms to the
 link (plan 4.1). Both are to be measured on the board at step 6.
 
 ## 9. Open questions
 
-1. **The build id's input:** all of `rsc/src`, or only what decides
+1. **The build id's input:** all of `src`, or only what decides
    layout, the calling convention, symbol names and the encoding? All of
-   it is simpler and safe. It costs a std rebuild on every rsc change,
+   it is simpler and safe. It costs a std rebuild on every tinyrust change,
    which the build does anyway. Recommended: all of it.
 2. **Symbol names** (section 5): settled. sema's names, unique by
    `unique_symbol`, every one std.o defines Global.

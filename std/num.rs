@@ -185,7 +185,7 @@ impl FromStr for usize {
 // written once over a value's "raw" form: its bits in a u64, sign-extended
 // for a signed type, with the type's shape (its width, plus 256 when
 // signed). Each type supplies only the conversions. The 64-bit wrapping
-// arithmetic is done in 32-bit halves (rsc has no wrapping_* to build on).
+// arithmetic is done in 32-bit halves (tinyrust has no wrapping_* to build on).
 
 fn mask(w: u32) -> u64 {
     if w >= 64 { 0xFFFF_FFFF_FFFF_FFFF } else { (1u64 << w) - 1 }

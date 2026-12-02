@@ -770,7 +770,7 @@ impl<'a> B<'a> {
 
     /// Whether `c` is a `static` (a place, not an inlined value).
     /// G221: `C.a.b` of a constant (not a static): that field's value,
-    /// without building all of C (Z's rsc-bloat-ee4a88ad).
+    /// without building all of C (Z's tinyrust-bloat-ee4a88ad).
     fn const_field(&mut self, e: ExprId) -> Option<CVal> {
         let (ExprKind::Field(b, _), Res::Field(i)) = (self.ast[e].kind, self.t.res(e)) else { return None };
         if self.t.adj(b) != Adjust::default() {

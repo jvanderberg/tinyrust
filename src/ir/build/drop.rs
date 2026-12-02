@@ -1,4 +1,4 @@
-//! Drops (M5 step 3, docs/rsc-m5-sema.md): drop glue, and the `Drop`
+//! Drops (M5 step 3, docs/m5-sema.md): drop glue, and the `Drop`
 //! terminators the builder emits.
 //!
 //! Drop glue `rs.drop.N` is a synthesized `fn(&mut T)` per concrete type

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """fuzz.py: the differential fuzzer (plan section 8, "Fuzzing").
 
-    rsc/harness/fuzz.sh [--n N | --minutes M] [--seed S] [--batch B] [--jobs J]
+    harness/fuzz.sh [--n N | --minutes M] [--seed S] [--batch B] [--jobs J]
                         [--size X] [--hazard P] [--no-reduce] [--keep] [--m5] [--m6] [--m7]
-    rsc/harness/fuzz.sh --reduce FILE.rs      reduce one saved program again
-    rsc/harness/fuzz.sh --check FILE.rs...    classify programs (no reduction)
+    harness/fuzz.sh --reduce FILE.rs      reduce one saved program again
+    harness/fuzz.sh --check FILE.rs...    classify programs (no reduction)
 
 Each program comes from gen.py (seeded: seed S, S+1, ...). As run.sh does
 for run-pass, the oracle is host rustc for armv7-unknown-linux-musleabi,
-the candidate rsc-host --emit=obj; in the rp2350-native-tcc image
+the candidate tinyrust-host --emit=obj; in the rp2350-native-tcc image
 harness/in-container.sh runs the oracle under qemu-arm, links each
 candidate with the board's cross tcc and librsrt.a and runs it, and
 compare.py's rules decide: stdout (floats as values), the status class
@@ -16,19 +16,19 @@ and a panic's LINE:COL.
 
 A batch of B programs is one `docker exec` in one container that lives
 as long as the fuzzer. Each batch has its own work directory under
-rsc/target/harness/ (removed after), so concurrent fuzzers are fine.
+target/harness/ (removed after), so concurrent fuzzers are fine.
 
 A mismatch is classified:
-  rsc-reject     rsc reports an error on a program rustc accepts (the worst)
-  rsc-crash      rsc-host panics or dies
-  link-fail      rsc's object doesn't link (the cross tcc and librsrt.a)
+  tinyrust-reject     tinyrust reports an error on a program rustc accepts (the worst)
+  tinyrust-crash      tinyrust-host panics or dies
+  link-fail      tinyrust's object doesn't link (the cross tcc and librsrt.a)
   cand-crash     the candidate dies (a signal, a timeout) where the oracle doesn't
   wrong-outcome  the status class or the panic location differs
   wrong-output   stdout differs
-  rsc-bloat      a function in rsc's object has over FN_MAX bytes of code (at over
+  tinyrust-bloat      a function in tinyrust's object has over FN_MAX bytes of code (at over
                  FN_RATIO times its source's), or over
                  RATIO_MIN bytes at over RATIO_MAX times its source's
-  rsc-slow       rsc-host took over SLOW_S seconds (confirmed alone; the signature names
+  tinyrust-slow       tinyrust-host took over SLOW_S seconds (confirmed alone; the signature names
                  the slowest pass of -Z time-passes), or it timed out (60 s)
                  (both: even when the outcomes agree, and a mismatch wins; reduced
                  without a container, except a timeout)
@@ -62,10 +62,10 @@ T = "armv7-unknown-linux-musleabi"
 NATIVE_WORK = os.environ.get("NATIVE_WORK") or os.path.expanduser("~/.cache/rp2350-native-work")
 # where the programs run (harness/runner.sh): native.sh on the host, or in-container.sh
 # in an rp2350-native-tcc container; unset, native once native-setup.sh has built it
-RUNNER = os.environ.get("RSC_RUNNER") or (
+RUNNER = os.environ.get("TINYRUST_RUNNER") or (
     "native" if all(os.access(os.path.join(NATIVE_WORK, f), os.X_OK)
                     for f in ("bin/armrun", "tcc-cross-board/armv7m-tcc")) else "docker")
-# panic=abort: rsc doesn't unwind, so a panic runs no destructors; with
+# panic=abort: tinyrust doesn't unwind, so a panic runs no destructors; with
 # unwind the oracle would print the drops of everything live at the panic
 ORACLE_FLAGS = ["--edition", "2021", "--target", T, "-C", "overflow-checks=on", "-C", "debuginfo=0", "-A", "warnings",
                 "-C", "panic=abort"]
@@ -93,7 +93,7 @@ def toolchain():
 
 
 class EnvError(Exception):
-    """The container or the volume failed (full disk, permissions): not rsc's fault."""
+    """The container or the volume failed (full disk, permissions): not tinyrust's fault."""
 
 
 ENV_ERR = re.compile(r"could not write|No space left|Permission denied|Read-only file system")
@@ -112,12 +112,12 @@ def alive(pid):
 
 
 def remove_stale():
-    """rsc-fuzz-PID-* containers and WORK/fuzz-PID-* batch, fuzz-PID-*-t retime and fuzz-std-PID
+    """tinyrust-fuzz-PID-* containers and WORK/fuzz-PID-* batch, fuzz-PID-*-t retime and fuzz-std-PID
     dirs whose fuzzer is gone (killed with -9, say)."""
     p = subprocess.run(["docker", "ps", "-a", "--format", "{{.Names}}"], stdout=subprocess.PIPE, text=True) \
         if RUNNER == "docker" else subprocess.CompletedProcess([], 0, "")
     for name in p.stdout.split():
-        m = re.match(r"rsc-fuzz-(\d+)-\d+$", name)
+        m = re.match(r"tinyrust-fuzz-(\d+)-\d+$", name)
         if m and not alive(int(m.group(1))):
             subprocess.run(["docker", "rm", "-f", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if os.path.isdir(WORK):
@@ -133,7 +133,7 @@ class Container:
 
     No core files: with panic=abort every panicking oracle dies of SIGABRT, and qemu-arm
     (as root) left a 155 MB core and an 8 MB guest core in the cwd for each. The container
-    runs with --ulimit core=0, each exec with ulimit -c 0, in a /work/rsc-fuzz-* directory of
+    runs with --ulimit core=0, each exec with ulimit -c 0, in a /work/tinyrust-fuzz-* directory of
     its own that is removed after the batch."""
 
     RECYCLE = 25
@@ -144,7 +144,7 @@ class Container:
         self._start()
 
     def _start(self):
-        self.name = "rsc-fuzz-%d-%d" % (os.getpid(), int(time.time() * 1000) % 10 ** 9)
+        self.name = "tinyrust-fuzz-%d-%d" % (os.getpid(), int(time.time() * 1000) % 10 ** 9)
         vol = os.environ.get("WORK_VOLUME", "rp2350-native-work")
         # as root: another job changing /work's owner mid-run made in-container.sh's mktemp fail
         p = subprocess.run(["docker", "run", "-d", "--rm", "--user", "0", "--ulimit", "core=0", "--name", self.name,
@@ -157,7 +157,7 @@ class Container:
         p = subprocess.run(["docker", "exec", self.name, "ls", "/work"], stdout=subprocess.PIPE,
                            stderr=subprocess.DEVNULL, text=True)
         stale = ["/work/" + n for n in p.stdout.split()
-                 if re.match(r"rsc-fuzz-(\d+)-\d+-\d+$", n) and not alive(int(n.split("-")[2]))]
+                 if re.match(r"tinyrust-fuzz-(\d+)-\d+-\d+$", n) and not alive(int(n.split("-")[2]))]
         if stale:
             subprocess.run(["docker", "exec", self.name, "rm", "-rf", "--"] + stale,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -173,8 +173,8 @@ class Container:
         self.batches += 1
         cdir = "/native/" + os.path.relpath(out_dir, REPO)
         crt = "/native/" + os.path.relpath(rsrt, REPO)
-        cwd = "/work/rsc-fuzz-%s-%d" % (self.name.split("-", 2)[2], self.batches)
-        script = ('ulimit -c 0; mkdir -p "$1" && cd "$1" || exit 99; bash /native/rsc/harness/in-container.sh "$2" "$3"; '
+        cwd = "/work/tinyrust-fuzz-%s-%d" % (self.name.split("-", 2)[2], self.batches)
+        script = ('ulimit -c 0; mkdir -p "$1" && cd "$1" || exit 99; bash /native/tinyrust/harness/in-container.sh "$2" "$3"; '
                   's=$?; cd /; rm -rf "$1"; exit $s')
         p = subprocess.run(["docker", "exec", "-e", "TIMEOUT=%s" % os.environ.get("FUZZ_TIMEOUT", "10"), self.name,
                             "bash", "-c", script, "_", cwd, cdir, crt],
@@ -199,7 +199,7 @@ class Container:
 
 
 class Native:
-    """Container's counterpart on the host (RSC_RUNNER=native): native.sh runs a batch, the
+    """Container's counterpart on the host (TINYRUST_RUNNER=native): native.sh runs a batch, the
     programs under armrun (exit status 128+N for a signal, no core files), in parallel."""
 
     def __init__(self, jobs):
@@ -222,23 +222,23 @@ class Native:
 class Runner:
     """Builds and runs batches of programs: oracle and candidate."""
 
-    def __init__(self, jobs, rsc_flags=()):
+    def __init__(self, jobs, tinyrust_flags=()):
         self.tc = toolchain()
         self.jobs = jobs
-        self.rsc = os.environ.get("RSC_HOST") or os.path.join(R, "target", "release", "rsc-host")
-        self.rsc_flags = list(rsc_flags)
+        self.tinyrust = os.environ.get("TINYRUST_HOST") or os.path.join(R, "target", "release", "tinyrust-host")
+        self.tinyrust_flags = list(tinyrust_flags)
         self.rsrt = os.environ.get("RSRT", os.path.join(R, "runtime", "librsrt.a"))
         self.rsrt_checked = False
         self.container = None
         self.n = 0
-        # std as the board has it (docs/rsc-m5-rmeta.md): std.rmeta for the
-        # candidates' compiles (RSC_LIB), libstd.a copied into each batch
+        # std as the board has it (docs/m5-rmeta.md): std.rmeta for the
+        # candidates' compiles (TINYRUST_LIB), libstd.a copied into each batch
         # for in-container.sh's links; built with the candidates' flags
         self.std = os.path.join(WORK, "fuzz-std-%d" % os.getpid())
         os.makedirs(self.std, exist_ok=True)
-        subprocess.run([self.rsc] + self.rsc_flags + ["-Z", "build-std", "-o", self.std],
+        subprocess.run([self.tinyrust] + self.tinyrust_flags + ["-Z", "build-std", "-o", self.std],
                        stdout=subprocess.DEVNULL, check=True)
-        os.environ["RSC_LIB"] = self.std
+        os.environ["TINYRUST_LIB"] = self.std
 
     def start(self):
         if self.container is None:
@@ -277,7 +277,7 @@ class Runner:
             obj = os.path.join(d, "cand", name + ".o")
             try:
                 t0 = time.monotonic()
-                c = subprocess.run([self.rsc] + self.rsc_flags + ["-Z", "time-passes", "--emit=obj", "-o", obj, p],
+                c = subprocess.run([self.tinyrust] + self.tinyrust_flags + ["-Z", "time-passes", "--emit=obj", "-o", obj, p],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=60)
                 res["cand_time"] = time.monotonic() - t0
                 res["cand_status"] = c.returncode
@@ -286,7 +286,7 @@ class Runner:
                     res["cand_fns"] = fn_sizes(obj)
             except subprocess.TimeoutExpired:
                 res["cand_status"] = 124
-                res["cand_cerr"] = "rsc-host: timeout (60 s)"
+                res["cand_cerr"] = "tinyrust-host: timeout (60 s)"
             if res["cand_status"] != 0:
                 try:
                     os.remove(os.path.join(d, "cand", name + ".o"))
@@ -297,7 +297,7 @@ class Runner:
     def check_rsrt(self):
         """librsrt.a is a build output (runtime/build.sh gcc, in the container), not tracked: one
         older than runtime/'s sources fails every link (rs_close, ..) after a merge.
-        As harness/runner.sh's rsc_rsrt: with the native runner, a missing or stale librsrt.a
+        As harness/runner.sh's tinyrust_rsrt: with the native runner, a missing or stale librsrt.a
         gives runtime/build-native/librsrt.a (build.sh native, on the host), rebuilt when stale."""
         if self.rsrt_checked or "RSRT" in os.environ:
             return
@@ -320,7 +320,7 @@ class Runner:
                     raise EnvError("runtime/build.sh native failed (%d): %s" % (p.returncode, p.stdout.strip()[-300:]))
                 print("(built %s: runtime/librsrt.a is stale)" % os.path.relpath(self.rsrt, R), file=sys.stderr)
         elif newer:
-            raise EnvError("%s is missing or older than runtime/%s: rebuild it (rsc/runtime/build.sh gcc, in "
+            raise EnvError("%s is missing or older than runtime/%s: rebuild it (runtime/build.sh gcc, in "
                            "the rp2350-native-tcc image)" % (self.rsrt, ", ".join(sorted(newer)[:3])))
         self.rsrt_checked = True
 
@@ -406,7 +406,7 @@ FN_RATIO = 2  # a fn over FN_MAX counts only at over 2x its source (seed 2050063
 
 
 def retime(runner, src):
-    """rsc-host on src alone, with -Z time-passes: (seconds, stderr's time: lines)."""
+    """tinyrust-host on src alone, with -Z time-passes: (seconds, stderr's time: lines)."""
     d = os.path.join(WORK, "fuzz-%d-%d-t" % (os.getpid(), int(time.time() * 1000) % 10 ** 9))
     os.makedirs(d)
     try:
@@ -415,11 +415,11 @@ def retime(runner, src):
             f.write(src)
         t0 = time.monotonic()
         try:
-            c = subprocess.run([runner.rsc] + runner.rsc_flags + ["-Z", "time-passes", "--emit=obj", "-o", os.path.join(d, "x.o"), p],
+            c = subprocess.run([runner.tinyrust] + runner.tinyrust_flags + ["-Z", "time-passes", "--emit=obj", "-o", os.path.join(d, "x.o"), p],
                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=120)
             err = c.stderr
         except subprocess.TimeoutExpired:
-            err = "rsc-host: timeout (120 s)"
+            err = "tinyrust-host: timeout (120 s)"
         return time.monotonic() - t0, passes(err)
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -440,7 +440,7 @@ def fn_shape(name):
 
 
 def slow(r):
-    """(rsc-bloat | rsc-slow, signature, detail) for a compile too big or too slow, else None."""
+    """(tinyrust-bloat | tinyrust-slow, signature, detail) for a compile too big or too slow, else None."""
     if r.get("cand_status") != 0:
         return None
     fns, tm = r.get("cand_fns") or {}, r.get("cand_time", 0)
@@ -456,7 +456,7 @@ def slow(r):
         lines = r["src"].split("\n")
         sl = fn_source_len(lines, order[0][0]) if order[0][0].startswith("rs.") else 0
         if not sl or order[0][1] > FN_RATIO * sl:
-            return "rsc-bloat", "fn %s over %d KiB" % (fn_shape(order[0][0]), FN_MAX >> 10), what + tail
+            return "tinyrust-bloat", "fn %s over %d KiB" % (fn_shape(order[0][0]), FN_MAX >> 10), what + tail
     for name, size in order:
         if size <= RATIO_MIN:
             break
@@ -465,10 +465,10 @@ def slow(r):
         lines = lines or r["src"].split("\n")
         sl = fn_source_len(lines, name)
         if sl and size > RATIO_MAX * sl:
-            return "rsc-bloat", "fn %s over %dx its source" % (fn_shape(name), RATIO_MAX), \
+            return "tinyrust-bloat", "fn %s over %dx its source" % (fn_shape(name), RATIO_MAX), \
                 "%s: %d bytes of code, %d of source (%.1fx); %s%s" % (name, size, sl, size / sl, what, tail)
     if tm > SLOW_S:
-        return "rsc-slow", "time %s" % slowest_pass(r.get("cand_cerr")), what + tail
+        return "tinyrust-slow", "time %s" % slowest_pass(r.get("cand_cerr")), what + tail
     return None
 
 
@@ -518,7 +518,7 @@ def first_error(cerr):
 def classify(r):
     """(class, signature, detail) of one result, or (None, ...) when the outcomes agree.
 
-    A mismatch wins over rsc-bloat and rsc-slow (they go in its detail)."""
+    A mismatch wins over tinyrust-bloat and tinyrust-slow (they go in its detail)."""
     c = classify_outcome(r)
     s = slow(r)
     if s and c[0] in (None, "skip"):
@@ -538,14 +538,14 @@ def classify_outcome(r):
         m = re.search(r"panicked at ([^\n]*?:\d+:\d+):\n([^\n]*)", cerr)
         if m:
             loc = re.sub(r":\d+$", "", m.group(1))
-            return "rsc-crash", "%s %s" % (loc, norm_msg(m.group(2))[:80]), m.group(0)
+            return "tinyrust-crash", "%s %s" % (loc, norm_msg(m.group(2))[:80]), m.group(0)
         if r["cand_status"] == 124:
-            return "rsc-slow", "timeout", cerr.strip()
+            return "tinyrust-slow", "timeout", cerr.strip()
         if r["cand_status"] > 128 or "error" not in cerr:
-            return "rsc-crash", "status %d" % r["cand_status"], cerr.strip()[-300:]
+            return "tinyrust-crash", "status %d" % r["cand_status"], cerr.strip()[-300:]
         e = first_error(cerr)
         e2 = re.sub(r"^.*?: (error)", r"\1", e)
-        cls = "rsc-unsupported" if ("not supported" in e or "not implemented" in e) else "rsc-reject"
+        cls = "tinyrust-unsupported" if ("not supported" in e or "not implemented" in e) else "tinyrust-reject"
         sig = norm_msg(e2)[:120]
         if any(re.search(p, sig) for p in LIMITS):
             return "limit", sig, e
@@ -598,8 +598,8 @@ KNOWN = {
     # (name: (class, signature regex)): reported, unfixed bugs common enough to hide others
 }
 SKIP_KNOWN = True
-# rsc's documented limits, not bugs: counted, never reported
-LIMITS = [r"nesting too deep: rsc allows N levels"]
+# tinyrust's documented limits, not bugs: counted, never reported
+LIMITS = [r"nesting too deep: tinyrust allows N levels"]
 SEEDS_KEPT = 20
 
 
@@ -631,8 +631,8 @@ def interesting_fn(runner, cls, sig):
             c, s, _ = classify(res["r%d" % i])
             if c != cls:
                 out.append(False)
-            elif cls in ("rsc-reject", "rsc-crash", "rsc-unsupported", "link-fail", "cand-crash", "wrong-outcome",
-                         "rsc-bloat", "rsc-slow"):
+            elif cls in ("tinyrust-reject", "tinyrust-crash", "tinyrust-unsupported", "link-fail", "cand-crash", "wrong-outcome",
+                         "tinyrust-bloat", "tinyrust-slow"):
                 out.append(s == sig)
             else:
                 out.append(True)
@@ -679,7 +679,7 @@ def save(cls, sig, detail, seed, opts, src, minimal, runner):
         with open(os.path.join(d, "min.rs"), "w") as f:
             text = sum((r.get("cand_fns") or {}).values())
             bound = max(4096, 6 * len(minimal))
-            if cls == "rsc-bloat" and text > bound:
+            if cls == "tinyrust-bloat" and text > bound:
                 # compare.py's run-pass bound: the reproducer fails by size until the bloat is fixed
                 f.write("//@ max-text: %d\n" % bound)
             f.write(minimal)
@@ -689,9 +689,9 @@ def save(cls, sig, detail, seed, opts, src, minimal, runner):
         if r.get("oracle_run"):
             extra.append("--- oracle (%s)\n%s" % (r["oracle_run"][1], r["oracle_run"][0][-2000:]))
         if r.get("cand_run"):
-            extra.append("--- rsc (%s)\n%s" % (r["cand_run"][1], r["cand_run"][0][-2000:]))
+            extra.append("--- tinyrust (%s)\n%s" % (r["cand_run"][1], r["cand_run"][0][-2000:]))
         if r.get("cand_cerr") and r.get("cand_status"):
-            extra.append("--- rsc stderr\n" + r["cand_cerr"][-2000:])
+            extra.append("--- tinyrust stderr\n" + r["cand_cerr"][-2000:])
     else:
         extra = []
     with open(os.path.join(d, "info.txt"), "w") as f:
@@ -703,7 +703,7 @@ def known(cls, sig):
     """Already reduced (or, for gen-invalid, saved): only its seed is recorded."""
     d = find_dir(cls, sig)
     return any(os.path.exists(os.path.join(d, f)) for f in ("min.rs", "repro.rs")) or \
-        (cls in ("gen-invalid", "rsc-slow") and os.path.exists(os.path.join(d, "orig.rs")))
+        (cls in ("gen-invalid", "tinyrust-slow") and os.path.exists(os.path.join(d, "orig.rs")))
 
 
 def main(argv):
@@ -717,7 +717,7 @@ def main(argv):
     ap.add_argument("--hazard", type=float, default=None)
     ap.add_argument("--m5", action="store_true")
     ap.add_argument("--drop", type=int, default=None, help="1: non-Copy types, moves and Drop in every program, 0: none (default: half)")
-    ap.add_argument("--qpath", action="store_true", help="with --m5: qualified paths (unsupported in rsc so far)")
+    ap.add_argument("--qpath", action="store_true", help="with --m5: qualified paths (unsupported in tinyrust so far)")
     ap.add_argument("--clone", action="store_true", help="Clone on the Drop types: derives, impls, .clone(), dup<T: Clone> (with --drop)")
     ap.add_argument("--eq", action="store_true", help="PartialEq/Eq by hand (overriding ne), Eq, PartialEq<T>, generic and UFCS ==")
     ap.add_argument("--ord", action="store_true", help="PartialOrd/Ord: derives, by hand (overriding lt), PartialOrd<T>, cmp, max/min/clamp")
@@ -732,23 +732,23 @@ def main(argv):
     ap.add_argument("--node-max", type=int, default=None,
                     help="nodes in one expression (gen.py NODE_MAX, 400); 0: no bound, huge functions")
     ap.add_argument("--compile-only", action="store_true",
-                    help="no container: rustc and rsc-host only (rejects, rsc crashes, gen-invalid)")
+                    help="no container: rustc and tinyrust-host only (rejects, tinyrust crashes, gen-invalid)")
     ap.add_argument("--no-known", action="store_true", help="report the known bugs (KNOWN) too")
     ap.add_argument("--known-triggers", action="store_true", help="generate what triggers the known bugs")
     ap.add_argument("--no-reduce", action="store_true")
     ap.add_argument("--max-reduce", type=int, default=20, help="reductions per session")
     ap.add_argument("--reduce", metavar="FILE")
     ap.add_argument("--check", nargs="+", metavar="FILE")
-    ap.add_argument("--rsc-flags", default=os.environ.get("RSC_FLAGS", ""))
+    ap.add_argument("--tinyrust-flags", default=os.environ.get("TINYRUST_FLAGS", ""))
     a = ap.parse_args(argv[1:])
 
     global SKIP_KNOWN, BLOAT
     SKIP_KNOWN = not a.no_known
-    BLOAT = "regalloc=off" not in a.rsc_flags
+    BLOAT = "regalloc=off" not in a.tinyrust_flags
     import signal
     if not a.compile_only:
         remove_stale()
-    runner = Runner(a.jobs, a.rsc_flags.split())
+    runner = Runner(a.jobs, a.tinyrust_flags.split())
 
     def stop(signum, _frame):
         # the container goes first, with what runs in it: removing a batch dir under a running
@@ -827,11 +827,11 @@ def fuzz(a, runner):
         for s in seeds:
             c, sig, det = classify(res["s%d" % s])
             counts[c or "agree"] = counts.get(c or "agree", 0) + 1
-            if c == "rsc-slow":
+            if c == "tinyrust-slow":
                 # alone (the batch's compiles run in parallel), with the pass times for the report
                 tm, ps = retime(runner, srcs[s])
                 if sig.startswith("time") and tm <= SLOW_S:
-                    counts["rsc-slow"] -= 1
+                    counts["tinyrust-slow"] -= 1
                     counts["agree"] = counts.get("agree", 0) + 1
                     continue
                 det = "%s; alone %.1f s\n%s" % (det, tm, ps)
@@ -843,7 +843,7 @@ def fuzz(a, runner):
                 print("  known: %s" % slug(c, sig))
                 continue
             minimal = None
-            if c != "gen-invalid" and (c, sig) != ("rsc-slow", "timeout") and not a.no_reduce and reduced < a.max_reduce:
+            if c != "gen-invalid" and (c, sig) != ("tinyrust-slow", "timeout") and not a.no_reduce and reduced < a.max_reduce:
                 reduced += 1
                 tr = time.time()
                 minimal = reducer.reduce(srcs[s], interesting_fn(runner, c, sig), log=lambda x: print("  " + x, flush=True))

@@ -1,6 +1,6 @@
 //@ milestone: M6
 // Fuzz B: a generic call's result called in place, `keep(c)(1)`; the
-// inner call's callee isn't the outer one's (Z's rsc-reject-keep-call).
+// inner call's callee isn't the outer one's (Z's tinyrust-reject-keep-call).
 fn keep<A, R, F: Fn(A) -> R>(f: F) -> F {
     f
 }

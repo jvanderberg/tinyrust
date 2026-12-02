@@ -277,7 +277,7 @@ impl Default for String {
 }
 
 /// alloc's: exactly `s.len()` of capacity. (Was an inherent
-/// `String::from(&str)` until rsc had From: it shadowed the other From
+/// `String::from(&str)` until tinyrust had From: it shadowed the other From
 /// impls, so `String::from(a_string)` and `String::from('c')` were E0308.)
 impl<'a> From<&'a str> for String {
     fn from(s: &'a str) -> String {

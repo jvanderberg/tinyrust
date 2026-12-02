@@ -1,4 +1,4 @@
-# rsc/tests: the corpus
+# tests: the corpus
 
 Run by [`../harness/run.sh`](../harness/README.md). Owner: the infra
 workstream. Cargo doesn't build anything here: it only looks for
@@ -36,7 +36,7 @@ class=other status=N
 Regenerate them with `harness/run.sh run-pass --bless` after changing a
 test, and check the diff.
 
-A test can also bound the text of rsc's object (its executable
+A test can also bound the text of tinyrust's object (its executable
 sections), so that a lowering that grows faster than the program fails:
 
 ```rust
@@ -61,10 +61,10 @@ no structs with lifetime parameters (indexes instead). From `&str`: `len`,
 `{:?}`, which needs built-in Debug for them.
 
 The M5 programs add generics, traits and `impl Drop` (trait_*, generic_*,
-drop_*). The `std_*` group, from std-lite's workstream (rsc/std,
-rsc/std-tests), uses std-lite: `Box`, `Vec`, `String`, `Option`/`Result`
+drop_*). The `std_*` group, from std-lite's workstream (std,
+std-tests), uses std-lite: `Box`, `Vec`, `String`, `Option`/`Result`
 methods, and panics from inside std (their `LINE:COL` is the caller's,
-through `#[track_caller]`). rsc/std-tests/run.sh also runs them against
+through `#[track_caller]`). std-tests/run.sh also runs them against
 std-lite under rustc.
 
 Values that rustc would reject at compile time (`i32::MAX + 1`, a
@@ -100,7 +100,7 @@ pinned toolchain's commit, MIT/Apache-2.0), imported by
 `harness/import-rustc-tests.py` from a checkout made by
 `harness/fetch-rustc-tests.sh` (`tests/ui/borrowck`, `nll`, `moves`,
 `regions`, `lifetimes`, `pattern`, `mir` and other directories of plain
-programs): those rsc's subset can express, with rustc's `//@` directives
+programs): those tinyrust's subset can express, with rustc's `//@` directives
 and `//~` annotations removed, blessed against the oracle. Re-running the
 import rewrites them all; its report (`target/rustc-import/report.txt`)
 lists what was skipped and why.

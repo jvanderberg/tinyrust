@@ -1,6 +1,6 @@
 //@ milestone: M6
 //@ std-lite: oracle-only
-// G144: Cow<str> and Cow<[T]> as hexdump (rsc/tests/ports) and ordinary
+// G144: Cow<str> and Cow<[T]> as hexdump (tests/ports) and ordinary
 // code use them: a fn that sometimes allocates, matches! on the variant,
 // to_mut, +=, From both ways, and ToOwned from the prelude.
 use std::borrow::Cow;

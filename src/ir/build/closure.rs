@@ -1,4 +1,4 @@
-//! Closures (M6, docs/rsc-m6-closures-borrowck.md section 4): a closure
+//! Closures (M6, docs/m6-closures-borrowck.md section 4): a closure
 //! expression's body becomes a FnDef of its own, built here from the
 //! parent's tables with the outer variables as stand-in locals; its
 //! capture analysis reads their uses from that IR (1.1's rules), rewrites

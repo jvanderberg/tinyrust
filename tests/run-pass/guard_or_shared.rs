@@ -1,6 +1,6 @@
 //@ milestone: M6
 // Values with the same rows share one subtree (G221, Z's
-// rsc-bloat-method-guards): `43 | 65 if g` at a later field, or two
+// tinyrust-bloat-method-guards): `43 | 65 if g` at a later field, or two
 // ranges apart, lower g once. Each value still runs it once, with its
 // own bindings.
 use std::cell::Cell;

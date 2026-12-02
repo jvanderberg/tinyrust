@@ -4,18 +4,18 @@
 # the board sees the real stack and memory limits, which qemu hides).
 #
 # On the SD card (pack-board.sh makes the tree; copy it to the card):
-#   /mnt/sd/extras/rsc/rsc                       the board binary
-#   /mnt/sd/extras/rsc/tests/board-run.sh        this script
-#   /mnt/sd/extras/rsc/tests/run-pass/NAME.rs    with NAME.stdout, NAME.outcome
-# Each test is compiled with rsc (-Z time-passes: its pass times and peak
+#   /mnt/sd/extras/tinyrust/tinyrust                       the board binary
+#   /mnt/sd/extras/tinyrust/tests/board-run.sh        this script
+#   /mnt/sd/extras/tinyrust/tests/run-pass/NAME.rs    with NAME.stdout, NAME.outcome
+# Each test is compiled with tinyrust (-Z time-passes: its pass times and peak
 # memory go to the log), run, and compared with the oracle's results as
 # compare.py compares them: stdout with floats as values, the status class
 # (0, 101, other) and the panic location. Prints PASS/FAIL/SKIP per test;
-# the last line is a summary. RSC=path to another rsc; RSC_TMP=scratch
-# (default /mnt/sd/.rsc-tmp, never /tmp: plan 4.1).
+# the last line is a summary. TINYRUST=path to another tinyrust; TINYRUST_TMP=scratch
+# (default /mnt/sd/.tinyrust-tmp, never /tmp: plan 4.1).
 D=$(cd "$(dirname "$0")" && pwd)
-RSC=${RSC:-$D/../rsc}
-TMPROOT=${RSC_TMP:-/mnt/sd/.rsc-tmp}
+TINYRUST=${TINYRUST:-$D/../tinyrust}
+TMPROOT=${TINYRUST_TMP:-/mnt/sd/.tinyrust-tmp}
 T=$TMPROOT/board-run.$$
 LOG=$T/log
 milestone=
@@ -74,7 +74,7 @@ same_stdout() {
 
 if [ $# -gt 0 ]; then names="$*"; else
 	names=$(cd "$D/run-pass" && for f in *.rs; do echo "${f%.rs}"; done); fi
-"$RSC" --version > "$LOG" 2>&1 || { echo "board-run: cannot run $RSC" >&2; exit 2; }
+"$TINYRUST" --version > "$LOG" 2>&1 || { echo "board-run: cannot run $TINYRUST" >&2; exit 2; }
 for n in $names; do
 	src=$D/run-pass/$n.rs
 	[ -f "$src" ] || { bad "$n" "no $src"; continue; }
@@ -84,16 +84,16 @@ for n in $names; do
 	exe=$T/bin/$n
 	ed=$(sed -n 's,^//@ edition: *\([0-9]*\).*,--edition \1,p' "$src" | head -1)
 	# $ed is unquoted on purpose: empty, or the two words "--edition N"
-	if ! "$RSC" -Z time-passes $ed "$src" -o "$exe" > "$T/cout" 2> "$T/cerr"; then
-		echo "== $n: rsc" >> "$LOG"; cat "$T/cerr" >> "$LOG"
+	if ! "$TINYRUST" -Z time-passes $ed "$src" -o "$exe" > "$T/cout" 2> "$T/cerr"; then
+		echo "== $n: tinyrust" >> "$LOG"; cat "$T/cerr" >> "$LOG"
 		if grep -q "not implemented" "$T/cerr"; then skip=$((skip + 1)); echo "SKIP $n [$ms]"
-		else bad "$n [$ms]" "rsc: $(tail -1 "$T/cerr")"; fi
+		else bad "$n [$ms]" "tinyrust: $(tail -1 "$T/cerr")"; fi
 		continue
 	fi
-	echo "== $n: rsc" >> "$LOG"; cat "$T/cerr" >> "$LOG"
+	echo "== $n: tinyrust" >> "$LOG"; cat "$T/cerr" >> "$LOG"
 	# as in-container.sh's run(): a fresh, empty cwd, argv[0] NAME (found
 	# on PATH), stdin from NAME.stdin (else /dev/null), "//@ run-args:"
-	# split at blanks (docs/rsc-m6-plan.md 3.5.6)
+	# split at blanks (docs/m6-plan.md 3.5.6)
 	in=/dev/null; [ -f "$D/run-pass/$n.stdin" ] && in=$D/run-pass/$n.stdin
 	ra=$(sed -n 's,^//@ run-args: *,,p' "$src" | head -1)
 	rm -rf "$T/cwd"; mkdir "$T/cwd"

@@ -1,8 +1,8 @@
 //! `std::fmt`'s source part: the `Write` trait and String's impl. These
 //! items join the compiler-built std::fmt (Formatter, Error, Result,
-//! Display, Debug), so `Result` here is `fmt::Result`. rsc-only: the host
+//! Display, Debug), so `Result` here is `fmt::Result`. tinyrust-only: the host
 //! build's fmt is core's (and host/impls.rs has String's Write there).
-//! No `write_fmt`: rsc has no `fmt::Arguments` to give it a signature;
+//! No `write_fmt`: tinyrust has no `fmt::Arguments` to give it a signature;
 //! `write!` / `writeln!` are compiler-known and never call it.
 
 use super::default::Default;
@@ -33,15 +33,15 @@ impl Write for String {
     }
 }
 
-// ---- rsc-only impls of core traits ----
+// ---- tinyrust-only impls of core traits ----
 //
-// core's own impls that rsc's compiler-built trait modules don't have.
+// core's own impls that tinyrust's compiler-built trait modules don't have.
 // They are here because fmt.rs is the one std file the host build doesn't
 // compile (there, core has them; host/impls.rs is the reverse).
 
 /// `&[]` and `&mut []`, as core's.
 impl<'a, T> Default for &'a [T] {
-    // rsc gaps: `-> Self` here is E0106 (Self's lifetime read as
+    // tinyrust gaps: `-> Self` here is E0106 (Self's lifetime read as
     // elided), and `&[]` isn't promoted to 'static (E0515); so the empty
     // slice is made from Vec::new's dangling pointer.
     fn default() -> &'a [T] {
@@ -153,7 +153,7 @@ type PadSinkFn = unsafe fn(*mut (*const u8, *mut PadAdapter), *const u8, usize) 
 fn padded<F: FnOnce(&mut Formatter) -> Result>(f: &mut Formatter, on_newline: &mut bool, body: F) -> Result {
     let mut pad = PadAdapter { fmt: f as *mut Formatter, on_newline: *on_newline };
     let wf: PadSinkFn = super::rt::sink_write::<PadAdapter>;
-    // (rsc has no fn-pointer to raw-pointer cast: the pointer's bits)
+    // (tinyrust has no fn-pointer to raw-pointer cast: the pointer's bits)
     let wp: *const u8 = unsafe { *(&wf as *const PadSinkFn as *const *const u8) };
     let mut sink: (*const u8, *mut PadAdapter) = (wp, &mut pad as *mut PadAdapter);
     let mut inner = Formatter { out: &mut sink as *mut (*const u8, *mut PadAdapter) as *mut u8, spec: f.spec };

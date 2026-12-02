@@ -1,6 +1,6 @@
 //@ milestone: M6
 //@ expect: accept
-// Closure probe 14 (docs/rsc-m6-closures-borrowck.md 1.1): `move || x.n` copies the Copy field only, with `&x.a` held.
+// Closure probe 14 (docs/m6-closures-borrowck.md 1.1): `move || x.n` copies the Copy field only, with `&x.a` held.
 
 #[allow(dead_code)]
 struct S { a: String, b: String, n: i32 }

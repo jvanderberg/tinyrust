@@ -1,6 +1,6 @@
 /*
- * rsrt.h: the runtime that rsc-compiled programs link against (librsrt.a),
- * and the ABI contract between it and rsc's code generator.
+ * rsrt.h: the runtime that tinyrust-compiled programs link against (librsrt.a),
+ * and the ABI contract between it and tinyrust's code generator.
  *
  * Target: ATRANS v3, Thumb-2 ARMv7-M, AAPCS soft-float (no VFP). Every
  * function here follows the base AAPCS exactly:
@@ -316,7 +316,7 @@ RS_NORETURN void rs_panic_bounds(size_t index, size_t len, const rs_loc *loc);
 RS_NORETURN void rs_panic_overflow(uint32_t kind, const rs_loc *loc);
 
 /* The message is the str. panic!("literal"), Option::expect(msg),
- * assert!(c) ("assertion failed: c", built by rsc), unreachable!()
+ * assert!(c) ("assertion failed: c", built by tinyrust), unreachable!()
  * ("internal error: entered unreachable code"), todo!() ("not yet
  * implemented"), unimplemented!() ("not implemented").
  * r0 ptr, r1 len, r2 loc. */
@@ -338,8 +338,8 @@ RS_NORETURN void rs_panic_unwrap_err_ok(const void *ok, rs_fmt_fn dbg, const rs_
 RS_NORETURN void rs_panic_expect_err(const char *p, size_t n, const void *err,
 	rs_fmt_fn dbg, const rs_loc *loc);
 
-/* Slice indexing v[a..b] (rsc checks a <= b first, then b <= len, as core
- * does; v[a..] checks a <= len). For a..=b, rsc passes the exclusive end
+/* Slice indexing v[a..b] (tinyrust checks a <= b first, then b <= len, as core
+ * does; v[a..] checks a <= len). For a..=b, tinyrust passes the exclusive end
  * b+1, or b itself when b is usize::MAX. Each prints the values it gets.
  *   "slice index starts at START but ends at END"              r0 start, r1 end, r2 loc
  *   "range end index END out of range for slice of length LEN" r0 end, r1 len, r2 loc
@@ -349,7 +349,7 @@ RS_NORETURN void rs_panic_slice_end(size_t end, size_t len, const rs_loc *loc);
 RS_NORETURN void rs_panic_slice_start(size_t start, size_t len, const rs_loc *loc);
 
 /* &s[begin..end] on a str when the range is out of bounds, reversed, or
- * not on char boundaries (rsc checks; this picks the message rustc 1.97
+ * not on char boundaries (tinyrust checks; this picks the message rustc 1.97
  * gives, in its order: start out of bounds, end out of bounds, reversed,
  * start not a boundary, end not a boundary). `s[a..]` passes end = len,
  * `s[..b]` begin = 0.
@@ -384,7 +384,7 @@ RS_NORETURN void rs_panic_assert_end(const void *l, rs_fmt_fn lf, const void *r,
 /*
  * Over musl malloc; posix_memalign when align > 8. align is a power of
  * two. size 0 returns the dangling pointer (void *)align, and dealloc of
- * size 0 does nothing, so rsc and std need no special case for empty
+ * size 0 does nothing, so tinyrust and std need no special case for empty
  * allocations or zero-sized types. Failure calls rs_oom, so these never
  * return NULL.
  */
@@ -402,7 +402,7 @@ RS_NORETURN void rs_oom(size_t size, size_t align);
 /*
  * A vtable, in .rodata: the type's drop glue (fn(&mut T); 0 when it has
  * none), its size and alignment, then the trait's methods in order
- * (rsc's codegen: Cx::vtable). A `&dyn Trait` is two words, the data
+ * (tinyrust's codegen: Cx::vtable). A `&dyn Trait` is two words, the data
  * pointer then the vtable's address.
  */
 typedef struct rs_vtable {
@@ -423,7 +423,7 @@ void rs_box_dyn_drop(void *p, const rs_vtable *vt);
  * SIGPIPE, calls the program's entry point, flushes stdout and exits with
  * the status the entry returns.
  *
- * rsc emits the entry point, `rs_user_main`, as a wrapper around the
+ * tinyrust emits the entry point, `rs_user_main`, as a wrapper around the
  * program's `fn main`:
  *   fn main()                   -> calls it, returns 0
  *   fn main() -> Result<(), E>  -> on Err(e), rs_main_err(&e, E_debug_fmt);
@@ -605,7 +605,7 @@ void rs_sleep(uint64_t secs, uint32_t nanos);
 /* thread::yield_now */
 void rs_yield(void);
 /*
- * Around each print!, println!, eprint! and eprintln! (rsc puts them
+ * Around each print!, println!, eprint! and eprintln! (tinyrust puts them
  * there; io.c): one lock for stdout and stderr, reentrant (a Display that
  * prints), a no-op until the first spawn. io::Stdout's writes take it too.
  */

@@ -1,4 +1,4 @@
-//! Lexer, AST and parser. Owner: the front-end workstream (rsc/README.md).
+//! Lexer, AST and parser. Owner: the front-end workstream (README.md).
 //!
 //! Items first, bodies later (plan 3.1, 4.1):
 //!
@@ -13,7 +13,7 @@
 //!
 //! The arena, the interner and the diagnostics belong to the caller and
 //! are passed by `&mut`. The source is passed by value and handed back,
-//! because the lexer owns its bytes (no struct in rsc borrows).
+//! because the lexer owns its bytes (no struct in tinyrust borrows).
 
 pub mod ast;
 pub mod intern;

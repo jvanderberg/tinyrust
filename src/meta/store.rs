@@ -1,5 +1,5 @@
 //! The generic store: each generic fn's checked body, kept as a blob
-//! (docs/rsc-m5-sema.md section 3). Bodies go in once, in the order sema
+//! (docs/m5-sema.md section 3). Bodies go in once, in the order sema
 //! finishes them, and come out as an owned copy per instantiation; the
 //! encoded form is about a seventeenth of the in-memory `Body`.
 //!

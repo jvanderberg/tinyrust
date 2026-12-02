@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_stack_vm: a copy of rsc/tests/ports/stack_vm.rs (worker P's ports; keep the two in step).
+// real_stack_vm: a copy of tests/ports/stack_vm.rs (worker P's ports; keep the two in step).
 // stack_vm: an assembler and interpreter for a tiny stack machine. The
 // program text (on stdin) has labels, comments and a handful of ops; errors
 // carry line numbers and are reported through Result and `?`.

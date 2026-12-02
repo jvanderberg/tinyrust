@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""gen.py: random, valid, deterministic programs in rsc's subset.
+"""gen.py: random, valid, deterministic programs in tinyrust's subset.
 
     gen.py SEED [--size N] [--hazard P] [--m5]   the program on stdout
 
-Tier 1, M1-M3 (rsc/tests/run-pass shows what works): integers of every
+Tier 1, M1-M3 (tests/run-pass shows what works): integers of every
 width up to 64 bits, bool, char, f32/f64, &str, tuples, arrays, slices,
 structs and enums with data (derive Clone, Copy, Debug, PartialEq),
 Option/Result, & and &mut parameters; functions with many mixed
@@ -225,7 +225,7 @@ TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.|\\u\{[0-9a-fA-F]+\})\'|/
 
 def wrap(line):
     """A line over WRAP bytes split after `, ` (outside literals and comments) into lines of
-    about WRAP / 2, indented 8 more: rustc and rsc see the same source, so panic locations
+    about WRAP / 2, indented 8 more: rustc and tinyrust see the same source, so panic locations
     still compare, and nothing a real program has is a 600 KB line."""
     if len(line) <= WRAP:
         return line
@@ -256,7 +256,7 @@ class Gen:
         self.m6 = m6  # closures: captures, the Fn traits through generics, impl Fn, fn items, drop order
         self.tkid = 0  # Tk ids (--m6)
         if node_max is not None:
-            self.NODE_MAX = node_max or 10 ** 9  # 0: no bound (huge functions: rsc's codegen time)
+            self.NODE_MAX = node_max or 10 ** 9  # 0: no bound (huge functions: tinyrust's codegen time)
         self.conv = conv  # Default (derive, T::default(), ..Default::default()), From/Into, ? through From
         self.default_types = set()  # value structs and enums deriving Default
         self.from_impls = {}  # struct -> T of its `impl From<T>`
@@ -782,7 +782,7 @@ fn conv_err(x: i32) -> u32 {
     def ne_split(self, t, under=False):
         """Comparing t reaches a hand-written ne (eq_source) through a tuple.
 
-        rustc 1.97's (..) != calls each element's ne; rsc calls eq (on purpose: bug 18's
+        rustc 1.97's (..) != calls each element's ne; tinyrust calls eq (on purpose: bug 18's
         fix, b6a8548, covers arrays, slices and Vecs only), and the hand impls' ne
         disagrees with eq on purpose. Avoided unless known_triggers."""
         if isinstance(t, str):
@@ -813,7 +813,7 @@ fn conv_err(x: i32) -> u32 {
         for name in sorted(self.eq_impl):
             ts, fields = self.p.structs[name]
             fa = [f for f, _ in fields]
-            # eq looks at the first fields, ne (overridden) at the last: rsc must call the right one
+            # eq looks at the first fields, ne (overridden) at the last: tinyrust must call the right one
             eqf = fa[:max(1, len(fa) - 1)]
             o.append("impl PartialEq for %s {" % name)
             o.append("    fn eq(&self, other: &Self) -> bool {")
@@ -853,7 +853,7 @@ fn conv_err(x: i32) -> u32 {
                 return "(%s %s %s)" % (v.name, self.pick(["==", "!="]), b)
             return None
         if c == "nc":
-            # (places only: `v == <temporary>` of a Vec/String is an open rsc bug)
+            # (places only: `v == <temporary>` of a Vec/String is an open tinyrust bug)
             vs = [v for v in env.vars() if is_nc(v.ty) and (kind(v.ty) in HEAP or v.ty[1] in self.nc_eq)]
             if not vs:
                 return None
@@ -1508,7 +1508,7 @@ fn fold_with<T: Copy, F: Fn(T, T) -> T>(xs: &[T], init: T, f: F) -> T {
 
     def m6_first(self, t):
         """An unannotated parameter is fine in a closure passed before the argument that fixes
-        its type (rustc checks closure arguments last; so does rsc since dbc9cf6)."""
+        its type (rustc checks closure arguments last; so does tinyrust since dbc9cf6)."""
         return self.m6_concrete(t)
 
     def m6_concrete(self, t):
@@ -2052,7 +2052,7 @@ fn fold_with<T: Copy, F: Fn(T, T) -> T>(xs: &[T], init: T, f: F) -> T {
         def __init__(self, code, item, de, exact, n):
             self.code, self.item, self.de, self.exact, self.n = code, item, de, exact, n
             self.own = False  # an iter() of the statement's own array or Vec: iter_mut() works too
-            self.direct = False  # a source (or its peekable()): rsc types a closure parameter on it
+            self.direct = False  # a source (or its peekable()): tinyrust types a closure parameter on it
 
     def m7_ty(self):
         return self.wpick([(4, "i32"), (3, "u32"), (2, "u8"), (2, "u16"), (2, "i64"), (2, "u64"), (2, "usize"),
@@ -2417,7 +2417,7 @@ fn fold_with<T: Copy, F: Fn(T, T) -> T>(xs: &[T], init: T, f: F) -> T {
             w = self.r.randint(0, 2)
             if w == 0 and not masked and bits(t) > 16:
                 # a 32/64-bit span can overflow usize: core panics in core/src/iter/range.rs
-                # (count isn't track_caller), a location rsc's std can't match
+                # (count isn't track_caller), a location tinyrust's std can't match
                 w = 1
             if w == 0:
                 out.append('%sprintln!("%s ri {}", %s.clone().count());' % (pad, fname, r))
@@ -3285,7 +3285,7 @@ impl std::fmt::Debug for FmDp {
             out.append('%s}' % pad)
             out.append('%sprintln!("%s cg {}", %s.iter().map(|b| b.to_string()).collect::<Vec<String>>().join(";"));' % (pad, fname, v))
         else:
-            # out of G3's scope ("unsupported" in rsc): a const-generic struct and fn
+            # out of G3's scope ("unsupported" in tinyrust): a const-generic struct and fn
             b = ctx.fresh("cg")
             out.append("%slet mut %s: CgBuf<3> = CgBuf::new();" % (pad, b))
             out.append('%sprintln!("%s cg {} {} {:?}", %s.push(4), %s.cap(), cg_first([1u8, 2]));' % (pad, fname, b, b))
@@ -3522,7 +3522,7 @@ impl std::fmt::Debug for FmDp {
             out += [pad + o for o in ops]
             out.append('%sprintln!("%s pa {} {:?} {:?} {:?}", %s.display(), %s, %s.with_extension("md"), %s.with_file_name("w"));' % (pad, fname, b, b, b, b))
         elif c == 3:
-            # (Path::strip_prefix: not in rsc's std yet, G265)
+            # (Path::strip_prefix: not in tinyrust's std yet, G265)
             sp = "%s.strip_prefix(&%s).ok()" % (p, s2) if self.known_triggers else "%s.parent()" % q
             out.append('%sprintln!("%s pa {} {} {} {:?} {:?} {:?}", %s == %s, %s.starts_with(&%s), %s.ends_with(&%s), %s.partial_cmp(%s), %s, %s.join(&%s));' % (
                 pad, fname, p, q, p, s2, p, s2, p, q, sp, p, s2))
@@ -3887,7 +3887,7 @@ fn cg_first<T: Copy, const N: usize>(a: [T; N]) -> Option<(T, T)> {
         out = []
         t = self.m7_ty()
         v, n = self.m7_vec(t, env, ctx, out, pad, self.r.randint(0, 12))
-        # sort_unstable_by/_by_key: rsc forwards them to the stable sort; past 20 elements the
+        # sort_unstable_by/_by_key: tinyrust forwards them to the stable sort; past 20 elements the
         # order of equal keys may differ from rustc's ipnsort (unspecified, a known difference)
         assert n <= 20, n
         a, b = ctx.fresh("x"), ctx.fresh("x")
@@ -3938,7 +3938,7 @@ fn cg_first<T: Copy, const N: usize>(a: [T; N]) -> Option<(T, T)> {
         fname = ctx.fn.name
         kt = self.pick(["u8", "i32", "u32", "usize"])
         vt = self.pick(["i32", "u64", "u16"])
-        msk = {"i32": "0x3fff_ffff", "u64": "0x3fff_ffff_ffff_ffff", "u16": "0x3fff"}[vt]  # (rsc has no wrapping_add)
+        msk = {"i32": "0x3fff_ffff", "u64": "0x3fff_ffff_ffff_ffff", "u16": "0x3fff"}[vt]  # (tinyrust has no wrapping_add)
         m = ctx.fresh("hm")
         out.append("%slet mut %s: HashMap<%s, %s> = HashMap::new();" % (pad, m, kt, vt))
         it = self.m7_chain(env, ctx, out, pad, 2)
@@ -4242,7 +4242,7 @@ fn cg_first<T: Copy, const N: usize>(a: [T; N]) -> Option<(T, T)> {
 
     CHARS = ["'a'", "'z'", "'A'", "'Q'", "'0'", "'9'", "' '", "'_'", "'\\n'", "'\\t'", "'\\''", "'\\\\'", "'\"'",
              "'\\u{e9}'", "'\\u{3bb}'", "'\\u{1F600}'", "'\\0'", "'~'", "'\\u{7f}'", "'\\u{ff}'", "'\\u{10ffff}'", "'\\r'"]
-    STRS = ['"hello"', '""', '"a"', '"rsc"', '"tab\\there"', '"quote\\"q"', '"caf\\u{e9}"', '"line\\nbreak"',
+    STRS = ['"hello"', '""', '"a"', '"tinyrust"', '"tab\\there"', '"quote\\"q"', '"caf\\u{e9}"', '"line\\nbreak"',
             '"0123456789"', '"x y z"', '"\\u{1F600}!"', '"back\\\\slash"', '"ABCdef"']
 
     def lit(self, t, suffix=True):
@@ -4425,7 +4425,7 @@ fn cg_first<T: Copy, const N: usize>(a: [T; N]) -> Option<(T, T)> {
     def expr(self, t, env, ctx, d=0, suffix=True):
         """An expression of type t. suffix: literal leaves need a type suffix."""
         # d restarts in literal fields and call arguments, so the nesting of expr calls
-        # is bounded on its own: past NEST_MAX only leaves (rsc allows 256 levels)
+        # is bounded on its own: past NEST_MAX only leaves (tinyrust allows 256 levels)
         if self.outer == 0:
             self.nodes = 0
         self.nest += 1
@@ -4584,7 +4584,7 @@ fn cg_first<T: Copy, const N: usize>(a: [T; N]) -> Option<(T, T)> {
             c = "bit"
         if c == "constdiv":
             if self.chance(0.2):
-                # a remainder only matched against 0 (a mask in rsc)
+                # a remainder only matched against 0 (a mask in tinyrust)
                 e, eo = self.constdiv_expr(self.pick(list(INTS)), env, ctx, d, "%")
                 a, ao = self.expr(t, env, ctx, d + 1, True)
                 b, bo = self.expr(t, env, ctx, d + 1, True)
@@ -4643,7 +4643,7 @@ fn cg_first<T: Copy, const N: usize>(a: [T; N]) -> Option<(T, T)> {
         return 1 << (n - 1)
 
     def constdiv_expr(self, t, env, ctx, d, op):
-        """x / C or x % C, C a constant (strength-reduced by rsc: shifts, masks, no zero check);
+        """x / C or x % C, C a constant (strength-reduced by tinyrust: shifts, masks, no zero check);
         x from a parameter where there is one, so the edges come at run time."""
         x = self.opaque_operand(t, env, ctx)
         xo = True
@@ -4681,7 +4681,7 @@ fn cg_first<T: Copy, const N: usize>(a: [T; N]) -> Option<(T, T)> {
             c = "+"
         if c in ("/", "%"):
             # a constant divisor (zero, or -1 under MIN) is a const-lint error; MIN over a
-            # parameter: the zero and MIN / -1 checks rsc keeps for a variable divisor
+            # parameter: the zero and MIN / -1 checks tinyrust keeps for a variable divisor
             if signed(t) and self.chance(0.3):
                 y = "%s::MIN" % t
             return "(%s %s %s)" % (y, c, x)
@@ -4761,7 +4761,7 @@ fn cg_first<T: Copy, const N: usize>(a: [T; N]) -> Option<(T, T)> {
             ch = self.pick(self.NUM_CHARS)
             if ch == "'中'" and not self.known_triggers:
                 # known bug wide-char-column: rustc counts a wide char as two columns in a panic's
-                # location, rsc one; written as an escape the line has none
+                # location, tinyrust one; written as an escape the line has none
                 ch = "'\\u{4e2d}'"
             return ch, False
         return self.num_recv("char", env, ctx, d)
@@ -5416,7 +5416,7 @@ fn cg_first<T: Copy, const N: usize>(a: [T; N]) -> Option<(T, T)> {
         return out
 
     def s_rangehaz(self, env, ctx, ind):
-        """Raw checks at their edge where rsc's range facts must keep them: a[i] one past the
+        """Raw checks at their edge where tinyrust's range facts must keep them: a[i] one past the
         end, an index bumped after the test, a growing bound or shrinking slice, another
         slice's length, a[x % C] / a[x & M] past the length, j - 1 and u8 + 1 after tests
         that don't exclude the edge. They panic (or not) as rustc does."""
@@ -5505,7 +5505,7 @@ fn cg_first<T: Copy, const N: usize>(a: [T; N]) -> Option<(T, T)> {
         return out
 
     def s_rem(self, env, ctx, ind):
-        """let r = x % C; r for its value and r == 0 (rsc mustn't make it a mask)."""
+        """let r = x % C; r for its value and r == 0 (tinyrust mustn't make it a mask)."""
         if ctx.budget[1] + 2 * ctx.mult > self.line_cap:
             return None
         ctx.budget[1] += 2 * ctx.mult
@@ -6616,7 +6616,7 @@ def main(argv):
     ap.add_argument("--m5", action="store_true")
     ap.add_argument("--drop", type=int, default=None, help="1: non-Copy types and moves, 0: none (default: per seed)")
     ap.add_argument("--qpath", action="store_true", help="with --m5: qualified paths <T as Trait>::f")
-    ap.add_argument("--known-triggers", action="store_true", help="also what triggers known, unfixed rsc bugs")
+    ap.add_argument("--known-triggers", action="store_true", help="also what triggers known, unfixed tinyrust bugs")
     ap.add_argument("--clone", action="store_true", help="Clone on the Drop types (with --drop)")
     ap.add_argument("--eq", action="store_true", help="PartialEq/Eq by hand, PartialEq<T>, generic and UFCS ==")
     ap.add_argument("--ord", action="store_true", help="PartialOrd/Ord: derives, by hand, cmp, max/min/clamp")

@@ -1,6 +1,6 @@
 //@ milestone: M5
-// Formatting std-lite's types. Depends on rsc's compiler-known
-// Display/Debug for String, Vec<T>, Box<T> (rsc/std has no fmt impls).
+// Formatting std-lite's types. Depends on tinyrust's compiler-known
+// Display/Debug for String, Vec<T>, Box<T> (std has no fmt impls).
 
 fn main() {
     let s = String::from("hi \"there\"");

@@ -3,13 +3,13 @@
 # cases/CASE.c against each with the board's tcc, run it under qemu-arm
 # and compare what it does with cases/CASE.expected (from host rustc,
 # gen-expected.sh). Then check-atrans and the sizes. In rp2350-native-tcc:
-#   ROOT=/work/rsc-spike/root tcc/run-host.sh bash /native/rsc/runtime/tests/run.sh
+#   ROOT=/work/rsc-spike/root tcc/run-host.sh bash /native/tinyrust/runtime/tests/run.sh
 set -u
 R=${ROOT:?ROOT=the board tcc root}
 T=$(cd "$(dirname "$0")" && pwd)
 RT=$(dirname "$T")
-W=/work/rsc-runtime-test
-B=/work/rsc-runtime-build
+W=/work/tinyrust-runtime-test
+B=/work/tinyrust-runtime-build
 TCC="qemu-arm -L $R $R/usr/bin/tcc"
 G=/work/atrans-br/host/bin/arm-atrans-linux-musleabi
 rm -rf "$W"; mkdir -p "$W"

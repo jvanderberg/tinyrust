@@ -1,6 +1,6 @@
 //! Lowering tests on hand-built IR (until workstream E's builder lands).
 //!
-//! Each program is compiled to an object here; with `RSC_LOWER_OUT=DIR`
+//! Each program is compiled to an object here; with `TINYRUST_LOWER_OUT=DIR`
 //! the objects go to DIR with what running them must give (NAME.o,
 //! NAME.stdout, NAME.status, NAME.loc), and `harness/lower-link-test.sh`
 //! links them with the board's tcc and librsrt.a under qemu-arm and
@@ -1469,7 +1469,7 @@ const LOWERINGS: &[bool] = if V0 { &[true, false] } else { &[true] };
 
 #[test]
 fn lower_programs() {
-    let out = std::env::var_os("RSC_LOWER_OUT").map(std::path::PathBuf::from);
+    let out = std::env::var_os("TINYRUST_LOWER_OUT").map(std::path::PathBuf::from);
     if let Some(d) = &out {
         std::fs::create_dir_all(d).unwrap();
     }
@@ -1633,7 +1633,7 @@ fn foreign_fn_rust_abi() {
     };
     for &ra in LOWERINGS {
         let fo = obj(FnKind::Foreign, ra);
-        if let Some(d) = std::env::var_os("RSC_FOREIGN_OUT") {
+        if let Some(d) = std::env::var_os("TINYRUST_FOREIGN_OUT") {
             std::fs::write(std::path::Path::new(&d).join(format!("foreign-{ra}.o")), &fo).unwrap();
         }
         let e = Elf::parse(&fo);
@@ -1743,7 +1743,7 @@ fn lib_object_globals() {
 /// its body added later), and the object linked and run like the rest.
 #[test]
 fn session_stream() {
-    let out = std::env::var_os("RSC_LOWER_OUT").map(std::path::PathBuf::from);
+    let out = std::env::var_os("TINYRUST_LOWER_OUT").map(std::path::PathBuf::from);
     for (ra, name) in [(true, "stream"), (false, "stream-ra0")] {
         if !ra && !V0 {
             continue;
@@ -2085,7 +2085,7 @@ fn dyn_check(c: &mut Crate, bodies: &[crate::ir::Body], src: &[u8], ra: bool) {
     // virtual calls are blx rN (0x4780 | n << 3)
     let text = e.section(".text");
     assert!(text.chunks(2).any(|h| h.len() == 2 && h[1] == 0x47 && h[0] & 0x87 == 0x80), "no blx");
-    if let Some(d) = std::env::var_os("RSC_LOWER_OUT").map(std::path::PathBuf::from) {
+    if let Some(d) = std::env::var_os("TINYRUST_LOWER_OUT").map(std::path::PathBuf::from) {
         std::fs::create_dir_all(&d).unwrap();
         let n = if ra { "dyn" } else { "dyn-ra0" };
         std::fs::write(d.join(alloc::format!("{n}.o")), &obj).unwrap();

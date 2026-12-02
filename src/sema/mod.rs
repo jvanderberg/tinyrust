@@ -66,7 +66,7 @@ pub struct Options {
     /// Check every std-lite fn, used or not (tests: borrowck over all of
     /// std); normally one is checked once something needs it.
     pub all_std: bool,
-    /// A library crate (`-Z build-std`, docs/rsc-m5-rmeta.md section 6):
+    /// A library crate (`-Z build-std`, docs/m5-rmeta.md section 6):
     /// no `fn main` wanted, and no entry point (`rs_user_main`) made.
     pub lib: bool,
 }
@@ -813,7 +813,7 @@ pub struct Sema {
     pub from_trait: Option<u32>,
     pub into_trait: Option<u32>,
     /// Evaluating the consts no one used yet: 1, and 2 once one of them
-    /// reached a form rsc doesn't support (reported only on a use).
+    /// reached a form tinyrust doesn't support (reported only on a use).
     pub const_defer: u8,
     /// G181: a selection went deeper than select_depth's limit (E0275 at
     /// the body, never a silent "not implemented"); G199: and whether that
@@ -1201,7 +1201,7 @@ impl Sema {
     /// place of the error it causes: true if so.
     pub fn overflow_err(&mut self, file: FileId, sp: Sp) -> bool {
         if self.sel_overflow && !core::mem::replace(&mut self.overflow_said, true) {
-            self.error(file, sp, Some("E0275"), String::from("overflow evaluating a trait requirement: rsc's limit is 64 nested levels"));
+            self.error(file, sp, Some("E0275"), String::from("overflow evaluating a trait requirement: tinyrust's limit is 64 nested levels"));
         }
         self.sel_overflow
     }
@@ -1211,7 +1211,7 @@ impl Sema {
             self.const_defer = 2;
             return;
         }
-        self.error(file, sp, None, cat(&[what, " is not supported in rsc"]));
+        self.error(file, sp, None, cat(&[what, " is not supported in tinyrust"]));
     }
 
     pub fn name(&self, s: Sym) -> &str {

@@ -2,7 +2,7 @@
 // Arrays of constants over 64 bytes (a const's value at each use, an
 // array literal): their bytes go in .rodata once and are copied in,
 // where each element was stored on its own (~350 bytes of code a use of
-// a [u64; 40] const: fuzz rsc-bloat-const-array-use). Every scalar kind,
+// a [u64; 40] const: fuzz tinyrust-bloat-const-array-use). Every scalar kind,
 // negative values, two consts with the same bytes, a const used from two
 // fns. The bounds: 1.8x the LIR's text at the fix (1422; 5182 before);
 // v0 still stores each element (6300).

@@ -1,9 +1,9 @@
 # A Rust-subset compiler on the board: plan
 
 Status: a plan with feasibility spikes. No compiler exists yet. The working
-name is `rsc`.
+name is `tinyrust`.
 
-`rsc` runs on the board, compiles a subset of Rust (the tiers below) and
+`tinyrust` runs on the board, compiles a subset of Rust (the tiers below) and
 produces ATRANS v3 programs, as `cc` does for C. Host `rustc` stays the
 authority: it decides what valid Rust means, and it builds anything the
 subset can't (the `claude-remote/` route: `no_std`, `thumbv7m-none-eabi`,
@@ -16,11 +16,11 @@ directory that builds nothing.
 
 ### Decisions (2026-11-28)
 
-- `rsc` is written in `no_std` Rust (section 6.2).
+- `tinyrust` is written in `no_std` Rust (section 6.2).
 - It ships in the SD extras until the language settles (section 6.1).
 - Overflow checks are on by default (section 3.4). `-O` changes nothing:
   the register allocator always runs, and `-C overflow-checks=off` is the
-  only switch that changes behaviour. `rsc` accepts `-O` and ignores it.
+  only switch that changes behaviour. `tinyrust` accepts `-O` and ignores it.
 - Edition 2021 is the default. The 2024 subset turns out to be cheap, so
   `--edition 2024` comes with milestone 5 (section 3.5).
 - The goal is the same operating outcome as a rustc build, not identical
@@ -31,11 +31,11 @@ directory that builds nothing.
 - Structs and enums with lifetime parameters (`struct Parser<'a>`,
   `impl<'a> Parser<'a>`) move from M6 to M3 (2026-11-28), treated as
   covariant (section 5.5); the type contract is `AdtRegions` in
-  `rsc/src/ty.rs`.
+  `src/ty.rs`.
 - Moves out of a `Box` (`let v = *b`, `match *node`, field moves through a
   Box) come in M5, as step 5b after step 5's traits and before M6
   (2026-11-28): `*b` becomes a real place, with move paths, drop
-  elaboration for a partly moved Box, and a free-only glue. Until then rsc
+  elaboration for a partly moved Box, and a free-only glue. Until then tinyrust
   reports them as not supported.
 - Board text budget (2026-11-28, at 570 KiB of 768 after PartialOrd/Ord):
   the rest of M5 (associated types, Deref/Index, Default, From/Into, Box
@@ -55,7 +55,7 @@ directory that builds nothing.
 **Generate Thumb-2 machine code directly from the CFG IR. Write it as an ELF
 relocatable object, and use the board's `cc` (tcc) only to link it against
 the crt files, `libc.a`, `libgcc.a` and a small runtime archive.** This is
-option 3 below, without an assembler: tcc has none for Thumb-2, so `rsc`
+option 3 below, without an assembler: tcc has none for Thumb-2, so `tinyrust`
 emits encoded instructions, not assembly text.
 
 There is one intermediate form, the CFG IR, which borrow checking, drops,
@@ -111,7 +111,7 @@ The C route also costs:
   `char` signedness (unsigned in this tcc). Layout would be C's, unless every
   type were emitted as byte arrays.
 - **Bugs in a young code generator.** `arm-thumb-gen.c` is 1,405 lines and
-  was written in November 2026. Its bugs would become `rsc`'s, and they
+  was written in November 2026. Its bugs would become `tinyrust`'s, and they
   would be found through two translation layers.
 
 ### The options compared
@@ -148,7 +148,7 @@ Notes on each:
 3. **Our `.o`, with tcc as the linker.** This is recommended. The spike
    proved the risky part, which was whether the patched linker accepts an
    object it didn't write. Two gaps came out of it. tcc has **no
-   `--gc-sections`** (no such option in `tccelf.c` or `libtcc.c`), so `rsc`
+   `--gc-sections`** (no such option in `tccelf.c` or `libtcc.c`), so `tinyrust`
    must emit only reachable code. Its demand-driven monomorphization does
    that anyway. And the executable has **no symbol table** unless it is
    linked with `-g`. A plain `cc hi.c` output has none either, so
@@ -157,7 +157,7 @@ Notes on each:
 4. **tccgen as a library.** libtcc's public API takes only C text. The code
    generator underneath (`vtop`, `gen_op`, `gfunc_call`, `CType`, `Sym`,
    `nocode_wanted`) is global state driven by tcc's own parser. Linking it
-   into `rsc` would save the C parse and nothing else. It gives tcc's code
+   into `tinyrust` would save the C parse and nothing else. It gives tcc's code
    quality, one 4 MiB window for both programs, and LGPL-2.1 code linked
    statically into an MIT program.
 5. **QBE and the like.** QBE targets amd64, arm64 and rv64 only
@@ -208,7 +208,7 @@ from main:    instance (fn, type args) ▶ load blob ▶ substitute, lay out
               ▶ LIR ▶ register allocation ▶ Thumb-2 + relocs   [SD: .text stream]
               new instances found in calls and vtables join the worklist
 
-finish:       .o writer ▶ out.o ▶ cc -o out out.o /usr/lib/rsc/librsrt.a
+finish:       .o writer ▶ out.o ▶ cc -o out out.o /usr/lib/tinyrust/librsrt.a
               (tcc adds crt1.o crti.o crtbeginT.o, libc.a, libgcc.a, crtend.o crtn.o)
 ```
 
@@ -315,7 +315,7 @@ All of it runs on one monomorphized instance at a time:
 | `i64`/`u64` | Register pairs: `adds`/`adcs` and `umull`/`mla` inline. Division calls `__aeabi_ldivmod`/`__aeabi_uldivmod`. `i128` is out of scope. |
 | `f32`/`f64` | Calls into `libgcc.a` (`__aeabi_fadd`, ..., `__aeabi_dcmplt`). Rust's `as` from float to int saturates and maps NaN to 0. Runtime wrappers do that, rather than relying on the edge cases of `__aeabi_f2iz` **(unverified)**. |
 | Panics | Abort semantics: there is no unwinding, no `.ARM.exidx` and no landing pads. The cold blocks sit at the end of the function. |
-| `Drop` | Drop glue per type, generated by `rsc`: fields in declaration order after the user `Drop::drop`. Drop flags are byte locals (section 5.4). |
+| `Drop` | Drop glue per type, generated by `tinyrust`: fields in declaration order after the user `Drop::drop`. Drop flags are byte locals (section 5.4). |
 | Enums and `match` | Tag loads and compares, or `tbb`/`tbh`. Payloads are offsets. |
 | Closures | A unique type per closure: an environment struct plus a body function that takes `&env`, `&mut env` or `env`. A call through `Fn*` is a direct call after monomorphization. |
 | `dyn Trait` | A vtable in `.rodata`: `{drop, size, align, methods...}` as `ABS32` words, with the Thumb bit kept (spike 1). Calls go through `ldr` + `blx`. A `&dyn` is two registers. |
@@ -323,27 +323,27 @@ All of it runs on one monomorphized instance at a time:
 
 ### 3.5 Editions
 
-`rsc` takes `--edition 2021`, the default, and `--edition 2024`. Inside
+`tinyrust` takes `--edition 2021`, the default, and `--edition 2024`. Inside
 the subset, 2024 differs from 2021 in only a few places **(from the Rust
 2024 edition guide, not re-checked here)**:
 
-| 2024 change | Effect in the subset | Cost in `rsc` |
+| 2024 change | Effect in the subset | Cost in `tinyrust` |
 |---|---|---|
 | Temporaries in a block's tail expression drop before the block's locals | Changes drop order, and which borrows of temporaries are accepted. Matters only once types have drop glue (M5) | A scope rule in IR lowering, behind the edition flag |
 | Temporaries in an `if let` scrutinee drop before the `else` block | As above | As above |
 | `gen` is a reserved keyword | Lexing | One line |
-| Some `mut`, `ref` and `&` patterns under a by-reference default binding mode are errors | 2024 rejects more | None: `rsc` accepts the 2021 form, which is the permissive side |
+| Some `mut`, `ref` and `&` patterns under a by-reference default binding mode are errors | 2024 rejects more | None: `tinyrust` accepts the 2021 form, which is the permissive side |
 | The never type falls back to `!` instead of `()` | Rare in the subset | A switch in inference |
 | RPIT lifetime capture, `unsafe extern`, unsafe attributes, `static mut` references, macro fragments, the async prelude, cargo | Outside the subset | None |
 
 So both editions compile the same way until drop glue arrives, and the two
 temporary-scope rules come with milestone 5. Tests run rustc in the same
-edition as `rsc`.
+edition as `tinyrust`.
 
 ## 4. Memory and SD model
 
 Each ATRANS process gets at most 4 MiB, from a 5 MiB pool shared with
-every other ATRANS process. `rsc` is built so that only one function's
+every other ATRANS process. `tinyrust` is built so that only one function's
 working state is in RAM at a time. Everything else is either small or on
 disk.
 
@@ -355,24 +355,24 @@ disk.
 | 2. Check (per body) | Index, plus one body's AST, types, IR and borrowck sets. The arena is reset after each body | IR blob appended to the IR store |
 | 3. Codegen (per instance) | Index, instance table, one instance's IR, LIR and code | `.text` stream, appended |
 | 4. Object | Symbols, relocations, rodata, data | `out.o` |
-| 5. Link | (`rsc` waits, or has exited) | tcc reads `out.o`, `libc.a`, ... |
+| 5. Link | (`tinyrust` waits, or has exited) | tcc reads `out.o`, `libc.a`, ... |
 
 - **The IR store** is one append-only file with an in-memory index
   (item → offset, length). Blobs use LEB128 varints, with types as indexes
   into the crate's type table. Generic bodies are stored once and
   substituted at each instantiation. Borrow checking and drop elaboration
   run on the generic IR, so they are never repeated per instance.
-- **Scratch location:** `RSC_TMP` if set. Otherwise
-  `/mnt/sd/.rsc-tmp` if `/mnt/sd` is mounted. Otherwise RAM, which is fine
+- **Scratch location:** `TINYRUST_TMP` if set. Otherwise
+  `/mnt/sd/.tinyrust-tmp` if `/mnt/sd` is mounted. Otherwise RAM, which is fine
   for small programs. Never `/tmp`. At the measured SD rates, 1 MiB of
   blobs costs about 0.5 s to write and read back.
-- **Linking big programs:** when `out.o` is over 256 KiB, `rsc` sets
+- **Linking big programs:** when `out.o` is over 256 KiB, `tinyrust` sets
   `TCC_LINK_SCRATCH` to the scratch directory for the `cc` it runs
   (`tcc/patches/0019-*`). Without it, linking a 1 MB executable took
   1.9 MiB of tcc heap (spike 3).
 - **Running the linker:** `posix_spawn` (musl uses
-  `clone(CLONE_VM|CLONE_VFORK)`, which ATRANS supports), so `rsc`'s block
-  isn't copied. `rsc` releases its arenas before the spawn.
+  `clone(CLONE_VM|CLONE_VFORK)`, which ATRANS supports), so `tinyrust`'s block
+  isn't copied. `tinyrust` releases its arenas before the spawn.
 
 ### 4.2 Crate metadata (libraries)
 
@@ -388,8 +388,8 @@ file holds:
 
 It is read lazily with `pread` through a small cache, so a large library
 needn't fit in memory. The standard library (section 7) is the first
-crate built this way. It is built once on the host by the same `rsc`
-(running natively) and shipped in `/usr/lib/rsc/`.
+crate built this way. It is built once on the host by the same `tinyrust`
+(running natively) and shipped in `/usr/lib/tinyrust/`.
 
 ### 4.3 Budgets
 
@@ -405,7 +405,7 @@ crate built this way. It is built once on the host by the same `rsc`
 | Board time, hello world | **target < 2 s** end to end, link included |
 | Board time, 1k / 10k lines | **targets < 5 s / < 60 s** |
 
-**Measured on the board (2026-11-28, phase 1 parser, `rsc --parse-only
+**Measured on the board (2026-11-28, phase 1 parser, `tinyrust --parse-only
 -Z time-passes`):**
 
 | Lines | Parse time | Peak |
@@ -474,7 +474,7 @@ outlives constraints. A checker that reproduces NLL's rules therefore
 accepts and rejects what rustc does. That includes NLL's known false
 positive (a conditional return of a borrow), which rustc rejects too. The
 policy is that **rejecting valid code is worse than missing an error**.
-Whenever a construct isn't modelled, `rsc` accepts it, and `-W unchecked`
+Whenever a construct isn't modelled, `tinyrust` accepts it, and `-W unchecked`
 says where that happened.
 
 ### 5.1 Moves and initialization
@@ -584,27 +584,27 @@ Partial moves drop the remaining fields one by one.
 
 ## 6. Code, tools and debugging
 
-### 6.1 Where `rsc` lives and how big it may be
+### 6.1 Where `tinyrust` lives and how big it may be
 
 - **The binary is an ATRANS v3 program.** Its text is copied into one
-  contiguous PSRAM block at the first exec and shared by all `rsc`
+  contiguous PSRAM block at the first exec and shared by all `tinyrust`
   processes. The text window allows up to 4 MiB, but the real limit is
   contiguous room in the 5 MiB pool. **Budget: 768 KiB of text; target
   512 KiB.** The xip romfs doesn't apply, because it runs FDPIC files in
   place, not ATRANS text.
-- **Rootfs** (`/usr/bin/rsc`, plus `/usr/lib/rsc/` for `librsrt.a`,
+- **Rootfs** (`/usr/bin/tinyrust`, plus `/usr/lib/tinyrust/` for `librsrt.a`,
   `std.rmeta` and `libstd.a`). The squashfs has about 3.0 MiB of headroom,
-  and `rsc` with its library should compress to 0.3–0.6 MB **(estimate)**.
-- **SD extras** (`/mnt/sd/extras/rsc/`, decided) until the language
-  settles, so builds change without a reflash. `rsc` finds its library relative to its own
+  and `tinyrust` with its library should compress to 0.3–0.6 MB **(estimate)**.
+- **SD extras** (`/mnt/sd/extras/tinyrust/`, decided) until the language
+  settles, so builds change without a reflash. `tinyrust` finds its library relative to its own
   path, as Vim finds `runtime/`. It can move to the rootfs from milestone 4
   or later.
 - **The size risk:** compilers are dense code. At claude-remote's 30 bytes
-  per line, a 30k-line `rsc` would be 900 KiB **(estimate)**. To stay under
-  budget, `rsc` keeps `core::fmt` out of its hot paths, keeps generic
+  per line, a 30k-line `tinyrust` would be 900 KiB **(estimate)**. To stay under
+  budget, `tinyrust` keeps `core::fmt` out of its hot paths, keeps generic
   collections few, and measures text at every milestone. If that isn't
-  enough, `rsc` splits into two processes, `rsc` (through borrowck) and
-  `rsc-cg` (codegen), which already talk through the IR store. Each would
+  enough, `tinyrust` splits into two processes, `tinyrust` (through borrowck) and
+  `tinyrust-cg` (codegen), which already talk through the IR store. Each would
   then have its own text and its own 4 MiB of data.
 
 ### 6.2 Implementation language
@@ -622,17 +622,17 @@ the host for tests.
   on the board with `cc`, comes with tcc's code: 1.8× larger (380,500 vs
   206,841 bytes for tcc itself) and about 5× slower (CoreMark 163 vs 850).
 - **Self-hosting (optional, kept in mind):** where it costs nothing, write
-  `rsc` in a dialect the subset will support by the end of Tier 2. That means no `macro_rules`, no structs with lifetime
+  `tinyrust` in a dialect the subset will support by the end of Tier 2. That means no `macro_rules`, no structs with lifetime
   parameters (`u32` indexes into arenas instead, which also suits the
   memory budget), no trait objects with lifetimes, and derives limited to
   Debug, Clone, Copy and PartialEq. Self-hosting then becomes a late
-  milestone test rather than a rewrite. Until then, the shipped `rsc` is
+  milestone test rather than a rewrite. Until then, the shipped `tinyrust` is
   the one rustc builds, because it will be faster.
 
 ### 6.3 Debugging the output
 
-- `rsc --emit=ir`: the CFG IR after each pass, with spans.
-- `rsc --emit=lir` and `--emit=listing`: machine code with addresses, an
+- `tinyrust --emit=ir`: the CFG IR after each pass, with spans.
+- `tinyrust --emit=lir` and `--emit=listing`: machine code with addresses, an
   IR statement and a source line per group, and the relocations, much as
   `objdump -dr` shows them.
 - `cc -g` at link time keeps the symbol table (without it, tcc's
@@ -697,7 +697,7 @@ subset needs no generics before milestone 5.
 - **The encoder against GNU `as`:** for each instruction form, with
   sampled registers and immediates, assemble the same line with
   `arm-none-eabi-as -mthumb -march=armv7-m` (installed on the host) and
-  compare bytes. Also round-trip `rsc`'s objects through
+  compare bytes. Also round-trip `tinyrust`'s objects through
   `arm-none-eabi-objdump -dr`, and link the test programs with `cc -g` so
   that `check-atrans.py` can check them (spike 1).
 - **Differential programs:** a corpus of `.rs` programs, hand-written
@@ -707,7 +707,7 @@ subset needs no generics before milestone 5.
     `armv7-unknown-linux-musleabi`, run under qemu-arm; `i686` is the
     fallback **(unverified: the rustup target and its linker setup in
     this image)**.
-  - The candidate is `rsc` (host build), linked with the cross
+  - The candidate is `tinyrust` (host build), linked with the cross
     `armv7m-tcc` and run under qemu-arm.
   - The comparison is of the operating outcome: stdout (with floats
     compared as values), whether and where the program panicked, and the
@@ -717,7 +717,7 @@ subset needs no generics before milestone 5.
     `tcc/native-test.sh`. qemu's large stack hides stack overflows, so the
     board run below still matters.
 - **Differential borrow checking:** take rustc's `tests/ui/borrowck`
-  (474 files) and `tests/ui/nll` (224), keep those that `rsc --parse-only`
+  (474 files) and `tests/ui/nll` (224), keep those that `tinyrust --parse-only`
   accepts within the subset, and compare accept/reject and error codes
   with `rustc --emit=metadata`.
   - **False rejects must be zero, and they block CI.** Missed errors are
@@ -726,23 +726,23 @@ subset needs no generics before milestone 5.
     expected code.
 - **Fuzzing (later):** a generator of random well-typed subset programs,
   csmith-style, for differential codegen tests against rustc.
-- **On the board:** `rsc-tests/run.sh`, like
+- **On the board:** `tinyrust-tests/run.sh`, like
   `/usr/libexec/atrans-tests/run-tests.sh`, compiles and runs a fixed set
-  of programs. `rsc -Z time-passes` prints pass times and its own peak
+  of programs. `tinyrust -Z time-passes` prints pass times and its own peak
   memory (`getrusage` `ru_maxrss`, which this kernel keeps:
   [memory.md](https://github.com/jvanderberg/rp2350-native-linux/blob/main/docs/memory.md)). The board is the only place that sees real
   stack and memory limits and XIP-cache effects.
 
 ## 9. Milestones
 
-Line counts are cumulative Rust in `rsc` plus the runtime. Weeks are for
+Line counts are cumulative Rust in `tinyrust` plus the runtime. Weeks are for
 one experienced person full-time **(rough estimates)**. Borrow checking
 and trait resolution carry most of the schedule risk.
 
 | | Milestone | Contents | Size | Effort |
 |---|---|---|---|---|
-| M0 | Skeleton | `rsc/` crate, board and host `sys` layers, driver, docker test runner, encoder-vs-`as` test, the `.o` writer from `spikes/rsc-backend/mkobj.py` ported | 1.5k | 1 wk |
-| **M1** | **`rsc hello.rs -o hello` on the board** | Lexer, parser for items, statements and expressions; `fn`, `let`, `mut`, integers, bool, `&str` literals; `if`/`while`/`loop`; calls; `println!` with `{}` and `{:?}` for integers, bool and `&str`; typeck without generics; IR; codegen v0 (frame slots, no allocator); runtime panic, fmt and stdout; link through `cc`. Record the board's time and peak memory | 7k | 3–4 wk |
+| M0 | Skeleton | `tinyrust/` crate, board and host `sys` layers, driver, docker test runner, encoder-vs-`as` test, the `.o` writer from `spikes/rsc-backend/mkobj.py` ported | 1.5k | 1 wk |
+| **M1** | **`tinyrust hello.rs -o hello` on the board** | Lexer, parser for items, statements and expressions; `fn`, `let`, `mut`, integers, bool, `&str` literals; `if`/`while`/`loop`; calls; `println!` with `{}` and `{:?}` for integers, bool and `&str`; typeck without generics; IR; codegen v0 (frame slots, no allocator); runtime panic, fmt and stdout; link through `cc`. Record the board's time and peak memory | 7k | 3–4 wk |
 | M2 | Tier 1 language | structs, tuples, arrays and slices with bounds checks, `for` over ranges, impl methods, enums with data, `match` (decision trees and exhaustiveness), built-in Option/Result and `?`, integer types up to 64 bits, `f32`/`f64`, overflow checks, `as` casts, consts, format specs. Differential corpus of 200 or more programs passing | 16k | 6–8 wk |
 | M3 | Borrow checking | moves and initialization, loans, liveness, regions, two-phase borrows, reborrows, elision and explicit `'a`, structs and enums with lifetime parameters, rustc's error codes; the borrowck corpus with zero false rejects | 20k | 5–6 wk |
 | M4 | Code quality | linear scan, 16-bit encodings, `tbb`/`tbh`, branch relaxation, peepholes; benchmarks against tcc-compiled C and rustc `-Oz` output; move to the rootfs | 22k | 3–4 wk |
@@ -753,22 +753,22 @@ and trait resolution carry most of the schedule risk.
 The M1 demo, on the board:
 
 ```sh
-cd /mnt/sd/extras/rsc
+cd /mnt/sd/extras/tinyrust
 cat > hello.rs <<'EOF'
 fn main() {
     let n = 6 * 7;
     println!("Hello from Rust on the RP2350: {}", n);
 }
 EOF
-./rsc hello.rs -o hello && ./hello
+./tinyrust hello.rs -o hello && ./hello
 ```
 
 ## 10. Risks
 
 | Risk | Mitigation |
 |---|---|
-| `rsc`'s text outgrows 768 KiB | Measure at each milestone; no `core::fmt` in hot paths; split into `rsc` + `rsc-cg` (section 6.1) |
-| Type inference, method resolution and coercions grow without bound | A strict subset, with a clear "unsupported in rsc" error naming the feature |
+| `tinyrust`'s text outgrows 768 KiB | Measure at each milestone; no `core::fmt` in hot paths; split into `tinyrust` + `tinyrust-cg` (section 6.1) |
+| Type inference, method resolution and coercions grow without bound | A strict subset, with a clear "unsupported in tinyrust" error naming the feature |
 | Borrowck rejects valid code | Accept what isn't modelled; zero false rejects on the corpus blocks CI; host rustc stays the authority |
 | tcc's linker: a fixed set of relocations, no gc-sections, no symbol table without `-g` | Emit only those relocations; reachability-driven codegen; `-g` for debug links. The linker is in this repo and can be patched |
 | qemu hides stack overflows, MPU faults and cache effects | Board runs at every milestone (section 8) |

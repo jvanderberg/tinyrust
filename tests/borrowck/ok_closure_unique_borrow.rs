@@ -1,6 +1,6 @@
 //@ milestone: M6
 //@ expect: accept
-// Closure probe 9 (docs/rsc-m6-closures-borrowck.md 1.1): `*r = ..` with `r` an immutable binding of a `&mut`: a unique borrow, not E0596.
+// Closure probe 9 (docs/m6-closures-borrowck.md 1.1): `*r = ..` with `r` an immutable binding of a `&mut`: a unique borrow, not E0596.
 
 fn main() {
     let mut x = (1, 2);

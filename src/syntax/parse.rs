@@ -349,7 +349,7 @@ impl Parser {
     pub(super) fn enter(&mut self) -> PResult<()> {
         if self.depth >= MAX_DEPTH {
             let sp = sp_of(self.cur());
-            self.error(sp, if cfg!(feature = "board") { "nesting too deep: rsc allows 64 levels" } else { "nesting too deep: rsc allows 256 levels" });
+            self.error(sp, if cfg!(feature = "board") { "nesting too deep: tinyrust allows 64 levels" } else { "nesting too deep: tinyrust allows 256 levels" });
             return Err(Fail);
         }
         self.depth += 1;

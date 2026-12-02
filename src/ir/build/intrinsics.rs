@@ -1,4 +1,4 @@
-//! `std::intrinsics` (rsc/std/README.md, agreed with H): each call is
+//! `std::intrinsics` (std/README.md, agreed with H): each call is
 //! lowered in place.
 
 use alloc::vec::Vec;

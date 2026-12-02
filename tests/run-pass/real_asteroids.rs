@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_asteroids: a copy of rsc/tests/ports/asteroids.rs (worker P's ports; keep the two in step).
+// real_asteroids: a copy of tests/ports/asteroids.rs (worker P's ports; keep the two in step).
 // asteroids: a port of extras/games/asteroids.c's game (16.16 fixed-point
 // physics on a wrapping world, rocks that split, shots, particles, waves,
 // extra lives), written with Vecs, enums and retain instead of fixed

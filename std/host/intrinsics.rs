@@ -1,5 +1,5 @@
-//! The host shim for rsc's std-only intrinsics (`std::intrinsics` under
-//! rsc). Allocation goes through alloc's global allocator, with a table
+//! The host shim for tinyrust's std-only intrinsics (`std::intrinsics` under
+//! tinyrust). Allocation goes through alloc's global allocator, with a table
 //! of live blocks that catches double frees, size or align mismatches and
 //! (through `live_blocks`) leaks.
 
@@ -36,7 +36,7 @@ pub fn forget<T>(x: T) {
     core::mem::forget(x)
 }
 
-/// Wrapping, as rsc's BinOp::Offset (std-lite steps back by adding
+/// Wrapping, as tinyrust's BinOp::Offset (std-lite steps back by adding
 /// usize::MAX - k).
 pub unsafe fn ptr_add<T>(p: *mut T, n: usize) -> *mut T {
     p.wrapping_add(n)

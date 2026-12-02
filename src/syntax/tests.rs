@@ -324,7 +324,7 @@ fn lex_comments() {
     assert_eq!(lex_kinds("/// outer\n//! inner\n//// plain\n/** outer */ /*! inner */ /**/ /***/"), [DocOuter, DocInner, DocOuter, DocInner]);
     assert_eq!(lex_errs("/* /* */"), 1);
     // shebang, and unicode whitespace
-    assert_eq!(lex_kinds("#!/usr/bin/env rsc\nfn"), [Fn]);
+    assert_eq!(lex_kinds("#!/usr/bin/env tinyrust\nfn"), [Fn]);
     assert_eq!(lex_kinds("#![no_std]"), [Pound, Not, OpenBracket, Ident, CloseBracket]);
     assert_eq!(lex_kinds("a\u{2028}b\u{85}c"), [Ident, Ident, Ident]);
 }
@@ -1605,8 +1605,8 @@ fn unclosed_delimiters_in_bodies() {
 /// Truncated and damaged inputs: no panic, no hang, and an error.
 #[test]
 fn damaged_inputs_dont_panic() {
-    // RSC_FUZZ=iterations,seed for a longer run
-    let (iters, seed0) = match std::env::var("RSC_FUZZ") {
+    // TINYRUST_FUZZ=iterations,seed for a longer run
+    let (iters, seed0) = match std::env::var("TINYRUST_FUZZ") {
         Ok(v) => {
             let mut it = v.split(',').map(|x| x.parse::<u32>().unwrap_or(1));
             (it.next().unwrap_or(40), it.next().unwrap_or(1))
@@ -1655,7 +1655,7 @@ fn damaged_inputs_dont_panic() {
 }
 
 fn parse_bytes(src: &[u8]) -> Vec<Diag> {
-    if let Ok(d) = std::env::var("RSC_DUMP") {
+    if let Ok(d) = std::env::var("TINYRUST_DUMP") {
         std::fs::write(d, src).unwrap();
     }
     let mut ast = Ast::new();
@@ -1668,7 +1668,7 @@ fn parse_bytes(src: &[u8]) -> Vec<Diag> {
 #[test]
 #[ignore]
 fn debug_input() {
-    let p = std::env::var("RSC_INPUT").unwrap();
+    let p = std::env::var("TINYRUST_INPUT").unwrap();
     let src = std::fs::read(p).unwrap();
     let d = parse_bytes(&src);
     std::eprintln!("{}", show_diags("in", &src, &d));

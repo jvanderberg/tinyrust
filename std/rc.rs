@@ -1,4 +1,4 @@
-//! `std::rc` (docs/rsc-m6-plan.md 3.5.4): Rc and Weak for a sized T (until
+//! `std::rc` (docs/m6-plan.md 3.5.4): Rc and Weak for a sized T (until
 //! `dyn`, 3.4). The heap block is rustc's RcBox, `{strong, weak, value}`;
 //! as in rustc, the strong references together hold one weak count, so
 //! the block is freed when `weak` reaches 0 and the value dropped when

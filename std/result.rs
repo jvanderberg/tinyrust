@@ -1,5 +1,5 @@
 //! `Result<T, E>` and its methods. Compiler-known
-//! in rsc, as Option is (see option.rs).
+//! in tinyrust, as Option is (see option.rs).
 
 use super::fmt::Debug;
 use super::intrinsics::{panic_expect_err, panic_unwrap_err, panic_unwrap_err_ok};

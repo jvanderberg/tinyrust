@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # native.sh OUT [RSRT]: in-container.sh's half of the differential harness
-# without Docker: run.sh uses it when RSC_RUNNER=native. The same OUT
+# without Docker: run.sh uses it when TINYRUST_RUNNER=native. The same OUT
 # layout and results (see in-container.sh), on the host: the oracle runs
 # under armrun (harness/armrun, a user-mode Arm Linux on Unicorn, in place
 # of qemu-arm), each candidate is linked with the cross tcc built for the
@@ -29,10 +29,10 @@ fi
 TIMEOUT=${TIMEOUT:-10}
 JOBS=${JOBS:-$( (sysctl -n hw.ncpu || nproc) 2>/dev/null || echo 4)}
 if [ ! -x "$ARMRUN" ] || [ ! -x "$XB/armv7m-tcc" ]; then
-	echo "native.sh: no $ARMRUN or $XB/armv7m-tcc: run rsc/harness/native-setup.sh" >&2
+	echo "native.sh: no $ARMRUN or $XB/armv7m-tcc: run harness/native-setup.sh" >&2
 	exit 2
 fi
-W=$(mktemp -d "${TMPDIR:-/tmp}/rsc-native-run.XXXXXX")
+W=$(mktemp -d "${TMPDIR:-/tmp}/tinyrust-native-run.XXXXXX")
 trap 'rm -rf "$W"' EXIT
 
 rsrt=

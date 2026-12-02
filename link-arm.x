@@ -1,6 +1,6 @@
-/* rsc as an ATRANS v3 program on native RP2350 Linux (docs/atrans.md), as
+/* tinyrust as an ATRANS v3 program on native RP2350 Linux (docs/atrans.md), as
  * claude-remote/link-arm.x: a static executable in two windows.
- *   data window 0x11000000: the stack (64 KiB: rsc used at most 44 KiB on
+ *   data window 0x11000000: the stack (64 KiB: tinyrust used at most 44 KiB on
  *     any test program, armrun -atrans, and the parser's MAX_DEPTH keeps
  *     nesting within it) below the ELF
  *     headers, .data and .bss; the heap (mmap) after them at run time

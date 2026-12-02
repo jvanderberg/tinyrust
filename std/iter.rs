@@ -1,4 +1,4 @@
-//! `std::iter`: Iterator and IntoIterator (docs/rsc-m6-plan.md 3.2, in
+//! `std::iter`: Iterator and IntoIterator (docs/m6-plan.md 3.2, in
 //! core's shapes), the adapters (closures' too, phase 2), Sum, Product,
 //! FromIterator and Extend, and `std::ops::Range` (re-exported by the
 //! compiler's std::ops) with its Iterator impl over a sealed Step.
@@ -6,8 +6,8 @@
 //! Each method visits the elements rustc's does, in the same order, and
 //! is as lazy: an adapter calls its inner iterator only from its own
 //! `next`/`next_back`/`nth`, and calls a closure where core's does.
-//! Workarounds for rsc gaps are marked with the gap's name (G1, G5, G6:
-//! docs/rsc-m6-plan.md), to undo when they close.
+//! Workarounds for tinyrust gaps are marked with the gap's name (G1, G5, G6:
+//! docs/m6-plan.md), to undo when they close.
 
 use super::cmp::{Ord, Ordering, PartialEq, PartialOrd};
 use super::clone::Clone;
@@ -630,7 +630,7 @@ pub trait Iterator {
 
 /// PartialOrd::partial_cmp as (whether Some, the ordering). `Option`
 /// here is the prelude's: core's on the host, as core's PartialOrd
-/// returns there; rsc's std one under rsc.
+/// returns there; tinyrust's std one under tinyrust.
 mod pcmp {
     use super::super::cmp::{Ordering, PartialOrd};
 
@@ -1331,7 +1331,7 @@ impl<A: Iterator, B: Iterator> Iterator for Zip<A, B> {
 impl<A: DoubleEndedIterator + ExactSizeIterator, B: DoubleEndedIterator + ExactSizeIterator> DoubleEndedIterator for Zip<A, B> {
     fn next_back(&mut self) -> Option<(A::Item, B::Item)> {
         // (inline, not `self.tra()`/`self.left()`: with two bounds that
-        // share Iterator, rsc can't use the inherent impl's, G29)
+        // share Iterator, tinyrust can't use the inherent impl's, G29)
         let tra = A::__rsc_spec() & B::__rsc_spec() & 4 != 0;
         if tra && min_usize(ExactSizeIterator::len(&self.a), ExactSizeIterator::len(&self.b)) == 0 {
             return None;
@@ -1911,7 +1911,7 @@ fn step_size(n: usize, step_minus_one: usize, first: bool) -> usize {
 
 impl<I: ExactSizeIterator> ExactSizeIterator for StepBy<I> {}
 
-/// G64: core's shape, now that rsc has G6 (a field's `I::Item`).
+/// G64: core's shape, now that tinyrust has G6 (a field's `I::Item`).
 pub struct Peekable<I: Iterator> {
     iter: I,
     peeked: Option<Option<I::Item>>,
@@ -3253,7 +3253,7 @@ impl<A: Clone> DoubleEndedIterator for Repeat<A> {
     }
 }
 
-/// `iter::empty()`: nothing. (rsc has no PhantomData: an always-None
+/// `iter::empty()`: nothing. (tinyrust has no PhantomData: an always-None
 /// Option holds T.)
 pub fn empty<T>() -> Empty<T> {
     Empty { _t: None }
@@ -3286,7 +3286,7 @@ impl<T> ExactSizeIterator for Empty<T> {}
 
 // ---- Range and Step ----
 
-/// `a..b`. rsc's `for` over a range expression is compiler-lowered (no
+/// `a..b`. tinyrust's `for` over a range expression is compiler-lowered (no
 /// std calls); a range anywhere else is this struct.
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct Range<Idx> {
@@ -3544,11 +3544,11 @@ impl<A: Step> DoubleEndedIterator for Range<A> {
 }
 
 // G30: core's are one impl per type (not i64 or u64), but with several
-// rsc doesn't fall back to i32 for `(0..3).len()`; until it does, one impl
+// tinyrust doesn't fall back to i32 for `(0..3).len()`; until it does, one impl
 // for every Step type (so Range<u64> and Range<i64> are ExactSize here).
 impl<A: Step> ExactSizeIterator for Range<A> {}
 
-/// `a..=b` (rsc builds one with `RangeInclusive::new`). `exhausted` as
+/// `a..=b` (tinyrust builds one with `RangeInclusive::new`). `exhausted` as
 /// core 1.97's: set by the item at `end`, after which the range is empty
 /// and `contains` leaves `end` out.
 #[derive(Clone, PartialEq, Eq)]
@@ -3707,7 +3707,7 @@ impl ExactSizeIterator for RangeInclusive<u16> {}
 impl ExactSizeIterator for RangeInclusive<i16> {}
 
 // ---- G63: RangeFrom, RangeTo, RangeFull, RangeToInclusive (S's ops
-// loop names them in std::ops, and rsc builds `a..`, `..b`, `..` and
+// loop names them in std::ops, and tinyrust builds `a..`, `..b`, `..` and
 // `..=b` as them); G71: Bound and RangeBounds ----
 
 /// `a..`. Its iterator is core's: each item is `Step::forward`'s, which

@@ -1,7 +1,7 @@
-//! std-lite's source (`rsc/std/*.rs`, workstream H), embedded: each
-//! `NAME.rs` is the module `std::NAME` (docs/rsc-m5-sema.md section 3).
+//! std-lite's source (`std/*.rs`, workstream H), embedded: each
+//! `NAME.rs` is the module `std::NAME` (docs/m5-sema.md section 3).
 //! `std/host/` is the host build's and is not embedded. A file added to
-//! `rsc/std/` goes in this list too (a unit test checks).
+//! `std/` goes in this list too (a unit test checks).
 
 /// Source `$s` as embedded: without the spaces that begin its lines, and
 /// without its whole-line `//` comments (the newlines, and so line
@@ -67,8 +67,8 @@ const fn squeeze_at(s: &[u8], i: usize) -> (usize, bool) {
 }
 
 /// (module name, source), in a fixed order: their FileIds follow it.
-/// Host only (`-Z build-std`, `-Z std=source`): the board's rsc imports
-/// std from std.rmeta (docs/rsc-m5-rmeta.md), so none of it is there.
+/// Host only (`-Z build-std`, `-Z std=source`): the board's tinyrust imports
+/// std from std.rmeta (docs/m5-rmeta.md), so none of it is there.
 #[cfg(feature = "board")]
 pub static STD_FILES: &[(&str, &[u8])] = &[];
 #[cfg(not(feature = "board"))]
@@ -462,7 +462,7 @@ pub unsafe fn sink_write<W: super::fmt::Write>(k: *mut (*const u8, *mut W), p: *
 }
 ";
 
-/// `std::intrinsics` (rsc/std/README.md's table, agreed with H): the
+/// `std::intrinsics` (std/README.md's table, agreed with H): the
 /// signatures only. The builder lowers each call in place (FnSrc::Intrinsic);
 /// the bodies are never checked.
 pub static INTRINSICS: &[u8] = b"

@@ -1,4 +1,4 @@
-# rsc M5: the semantic-analysis half (design note)
+# tinyrust M5: the semantic-analysis half (design note)
 
 Workstream E. Approved with changes (review of 2026-11-28, folded in below:
 drop elaboration as an IR rewrite, drop glue from sema, the embedded-std
@@ -179,8 +179,8 @@ found through `Tcx::drop_glue`.
 
 ## 3. Std-lite: where it lives
 
-**Target: plan 4.2.** std-lite is Rust source in-tree (`rsc/std/*.rs`),
-compiled once on the host by rsc into two files on SD:
+**Target: plan 4.2.** std-lite is Rust source in-tree (`std/*.rs`),
+compiled once on the host by tinyrust into two files on SD:
 - `std.rmeta`: string table, type table, items and signatures, the trait and
   impl tables, and the IR blobs of generic and `#[inline]` functions;
 - `libstd.a`: its non-generic code, such as String's methods, bound Global
@@ -191,7 +191,7 @@ On the board, the `.rmeta` index is read with `pread` and blobs are fetched
 on demand.
 
 **Bootstrap: embedded source.** For the first steps, the same `.rs` files are
-embedded in rsc (`include_bytes`) and collected with every crate as the
+embedded in tinyrust (`include_bytes`) and collected with every crate as the
 module `std`. Their bodies are checked only on demand, so a body nothing
 reaches costs nothing past its header. That lets the language and the library
 grow together before the blob format exists.
@@ -203,7 +203,7 @@ grow together before the blob format exists.
 | Per compile, ~2k lines of std headers | parse and collect ~0.4–0.5 s (4.7k lines/s parse) | ~40–80 KiB of index read, ~50–100 ms (estimate from plan 4.1: 1 MiB written and read back in 0.5 s) |
 | Index RAM | ~90 KiB (44 B/line) | the same, or less if the type table is lazy |
 | Bodies | checked and built per used item, per compile | generic IR read per used item; non-generic code linked from `libstd.a` (tcc link +50–150 ms) |
-| rsc text | +std source (~60 KiB, rodata) | +loader and serializer (~15–25 KiB) |
+| tinyrust text | +std source (~60 KiB, rodata) | +loader and serializer (~15–25 KiB) |
 
 So `.rmeta` is the right end state. It costs the blob format and loader,
 about 2–3k lines, which the generic store's SD spill needs anyway.
@@ -220,7 +220,7 @@ b82d372; std-lite is 9 files, about 1,030 lines):
 | Analysis | 29 ms | 209–210 ms (**+180 ms**, under the 300 ms rule) |
 | Peak memory | 1,008 KiB | 1,564 KiB |
 | Heap peak | 324 KiB | 568 KiB |
-| rsc text | 496 KiB | 538 KiB of 768 (+42 KiB) |
+| tinyrust text | 496 KiB | 538 KiB of 768 (+42 KiB) |
 | Link | 571–643 ms | 655–698 ms (within run-to-run noise) |
 
 On the host, hello's analysis goes from 0.020 ms to 0.687 ms (std parse
@@ -230,7 +230,7 @@ parse and a faster collect are left for when std grows. Text is the budget
 to watch: 230 KiB is left for M5 and M6.
 
 **Std-lite, as built (step 4).**
-- **Embedding:** every `rsc/std/NAME.rs` is the module `std::NAME`
+- **Embedding:** every `std/NAME.rs` is the module `std::NAME`
   (`src/sema/stdsrc.rs`'s STD_FILES; a test checks the list against the
   directory). `std::prelude` is the implicit prelude. `std/host/` (the
   rustc shims) is never read. `std::intrinsics` and `std::fmt` are bound by
@@ -283,7 +283,7 @@ to watch: 230 KiB is left for M5 and M6.
   `String` (new, from, push, push_str, as_str, len, `format!` into String),
   and `&str`/slice methods that need no closures.
 - Moving out of `*box` (`let x = *b;`) is not supported in M5 ("not
-  supported in rsc"); std-lite reads through `ptr::read` instead.
+  supported in tinyrust"); std-lite reads through `ptr::read` instead.
 - Option/Result methods **without closures**: unwrap, expect, unwrap_or,
   is_some/none, ok, ok_or, as_ref, as_mut, take, replace.
 - `map`, `and_then`, `unwrap_or_else` and friends need closures, which are
@@ -365,7 +365,7 @@ zero false rejects.
    it.
 
 **Risks:**
-- rsc text (416 KiB at M3's end, cap 768): traits and generics are about
+- tinyrust text (416 KiB at M3's end, cap 768): traits and generics are about
   +80–120 KiB. Each step reports the board text.
 - Instantiation time on the board, which is substitution only, with no
   re-check.

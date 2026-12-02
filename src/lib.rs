@@ -1,4 +1,4 @@
-//! rsc: a compiler for a subset of Rust that runs on the board
+//! tinyrust: a compiler for a subset of Rust that runs on the board
 //! (docs/rust-compiler-plan.md). The library is `no_std` + `alloc` so that
 //! the same code runs on the board and on the host; everything that
 //! touches the operating system goes through [`sys::Sys`].

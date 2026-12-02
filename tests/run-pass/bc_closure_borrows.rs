@@ -1,5 +1,5 @@
 //@ milestone: M6
-// The closures note's accepted probes (docs/rsc-m6-closures-borrowck.md
+// The closures note's accepted probes (docs/m6-closures-borrowck.md
 // 1.1), end to end: disjoint captures, unique captures through an
 // immutable `r: &mut`, NLL ending a closure's loans at its last call,
 // FnMut through `&mut`, a Copy closure passed twice, two closures on

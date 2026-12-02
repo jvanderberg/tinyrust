@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_sort_uniq: a copy of rsc/tests/ports/sort_uniq.rs (worker P's ports; keep the two in step).
+// real_sort_uniq: a copy of tests/ports/sort_uniq.rs (worker P's ports; keep the two in step).
 // sort_uniq: `sort | uniq -c | sort -rn` as one program, plus the sort
 // flags people reach for: -f (fold case), -n (numeric), -r, -u, -k N (by
 // whitespace field), and `uniq -d` style duplicates. Each mode runs over

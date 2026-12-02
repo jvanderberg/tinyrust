@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_wc: a copy of rsc/tests/ports/wc.rs (worker P's ports; keep the two in step).
+// real_wc: a copy of tests/ports/wc.rs (worker P's ports; keep the two in step).
 // wc: count lines, words, chars and bytes on stdin, like `wc -lwmc`, plus
 // the longest line (`wc -L`) and a per-line breakdown with -v.
 //@ run-args: -v

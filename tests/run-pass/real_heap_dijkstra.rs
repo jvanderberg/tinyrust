@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_heap_dijkstra: a copy of rsc/tests/ports/heap_dijkstra.rs (worker P's ports; keep the two in step).
+// real_heap_dijkstra: a copy of tests/ports/heap_dijkstra.rs (worker P's ports; keep the two in step).
 // heap_dijkstra: a binary heap written by hand (generic over T: Ord, a
 // max-heap like std's, with Reverse for a min-heap), heapsort, a k-way
 // merge, and Dijkstra's shortest paths on a weighted graph read from text.

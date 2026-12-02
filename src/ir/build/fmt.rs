@@ -712,7 +712,7 @@ impl<'a> B<'a> {
     }
 
     /// String, Vec<T> and Box<T> format as their str, `&[T]` and T
-    /// (compiler-known, rsc/std/README.md): that place and type.
+    /// (compiler-known, std/README.md): that place and type.
     fn lang_fmt_place(&mut self, place: &Place, ty: TyId, span: Sp) -> Option<(Place, TyId)> {
         let TyKind::Adt(a, _) = *self.s.tcx.kind(ty) else { return None };
         if Some(a) != self.s.lang_string && Some(a) != self.s.lang_vec && Some(a) != self.s.lang_box {
@@ -921,7 +921,7 @@ impl<'a> B<'a> {
                     return self.write_io(dest, g, t, &plan, name.ends_with(b"ln"), span);
                 }
                 let w = if matches!(*self.s.tcx.kind(t), TyKind::Adt(a, _) if Some(a) == self.s.lang_string) {
-                    // into a String (docs/rsc-m5-format.md 3): its sink
+                    // into a String (docs/m5-format.md 3): its sink
                     self.string_sink(g, t, span)
                 } else {
                     Operand::Copy(proj(&g, Proj::Field(0)))
@@ -931,7 +931,7 @@ impl<'a> B<'a> {
                 self.assign(dest, rv, span);
             }
             b"format" => {
-                // `format!(..)` (docs/rsc-m5-format.md 2): `String::new()`,
+                // `format!(..)` (docs/m5-format.md 2): `String::new()`,
                 // an `rs_string_sink` (`[usize; 2]`) over it, the pieces
                 // written to the sink, then the String moved out
                 let st = self.ety(e);

@@ -122,7 +122,7 @@ impl Sema {
             }
         };
         // `#![allow(overflowing_literals)]`, last in its list (the only lint
-        // level rsc reads; an item's or block's `allow` is not, nor another
+        // level tinyrust reads; an item's or block's `allow` is not, nor another
         // spelling: a known divergence)
         self.allow_lit_overflow = ast.list(pf.attrs).iter().any(|a| {
             let t = self.lit_text(pf.file, a.sp);
@@ -213,7 +213,7 @@ impl Sema {
         // Option, Result and the rest come from std-lite's prelude
     }
 
-    /// The part of the standard library rsc has as items: `std` (and
+    /// The part of the standard library tinyrust has as items: `std` (and
     /// `core`, the same module) with `fmt::{Display, Debug, Formatter,
     /// Result, Error}` and `process::exit`. Everything else under `std` is
     /// "not supported".
@@ -595,7 +595,7 @@ impl Sema {
         }
         let i = &self.adtinfo[a];
         if i.derive_debug || i.derive_eq || i.derive_pord || i.derive_hash || i.derive_default.is_some() || i.derive_clone && !self.tcx.adts[a].is_copy {
-            self.error(file, sp, None, String::from("this trait cannot be derived for unions (rsc: only Clone with Copy)"));
+            self.error(file, sp, None, String::from("this trait cannot be derived for unions (tinyrust: only Clone with Copy)"));
         }
     }
 
@@ -667,7 +667,7 @@ impl Sema {
     /// Statics and consts from `c0` on, evaluated (and their errors
     /// reported) used or not, as rustc does; a static's data is made on
     /// first use. Associated consts (with a Self type) wait for a use, and
-    /// so does one rsc can't evaluate (its "not supported" waits for it),
+    /// so does one tinyrust can't evaluate (its "not supported" waits for it),
     /// but for a `root` static (always evaluated so, as before).
     fn eval_new_consts(&mut self, c0: usize, root: bool) {
         for c in c0..self.consts.len() {
@@ -842,7 +842,7 @@ impl Sema {
             let il = pf.il.map(|i| &impl_lts[i as usize]);
             self.fn_header(ast, &mut pf, il);
             // (G226: an `extern "C" fn` definition too: with scalars only,
-            // rsc's own convention is AAPCS's, so it is an ordinary fn)
+            // tinyrust's own convention is AAPCS's, so it is an ordinary fn)
             let c_def = matches!(ast[pf.it].kind, ItemKind::Fn(d) if ast[d].quals.abi.is_some());
             if c_def || matches!(self.fninfo[pf.f.0 as usize].src, FnSrc::Extern) {
                 // 3.8: scalars and raw pointers only
@@ -1495,7 +1495,7 @@ impl Sema {
                 continue;
             }
             if maybe {
-                // `?Sized`: rsc doesn't track sizedness (but G208's
+                // `?Sized`: tinyrust doesn't track sizedness (but G208's
                 // unsized_params, for an impl's bare-parameter self type)
                 continue;
             }
@@ -1921,7 +1921,7 @@ impl Sema {
         }
     }
 
-    /// E0432, or "not supported" for the parts of `std` rsc doesn't have.
+    /// E0432, or "not supported" for the parts of `std` tinyrust doesn't have.
     fn unresolved_import(&mut self, cur: Option<Def>, seg: &ast::PathSeg, file: FileId) {
         if let Some(Def::Mod(m)) = cur {
             if self.std_mods.contains(&m) {
@@ -2804,7 +2804,7 @@ impl Sema {
             let want = if last { ns } else { Ns::Type };
             // an alias of an ADT as the ADT: `fmt::Result::Ok(())` (rustc's
             // type_alias_enum_variants), its type arguments inferred, not
-            // taken from the alias (fmt::Result, the one alias rsc has,
+            // taken from the alias (fmt::Result, the one alias tinyrust has,
             // fixes them all)
             if let Some(Def::TyAlias(t)) = cur {
                 if let TyKind::Adt(a, _) = *self.kind(t) {
@@ -2958,7 +2958,7 @@ impl Sema {
                 if ft.hr.len > 0 {
                     self.unsupported(file, ty.sp, "a higher-ranked `for<'a>` type");
                 }
-                // (G226: `extern "C" fn(i32)` of scalars: rsc's own fn
+                // (G226: `extern "C" fn(i32)` of scalars: tinyrust's own fn
                 // pointer, the conventions agreeing there)
                 if ft.abi.is_some_and(|a| a != sym::C) || ft.variadic {
                     self.unsupported(file, ty.sp, "an `extern` fn pointer type");

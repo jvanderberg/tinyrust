@@ -1,10 +1,10 @@
-# rsc coverage: what common Rust does rsc handle?
+# tinyrust coverage: what common Rust does tinyrust handle?
 
 Owner: worker A (M6 coverage audit), branch `rsc6/coverage`. The probes,
-the runner and the raw results are in `rsc/tests/coverage/`
+the runner and the raw results are in `tests/coverage/`
 ([README](../tests/coverage/README.md)).
 
-This note answers "what common Rust does rsc still not handle?" with a list,
+This note answers "what common Rust does tinyrust still not handle?" with a list,
 so the gaps can be worked as a list. It has three parts:
 
 1. **The checklist** (section 1): common Rust usage, ranked by how common it is.
@@ -44,7 +44,7 @@ When two items tie, the one the Book uses first ranks higher.
 
 ### 1.2 What a probe is
 
-Each item is one probe: `rsc/tests/coverage/AREA/NAME.rs`. A probe is
+Each item is one probe: `tests/coverage/AREA/NAME.rs`. A probe is
 - a 5–30 line program;
 - valid under rustc, edition 2021;
 - deterministic in what it prints (no HashMap iteration order, no addresses).
@@ -59,7 +59,7 @@ A probe's first lines carry its checklist data:
 //@ rank: 2
 //@ item: HashMap entry().or_insert() counting
 //@ src: Book 8.3
-//@ by-design: async           (only for items rsc leaves out on purpose)
+//@ by-design: async           (only for items tinyrust leaves out on purpose)
 //@ run-args: a b c            (optional, as in run-pass)
 ```
 
@@ -621,7 +621,7 @@ The class columns are for **plan head 72b1ba66** (2026-12-01), on all
 **388 probes**: the 379, plus the 9 `threads/` probes added on 72b1ba66
 (section 1, area 23). The history columns stay on the old 358 and the
 379. It was run natively, in a heavy.sh slot. The results are
-in `rsc/tests/coverage/results.tsv`.
+in `tests/coverage/results.tsv`.
 
 **The tables are generated from the `.tsv` files** since f6ae0086, and
 that corrected two columns: 0808d081 and 49dc1592's old-358 counts were
@@ -679,10 +679,10 @@ showed has landed.
 
 **Runner.** Since 2026-11-29 the programs run natively: the oracle and the
 candidates under armrun (Unicorn), linked by the host-built cross tcc
-(`rsc/harness/native.sh`, through `runner.sh`), with no Docker runs. On
+(`harness/native.sh`, through `runner.sh`), with no Docker runs. On
 ddfacfec, the native run matched the Docker run (qemu-arm) probe for
 probe. A run takes about 30 seconds at `JOBS=3`. Each `.tsv` has each
-probe's class, its first error and every other error rsc reported.
+probe's class, its first error and every other error tinyrust reported.
 
 ### 2.1 By area
 
@@ -887,12 +887,12 @@ On all 388: rank 2 **164/168**, rank 3 **90/95**, all **374/388 (96%)**.
   These are left out of section 3. A fix can also expose the next error,
   as G83 did for the `cfg!` macro (#33).
 - **How to rerun:**
-  - `HEAVY_LABEL=A ~/.cache/rsc-heavy/heavy.sh rsc/tests/coverage/run.sh`
+  - `HEAVY_LABEL=A ~/.cache/rsc-heavy/heavy.sh tests/coverage/run.sh`
     for the head.
-  - `RSC_TREE=DIR/rsc RESULTS=results-preview` for another tree.
-  - `python3 rsc/tests/coverage/gaps.py [DIR [NAME]]` for the weighted
+  - `TINYRUST_TREE=DIR/tinyrust RESULTS=results-preview` for another tree.
+  - `python3 tests/coverage/gaps.py [DIR [NAME]]` for the weighted
     error keys.
-  - `python3 rsc/tests/coverage/tables.py --write` regenerates 2.1 and
+  - `python3 tests/coverage/tables.py --write` regenerates 2.1 and
     2.2's tables (first copy the previous head's results.tsv to
     `results-HEAD.tsv` and add HEAD to its HIST list).
 
@@ -921,7 +921,7 @@ They're my best guess, except where a G number already routes the gap.
 The coordinator routed every row of the list on 2026-11-29: the G
 numbers are in the Gap column, and the owners of routed rows are the
 coordinator's.
-"Planned" means a docs/rsc-m6-plan.md item covers it.
+"Planned" means a docs/m6-plan.md item covers it.
 
 **Columns:** Probes is the count blocked on c281289 (or, for #31 on, on
 ddfacfec; for #37 on, the batch 9b probes on d4cd7ebe), with rank-1
@@ -1126,7 +1126,7 @@ design.
 
 Each failing probe's gap now has a queue item. These 21 had none, and
 were filed on 2026-11-30 (status `new`, for the coordinator to triage).
-Each repro, rustc's output and rsc's errors are in
+Each repro, rustc's output and tinyrust's errors are in
 `~/.cache/rsc-share/coverage-630d2355/`.
 
 | Item | Owner | Rank | Probes | Gap |

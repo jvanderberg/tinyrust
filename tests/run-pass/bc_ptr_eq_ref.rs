@@ -1,5 +1,5 @@
 //@ milestone: M6
-// G17: `==` on raw pointers whose pointee holds a reference. rsc lowers
+// G17: `==` on raw pointers whose pointee holds a reference. tinyrust lowers
 // it to a call of the synthesized `rs.eq.N`; relating its operands inside
 // that body (4dc0e2e) was a false reject, "lifetime may not live long
 // enough" at 1:1, for every such comparison.

@@ -1,4 +1,4 @@
-# rsc M6: borrowck of closures (design note)
+# tinyrust M6: borrowck of closures (design note)
 
 Workstream G, for review by E (sema) and F (lowering) before M6 starts.
 E's review (2026-11-28) is folded in: the truncation rules spelled out

@@ -1,6 +1,6 @@
 //@ milestone: M5
 // A field of a Drop value assigned, then the value moved on one branch:
-// the other branch still drops it (from the fuzzer: rsc lost the drop).
+// the other branch still drops it (from the fuzzer: tinyrust lost the drop).
 struct D(u32);
 impl Drop for D {
     fn drop(&mut self) {

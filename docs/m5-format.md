@@ -1,4 +1,4 @@
-# rsc M5: `format!`, `write!` to a String, `to_string` (design note)
+# tinyrust M5: `format!`, `write!` to a String, `to_string` (design note)
 
 Workstream H (std-lite), for the coordinator, E (sema) and F (runtime,
 codegen) before code. Scope: plan §3.1's `format!` and §7's String sink,
@@ -111,7 +111,7 @@ b6a8548.
 | gap C: blanket-impl method on an int or float variable | E | ~100–300 B |
 | **total** | | **~0.8–1.5 KiB** |
 | ToString, its impl, prelude, StrExt::to_string removed | H | 0 (std.rmeta ~+1 KiB) |
-| runtime | — | 0 (exists; librsrt, not rsc text) |
+| runtime | — | 0 (exists; librsrt, not tinyrust text) |
 
 The macro path is the cost: each `format!` lowers to the same pieces as a
 `println!` with the same plan, so code per use is a `println!`'s plus

@@ -75,7 +75,7 @@ struct State {
 
 pub struct Heap(UnsafeCell<State>);
 
-// rsc is single-threaded
+// tinyrust is single-threaded
 unsafe impl Sync for Heap {}
 
 #[global_allocator]

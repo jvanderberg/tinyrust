@@ -55,7 +55,7 @@ pub trait ToOwned {
     type Owned: Borrow<Self>;
     fn to_owned(&self) -> Self::Owned;
     /// alloc's default (its String and Vec overrides reuse `target`'s
-    /// buffer; rsc's Clone has no `clone_from`, so here `target` is
+    /// buffer; tinyrust's Clone has no `clone_from`, so here `target` is
     /// replaced and a capacity can differ).
     fn clone_into(&self, target: &mut Self::Owned) {
         *target = self.to_owned();

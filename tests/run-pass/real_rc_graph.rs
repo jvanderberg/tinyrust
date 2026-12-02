@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_rc_graph: a copy of rsc/tests/ports/rc_graph.rs (worker P's ports; keep the two in step).
+// real_rc_graph: a copy of tests/ports/rc_graph.rs (worker P's ports; keep the two in step).
 // rc_graph: a dependency graph built from Rc<RefCell<Node>> with Weak back
 // edges: a build-order (topological sort) with cycle detection, a DFS that
 // marks nodes through the RefCell, reference counts as nodes come and go,

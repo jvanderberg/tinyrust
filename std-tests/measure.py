@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""measure.py: the size of std-lite's source (rsc/std/*.rs, what rsc embeds).
+"""measure.py: the size of std-lite's source (std/*.rs, what tinyrust embeds).
 
 Prints per file: lines, code lines (not blank, not comment-only), header
 lines (code lines outside fn bodies: what pass 1 parses for every compile)

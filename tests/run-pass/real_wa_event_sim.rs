@@ -1,6 +1,6 @@
 //@ milestone: M6
 // WORKAROUND COPY of tests/ports/event_sim.rs, edited only to get past these
-// rsc gaps (rsc/tests/ports/STATUS.md): P49 = u128 (so as_nanos/as_millis,
+// tinyrust gaps (tests/ports/STATUS.md): P49 = u128 (so as_nanos/as_millis,
 // which return u128, are spelled through as_secs and subsec_*) (P48, Duration,
 // fixed by f9915bc1; P51, div_ceil, by 0e5b5990; P50, scan, by f6ae0086).
 // Remove it when tests/ports/event_sim.rs passes as written.

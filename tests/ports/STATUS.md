@@ -1,21 +1,21 @@
 # Real-program ports: status
 
-Worker P's ports (docs/rsc-m6-plan.md, M6): small idiomatic programs, written
+Worker P's ports (docs/m6-plan.md, M6): small idiomatic programs, written
 the way a Rust programmer would write them, each checked under rustc first
-and then under rsc. `run.sh [NAME...]` runs them (the harness's 32-bit
-oracle against rsc-host + the cross tcc) and diffs the two. It runs them
+and then under tinyrust. `run.sh [NAME...]` runs them (the harness's 32-bit
+oracle against tinyrust-host + the cross tcc) and diffs the two. It runs them
 the way harness/run.sh does: natively under armrun by default,
-`RSC_RUNNER=docker` for qemu-arm in the container; `JOBS=N` caps the
+`TINYRUST_RUNNER=docker` for qemu-arm in the container; `JOBS=N` caps the
 parallelism.
 
 Columns:
 - **rustc**: ok = compiles with `rustc --edition 2021` and its output is
   deterministic (the oracle in run.sh).
-- **rsc (plan)**: the plan head named at the bottom.
-- **rsc (preview)**: the plan head with the unmerged worker branches
+- **tinyrust (plan)**: the plan head named at the bottom.
+- **tinyrust (preview)**: the plan head with the unmerged worker branches
   (rsc6/std, rsc6/sema, rsc6/codegen) merged on top, in a scratch
   worktree; advisory only, it shows which gaps are already fixed in flight.
-  The preview's SHAs are in the summary below; `RSC_TREE=DIR RSRT=LIB
+  The preview's SHAs are in the summary below; `TINYRUST_TREE=DIR RSRT=LIB
   run.sh` runs against one.
 - **wa**: with the gaps worked around (a scratch copy), does the rest of
   the program match rustc? That's how deeper bugs are found behind the
@@ -100,7 +100,7 @@ Columns:
   round trip `Ok(true)` (wa: `Ok(false)`).
 - No wrong output yet: every failure is a reject.
 
-| Program | Lines | Kind | rustc | rsc c281289 | rsc 61fafed | rsc ddfacfec | rsc b52272e4 | rsc 72919300 | rsc d4cd7ebe | rsc 630d2355 | rsc 0e5b5990 | rsc (preview) | test (0e5b5990) | Gaps hit | Open at 0e5b5990 |
+| Program | Lines | Kind | rustc | tinyrust c281289 | tinyrust 61fafed | tinyrust ddfacfec | tinyrust b52272e4 | tinyrust 72919300 | tinyrust d4cd7ebe | tinyrust 630d2355 | tinyrust 0e5b5990 | tinyrust (preview) | test (0e5b5990) | Gaps hit | Open at 0e5b5990 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | wc | 83 | text tool, stdin, args | ok | reject | reject | **ok** | **ok** | **ok** | **ok** | **ok** | **ok** | reject | real_wc | S37, P8 | — |
 | wordfreq | 64 | text tool, HashMap, sort_by | ok | reject | reject | reject | **ok** | **ok** | **ok** | **ok** | **ok** | reject | real_wordfreq | S37, P9 | — |
@@ -180,7 +180,7 @@ branch, not yet in the plan head), **fixed** (in the plan head).
 | P9 (G42) | std | `Ordering::then_with` (`then` is there) | `1.cmp(&1).then_with(\|\| 2.cmp(&1))` | fixed in b52272e4 (G42) |
 | P10 (G47) | sema | a struct variant through a glob import (`use E::*;`), in a pattern or an expression: E0412 "cannot find type `B`" (tuple and unit variants work) | `enum E { A(u8), B { x: u8 } } use E::*; fn main() { let e = B { x: 2 }; if let B { x } = e { println!("{}", x); } }` | fixed in ddfacfec (G47) |
 | P11 (G48) | sema | a tuple struct or variant constructor as a function value: "not supported" | `Some(3).map(V::I)`, `.map(Some)`, `.map(W)` | fixed in ddfacfec (G48) |
-| P12 (G50, G49) | std (+ sema diag) | no `FromStr` for f32/f64; and rsc reports the missing impl as E0282 "type annotations needed", not E0277 | `let x: f64 = "2.5".parse().unwrap();` | fixed in ddfacfec (G50) |
+| P12 (G50, G49) | std (+ sema diag) | no `FromStr` for f32/f64; and tinyrust reports the missing impl as E0282 "type annotations needed", not E0277 | `let x: f64 = "2.5".parse().unwrap();` | fixed in ddfacfec (G50) |
 | P13 (G51) | std | `collections::BTreeMap` (and BTreeSet) | `let mut m = BTreeMap::new(); m.insert(2, 'b');` | fixed in d4cd7ebe (G51) |
 | P14 | std (+ 3.4) | `std::error::Error`; then `Box<dyn Error>` and `?` into it, `"msg".into()` (needs dyn, phase 3) | `impl std::error::Error for MyErr {}` | fixed by 0e5b5990 (G157): csv_sum passes as written |
 | P15 (G52) | std | `Option<&T>::cloned` (`copied` works) | `[1, 2].first().cloned()` | fixed in ddfacfec |
@@ -221,11 +221,11 @@ branch, not yet in the plan head), **fixed** (in the plan head).
 | P45 (G84) | std | `std::f64::consts` (PI, E, ..): "not supported" | `std::f64::consts::PI` | fixed by 0e5b5990 (L-consts): fmt_report passes as written |
 | P46 (G96) | std | `to_be_bytes`/`from_be_bytes` (and the `le`/`ne` forms) | `(n as u32).to_be_bytes()`, `u32::from_be_bytes([a, b, c, d])` | fixed in d4cd7ebe (G96) |
 | P47 (G97) | std | slice `binary_search_by` (and `_by_key`) | `v.binary_search_by(\|x\| x.cmp(&k))` | fixed in d4cd7ebe (G97) |
-| P48 (G141) | std | `std::time::Duration` as plain arithmetic (no Instant; rsc-coverage row 36 has Instant + Duration "by design for now"): ZERO, from_millis/secs/nanos, as_*, `+`/`+=`/`-`, Ord, Debug with width and precision | `Duration::from_millis(1500) + Duration::from_secs(2)` | fixed by f9915bc1 (G141): event_sim's wa copy uses std's Duration, output as the oracle's; `as_nanos`/`as_millis` wait on u128 (P49) |
-| P49 (G142) | sema/codegen + std | `u128` (rsc-coverage's i128 row): E0412 "cannot find type `u128`" | `let a: u128 = x as u128 * y as u128;` | **by design** (128-bit, out of scope; decided 2026-12-01): G142 excluded; event_sim stays rejected, its wa copy kept |
+| P48 (G141) | std | `std::time::Duration` as plain arithmetic (no Instant; tinyrust-coverage row 36 has Instant + Duration "by design for now"): ZERO, from_millis/secs/nanos, as_*, `+`/`+=`/`-`, Ord, Debug with width and precision | `Duration::from_millis(1500) + Duration::from_secs(2)` | fixed by f9915bc1 (G141): event_sim's wa copy uses std's Duration, output as the oracle's; `as_nanos`/`as_millis` wait on u128 (P49) |
+| P49 (G142) | sema/codegen + std | `u128` (tinyrust-coverage's i128 row): E0412 "cannot find type `u128`" | `let a: u128 = x as u128 * y as u128;` | **by design** (128-bit, out of scope; decided 2026-12-01): G142 excluded; event_sim stays rejected, its wa copy kept |
 | P50 (G138) | std | Iterator `scan` (A's adapters) | `[3, 4].iter().scan(0, \|t, &x\| { *t += x; Some(*t) })` | fixed by f6ae0086 (G192): the repro matches the oracle; event_sim's wa copy uses scan again |
 | P51 (G143) | std | unsigned `div_ceil` | `7usize.div_ceil(2)` | fixed by 0e5b5990 (G143): the repro matches the oracle |
-| P52 (G144) | std | `std::borrow::Cow` (rsc-coverage row "cow") | `fn f(s: &str) -> Cow<'_, str>` | fixed by f22f947e (G144): hexdump passes as written |
+| P52 (G144) | std | `std::borrow::Cow` (tinyrust-coverage row "cow") | `fn f(s: &str) -> Cow<'_, str>` | fixed by f22f947e (G144): hexdump passes as written |
 | P53 (G145) | std | `Read::read_exact` on `&[u8]` and `BufReader` (`read` works) | `(&b"abc"[..]).read_exact(&mut [0u8; 4])` | fixed by 0e5b5990 (G145): the repro matches the oracle |
 | P54 (G146) | sema | a byte-string literal as a pattern: E0308 "expected `[u8; 4]`, found `&[u8; 4]`" (array patterns work) | `match &m { b"\x7fELF" => .., _ => .. }` | fixed (G146); first seen passing at f22f947e, in hexdump as written |
 | **P55** (G147) | std/fmt | **wrong output**: `Formatter::pad` from a user `Debug` impl prints the str as Debug (quoted) and ignores width and precision; Display is right | `impl Debug for D { fn fmt(&self, f) -> fmt::Result { f.pad("abcdef") } }`, `{:>8.2?}` | fixed in 7c66c568 (G147); the repro matches the oracle at 630d2355 |

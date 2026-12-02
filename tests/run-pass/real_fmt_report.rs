@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_fmt_report: a copy of rsc/tests/ports/fmt_report.rs (worker P's ports; keep the two in step).
+// real_fmt_report: a copy of tests/ports/fmt_report.rs (worker P's ports; keep the two in step).
 // fmt_report: a sales report generator that leans on format! the way real
 // report code does: width, fill and alignment from arguments ({:^w$},
 // {:*<10}), precision ({:.2}, {:.*}), signs ({:+}), zero padding ({:08.3}),

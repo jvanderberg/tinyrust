@@ -1,6 +1,6 @@
 //@ milestone: M6
 //@ std-lite: oracle-only
-// G141: std::time::Duration as event_sim (rsc/tests/ports) uses it, and
+// G141: std::time::Duration as event_sim (tests/ports) uses it, and
 // core 1.97's Debug under width, precision, fill, sign and rounding.
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;

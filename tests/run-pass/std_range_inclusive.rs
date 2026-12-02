@@ -1,8 +1,8 @@
 //@ milestone: M6
 //@ std-lite: oracle-only
-// RangeInclusive with core 1.97's `exhausted`: built by `new` (rsc's
+// RangeInclusive with core 1.97's `exhausted`: built by `new` (tinyrust's
 // `a..=b` hook is S's), drained from both ends, nth past the end,
-// contains and Debug once exhausted. Expected to fail until rsc maps
+// contains and Debug once exhausted. Expected to fail until tinyrust maps
 // `std::ops::RangeInclusive` to std-lite's (iter.rs); through
 // `std::iter::RangeInclusive` it prints the oracle's output.
 use std::ops::RangeInclusive;

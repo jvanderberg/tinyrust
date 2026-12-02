@@ -4,7 +4,7 @@
   fmt_matrix.rs / fmt_matrix.c   every (type, value, spec) below, formatted
   casts.rs / casts.c             float-to-int `as` for every value and type
 
-Each .c calls the runtime the way rsc's generated code will: a static
+Each .c calls the runtime the way tinyrust's generated code will: a static
 rs_spec per format spec, rs_write for the literal pieces. Run it after
 changing the tables, then tests/gen-expected.sh.
 """

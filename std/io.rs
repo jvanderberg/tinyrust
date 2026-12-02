@@ -1,4 +1,4 @@
-//! `std::io` (docs/rsc-m6-plan.md 3.5.4): Error and ErrorKind, Read,
+//! `std::io` (docs/m6-plan.md 3.5.4): Error and ErrorKind, Read,
 //! BufRead and Write, stdin/stdout/stderr over librsrt (3.5.1), BufReader,
 //! BufWriter, Lines, and FmtAdapter, the sink of `write!` into an
 //! io::Write (3.5.3). Errors print what rustc's print: an OS error's text

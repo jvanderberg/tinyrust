@@ -1,5 +1,5 @@
 //@ milestone: M6
-// G122 (fuzz found/rsc-crash-dyn-infer-var, min.rs): unsizing a generic
+// G122 (fuzz found/tinyrust-crash-dyn-infer-var, min.rs): unsizing a generic
 // ADT whose argument is still an inference variable (`Wr { v: 3i32 }`)
 // to a dyn panicked in dyn_coerce.
 trait Sh {

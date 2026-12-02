@@ -780,7 +780,7 @@ pub enum Delim {
 }
 
 /// `path!(tokens)`. The tokens are kept for every macro (without the outer
-/// delimiters); the built-ins `rsc` implements also get `args`.
+/// delimiters); the built-ins `tinyrust` implements also get `args`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MacCall {
     pub path: PathId,
@@ -1136,7 +1136,7 @@ impl Ast {
     }
 }
 
-// One `Store` impl per vector (written out: no macro_rules in rsc, plan 6.2).
+// One `Store` impl per vector (written out: no macro_rules in tinyrust, plan 6.2).
 
 impl Store<Expr> for Ast {
     fn vec(&self) -> &Vec<Expr> {

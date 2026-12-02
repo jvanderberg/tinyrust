@@ -1,4 +1,4 @@
-//! Machine code. Owner: the backend workstream (rsc/README.md).
+//! Machine code. Owner: the backend workstream (README.md).
 //!
 //! Three layers, each usable on its own:
 //!
@@ -147,7 +147,7 @@ mod tests;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Sym(pub u32);
 
-/// The relocation types `rsc` emits: only those the patched tcc linker
+/// The relocation types `tinyrust` emits: only those the patched tcc linker
 /// handles (`tcc/patches/0008-*`). All are REL: the addend is in place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]

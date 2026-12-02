@@ -1,6 +1,6 @@
 //@ milestone: M6
 //@ std-lite: oracle-only
-// G52: Option<&T>::cloned (Option<&mut T>'s waits on rsc's E0592 for
+// G52: Option<&T>::cloned (Option<&mut T>'s waits on tinyrust's E0592 for
 // inherent impls on Option<&T> and Option<&mut T>).
 fn main() {
     let names = vec![String::from("ann"), String::from("bo")];

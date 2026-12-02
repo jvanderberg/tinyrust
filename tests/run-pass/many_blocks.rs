@@ -1,6 +1,6 @@
 //@ milestone: M2
 // One fn of many blocks, and many overflow checks on one long line.
-// Fuzz seed 5933826996 (gen.py 77ed908, --m5) took rsc 69 s: the LIR's
+// Fuzz seed 5933826996 (gen.py 77ed908, --m5) took tinyrust 69 s: the LIR's
 // liveness (a bitset per block) and isel's search for an overflow
 // check's shared cold block were quadratic in a fn's blocks. The text
 // bounds (about 1.6x and 1.4x the text at the fix, 39208 and 94076

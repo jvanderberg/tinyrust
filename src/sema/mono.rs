@@ -1,4 +1,4 @@
-//! Instances of generic functions (docs/rsc-m5-sema.md, "Generics").
+//! Instances of generic functions (docs/m5-sema.md, "Generics").
 //!
 //! A generic fn's body is checked, built and borrow-checked once, on its
 //! generic IR, which then waits in the generic store. Every use of the fn

@@ -1,10 +1,10 @@
 //! `std::ptr`: `null`, `null_mut`, and the raw pointers' methods
-//! (`PtrExt`, in the prelude: rsc's raw pointers have none of their own).
+//! (`PtrExt`, in the prelude: tinyrust's raw pointers have none of their own).
 
 use super::intrinsics::{ptr_add, ptr_read};
 use super::slice::addr;
 
-/// A zero address, read as a pointer. G46: rsc rejects `0 as *const T`
+/// A zero address, read as a pointer. G46: tinyrust rejects `0 as *const T`
 /// (E0606), which rustc accepts:
 /// `fn main() { let c = 0 as *const u8; }`
 pub fn null<T>() -> *const T {

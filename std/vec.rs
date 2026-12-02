@@ -458,7 +458,7 @@ impl<T: PartialEq> Vec<T> {
 }
 
 impl<T: Copy> Vec<T> {
-    /// (std's bound is Clone; rsc has Copy first.)
+    /// (std's bound is Clone; tinyrust has Copy first.)
     pub fn extend_from_slice(&mut self, other: &[T]) {
         let n = other.len();
         self.reserve(n);
@@ -725,7 +725,7 @@ impl<'a, T> Drain<'a, T> {
 /// Drain's; on drop, the rest of them dropped, then `replace_with` filled
 /// in, by alloc's steps (the gap, then its size_hint's lower bound, then
 /// the rest collected), so the capacities are alloc's.
-/// (By T and I: rsc doesn't take a field's `I::Item` yet.)
+/// (By T and I: tinyrust doesn't take a field's `I::Item` yet.)
 pub struct Splice<'a, T, I: Iterator<Item = T>> {
     drain: Drain<'a, T>,
     replace_with: I,

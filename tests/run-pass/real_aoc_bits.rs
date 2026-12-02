@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_aoc_bits: a copy of rsc/tests/ports/aoc_bits.rs (worker P's ports; keep the two in step).
+// real_aoc_bits: a copy of tests/ports/aoc_bits.rs (worker P's ports; keep the two in step).
 // aoc_bits: bit-twiddling puzzles. The "binary diagnostic" (gamma/epsilon,
 // then filter by the most common bit), a bitmask memory emulator with
 // floating bits, subset enumeration over a u16 mask, Gray codes, a 64-cell

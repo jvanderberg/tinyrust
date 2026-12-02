@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_aoc_cards: a copy of rsc/tests/ports/aoc_cards.rs (worker P's ports; keep the two in step).
+// real_aoc_cards: a copy of tests/ports/aoc_cards.rs (worker P's ports; keep the two in step).
 // aoc_cards: an Advent-of-Code-style "camel cards" puzzle. Parse lines
 // ("32T3K 765") into structs, classify each hand by counting cards in a
 // HashMap, sort by (kind, cards) through derived Ord on enums and tuples,

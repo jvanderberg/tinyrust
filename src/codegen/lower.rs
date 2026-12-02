@@ -2984,7 +2984,7 @@ pub struct CgOpts {
     /// a global symbol, and it defines the build id symbol
     /// ([`STD_ID_SYMBOL`](crate::meta::STD_ID_SYMBOL)), which an object
     /// that calls a `Foreign` fn refers to, so that a libstd.a from
-    /// another rsc build fails the link (docs/rsc-m5-rmeta.md section 4).
+    /// another tinyrust build fails the link (docs/m5-rmeta.md section 4).
     /// Not on the board (no library builds there yet).
     pub lib: bool,
 }

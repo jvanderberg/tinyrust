@@ -1,6 +1,6 @@
 //@ milestone: M6
 // String::from_utf8_lossy: one U+FFFD per maximal invalid subpart, as
-// rustc's (rsc's returns a String; rustc's Cow prints the same).
+// rustc's (tinyrust's returns a String; rustc's Cow prints the same).
 fn show(b: &[u8]) {
     let s = String::from_utf8_lossy(b);
     println!("{:?} {}", s, s.len());

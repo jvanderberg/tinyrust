@@ -1,6 +1,6 @@
 //@ milestone: M5
 // A guard is lowered once, not once per literal case of the arms after it
-// (fuzz rsc-bloat-match-guard-dup): the rows from the first that doesn't
+// (fuzz tinyrust-bloat-match-guard-dup): the rows from the first that doesn't
 // test the switch's place are compiled where the earlier ones fail. Which
 // arm runs, and whether a guard runs, must not change.
 fn g(a: [u64; 4], n: &mut u32) -> bool { *n += 1; a > [9, 9, 9, 9] }

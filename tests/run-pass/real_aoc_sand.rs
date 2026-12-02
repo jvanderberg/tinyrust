@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_aoc_sand: a copy of rsc/tests/ports/aoc_sand.rs (worker P's ports; keep the two in step).
+// real_aoc_sand: a copy of tests/ports/aoc_sand.rs (worker P's ports; keep the two in step).
 // aoc_sand: an Advent-of-Code-style simulation. Rock paths ("498,4 ->
 // 498,6 -> 496,6") are parsed with iterator chains and windows over the
 // points, drawn into a HashSet; sand falls from (500, 0) until it pours

@@ -1,6 +1,6 @@
 //@ milestone: M6
 //@ expect: accept
-// Closure probe 7 (docs/rsc-m6-closures-borrowck.md 1.1): moving `x.a` into a closure leaves `x.b` usable.
+// Closure probe 7 (docs/m6-closures-borrowck.md 1.1): moving `x.a` into a closure leaves `x.b` usable.
 
 #[allow(dead_code)]
 struct S { a: String, b: String, n: i32 }

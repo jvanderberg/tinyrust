@@ -28,9 +28,9 @@
 //! of semantic analysis's inference variables (bit 31), or to an entry
 //! after it, is dead: written as such, and an error if a blob uses it.
 //!
-//! The header (docs/rsc-m5-rmeta.md section 3): [`FORMAT`], bumped with
+//! The header (docs/m5-rmeta.md section 3): [`FORMAT`], bumped with
 //! any change to how a section, record or blob is encoded; flags
-//! ([`STD`]); and the [`BUILD_ID`](super::BUILD_ID) of the rsc that wrote
+//! ([`STD`]); and the [`BUILD_ID`](super::BUILD_ID) of the tinyrust that wrote
 //! it. [`Rmeta::open`] rejects another format; the build id is the
 //! caller's to compare ([`Rmeta::build`]).
 //!
@@ -139,7 +139,7 @@ pub struct RmetaWriter {
 }
 
 impl RmetaWriter {
-    /// A writer of a file with `flags` ([`STD`]), stamped with this rsc's
+    /// A writer of a file with `flags` ([`STD`]), stamped with this tinyrust's
     /// build id.
     pub fn new(flags: u32) -> RmetaWriter {
         let mut out = MAGIC.to_vec();
@@ -771,7 +771,7 @@ impl<P: Pread> Rmeta<P> {
         self.flags
     }
 
-    /// The build id of the rsc that wrote it.
+    /// The build id of the tinyrust that wrote it.
     pub fn build(&self) -> u64 {
         self.build
     }

@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_grep_lite: a copy of rsc/tests/ports/grep_lite.rs (worker P's ports; keep the two in step).
+// real_grep_lite: a copy of tests/ports/grep_lite.rs (worker P's ports; keep the two in step).
 // grep_lite: search stdin (or files) for a pattern with a tiny regex engine
 // (literal chars, '.', '*', '^', '$', character classes [a-z] and [^...]),
 // with -i, -v, -n, -c and -o, the way `grep` takes them.

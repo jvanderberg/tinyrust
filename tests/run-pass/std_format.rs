@@ -3,7 +3,7 @@
 // sign, `#`, `0`, the radixes, `{:?}` of derived types), positional
 // arguments, nested format!, an empty one, and the String moved, pushed to
 // and dropped. (std-lite's `format!` under rustc: core's formatting into
-// std-lite's String; rsc's: the runtime's String sink.)
+// std-lite's String; tinyrust's: the runtime's String sink.)
 #[derive(Debug)]
 struct Pt {
     x: i32,

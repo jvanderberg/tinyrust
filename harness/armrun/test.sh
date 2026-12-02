@@ -5,7 +5,7 @@
 # (built from armrun.c as native.sh builds it); its stdout and exit status
 # must be tests/NAME.stdout and tests/NAME.status. --bless writes them
 # from a run (check them against the host first). The threads tests are
-# G240's: rsc can't compile std::thread yet, so they aren't run-pass tests.
+# G240's: tinyrust can't compile std::thread yet, so they aren't run-pass tests.
 # A test with a NAME.tty file runs on a pty, by tests/onpty.py (the file's
 # words are its arguments): the terminal tests.
 set -u

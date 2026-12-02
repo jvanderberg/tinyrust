@@ -3,7 +3,7 @@
 //! `Arc` and `Weak` (rc.rs's RcBox with atomic counts; a sized T), and
 //! `Mutex` (std's futex mutex: 0 unlocked, 1 locked, 2 contended) with
 //! its guard and LockResult, `Condvar` (a futex sequence number) and
-//! `mpsc` (a Mutex'd queue and two Condvars). No unwinding in rsc, so a lock is never
+//! `mpsc` (a Mutex'd queue and two Condvars). No unwinding in tinyrust, so a lock is never
 //! poisoned (a panicking thread ends the process).
 
 use super::boxed::Box;

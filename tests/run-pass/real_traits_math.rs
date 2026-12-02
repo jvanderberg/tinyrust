@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_traits_math: a copy of rsc/tests/ports/traits_math.rs (worker P's ports; keep the two in step).
+// real_traits_math: a copy of tests/ports/traits_math.rs (worker P's ports; keep the two in step).
 // traits_math: traits and generics the way a numeric library uses them.
 // A Rational type with the operator traits, Ord, Display, FromStr, Sum and
 // Product; a Num trait with associated consts implemented for i64, f64

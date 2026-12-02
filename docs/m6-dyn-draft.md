@@ -1,7 +1,7 @@
-# rsc M6: contract 3.4 `dyn Trait` (frozen 2026-11-29)
+# tinyrust M6: contract 3.4 `dyn Trait` (frozen 2026-11-29)
 
 Plan section 3.4, frozen. S drafted it (25480c6); the coordinator reviewed
-it and C checked the codegen side. It takes C's docs/rsc-m6-dyn-codegen.md
+it and C checked the codegen side. It takes C's docs/m6-dyn-codegen.md
 section 2 as given (the IR shapes C asked for) and adds the sema, mono and
 borrowck sides. Changes at the freeze, beyond S's draft:
 
@@ -28,7 +28,7 @@ borrowck sides. Changes at the freeze, beyond S's draft:
   associated type `Item` in `Iterator` must be specified"). A `= Self`
   default parameter is E0393 when not written, as rustc does.
 - `dyn A + B`, a second non-auto trait: E0225. `+ Send`, `+ Sync`, `+
-  Unpin` and `+ 'a` are accepted and dropped: rsc has no auto traits, and
+  Unpin` and `+ 'a` are accepted and dropped: tinyrust has no auto traits, and
   borrowck takes the object lifetime from 3.4.8.
 - `dyn Trait` is unsized, like `str` and `[T]`: codegen's
   `Class::Unsized`. A local, a field, an argument or a return of type
@@ -39,7 +39,7 @@ borrowck sides. Changes at the freeze, beyond S's draft:
   `impl Trait for dyn Other` is supported (amended 2026-11-30, G133): for
   a dyn self type, selection and mono consult the impls as well as the
   vtable, and an impl whose self type is exactly that dyn wins over a
-  blanket impl over a bare parameter (rsc doesn't track `Sized`, so a lone
+  blanket impl over a bare parameter (tinyrust doesn't track `Sized`, so a lone
   blanket accepted for a dyn is a missed error). Inherent `impl dyn Other
   { .. }` stays "unsupported".
 - Printing is `dyn Tr`, without the arguments (amended at S's 3.4 trim,
@@ -49,7 +49,7 @@ borrowck sides. Changes at the freeze, beyond S's draft:
 ## 3.4.2 Object safety (E0038)
 
 A trait can be a `dyn` only when all of these hold, rustc's rules
-restricted to what rsc has:
+restricted to what tinyrust has:
 - no supertrait is `Sized` (an explicit `trait T: Sized`). Not checked
   in M6 (amended at S's 3.4 trim, 2026-11-29): a missed error, listed in
   the README;
@@ -63,7 +63,7 @@ restricted to what rsc has:
 Otherwise it's E0038, "the trait `Tr` cannot be made into an object",
 reported where the `dyn` type is written. A by-value `self` method is
 allowed in the trait, as in rustc. Calling it on a `dyn` is E0161 in
-rustc; rsc says "unsupported" for it in M6 (3.4.6). A `self: Box<Self>`
+rustc; tinyrust says "unsupported" for it in M6 (3.4.6). A `self: Box<Self>`
 method is a virtual call (G139, 2026-11-30).
 
 ## 3.4.3 The vtable and its method order
@@ -111,7 +111,7 @@ method is a virtual call (G139, 2026-11-30).
 - `Box<T>` to `Box<dyn>` takes the Box's `ptr` field out (the Box is moved
   and not dropped), then builds `Box { ptr: FatPtr(*mut dyn Tr)[p, vt] }`.
   Std's Box needs no change: the struct is generic over `T: ?Sized`
-  already, and rsc doesn't track sizedness.
+  already, and tinyrust doesn't track sizedness.
 - `CastKind::Unsize` keeps its meaning (array to slice), as C asked.
 
 ## 3.4.5 Vtables (made where unsized)

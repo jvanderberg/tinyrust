@@ -1,4 +1,4 @@
-//! `std::env` (docs/rsc-m6-plan.md 3.5.4): the program's arguments, from
+//! `std::env` (docs/m6-plan.md 3.5.4): the program's arguments, from
 //! librsrt's argv (3.5.1); G110's `var` and `var_os`, by rs_getenv;
 //! G167's `set_var` and `remove_var`, by rs_setenv and rs_unsetenv.
 

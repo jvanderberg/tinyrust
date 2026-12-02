@@ -1,4 +1,4 @@
-# rsc M6: codegen as its own phase (item C-P1)
+# tinyrust M6: codegen as its own phase (item C-P1)
 
 C, 2026-11-30, at rsc6/codegen b229774d: T1-free, C5, lazy impls and lazy
 scopes in; 64 KiB stack. The question was whether codegen should run as a
@@ -7,7 +7,7 @@ the example) fit the user's 2.5 MB ceiling. Short answer:
 
 - **many_blocks doesn't peak in codegen.** It peaks in the IR builder, with
   one 2,000-block fn. No phase split helps it (section 3).
-- **The largest lever isn't in rsc.** It's the kernel's block growth. With
+- **The largest lever isn't in tinyrust.** It's the kernel's block growth. With
   `kernel-growth/grow-eighth.patch` (which I measured, not flashed), 22 of
   the 24 programs over the ceiling fit (section 1).
 - **Codegen as its own phase, in the same process, is worth doing** after
@@ -18,7 +18,7 @@ the example) fit the user's 2.5 MB ceiling. Short answer:
 
 All figures are from `harness/memcheck.sh` (armrun -atrans: the board
 kernel's ATRANS block, emulated) and, for where the heap goes, the heapsnap
-interposer on rsc-host (host sizes, 64-bit). The board's heap peaks are
+interposer on tinyrust-host (host sizes, 64-bit). The board's heap peaks are
 within a few percent of the host's live peaks on these programs.
 
 ## 1. Where the 24 over-budget programs' memory goes

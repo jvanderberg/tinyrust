@@ -1,5 +1,5 @@
 //! Crate metadata and the IR store's blobs (docs/rust-compiler-plan.md
-//! 4.1, 4.2; docs/rsc-m5-sema.md section 3). Owner: workstream F.
+//! 4.1, 4.2; docs/m5-sema.md section 3). Owner: workstream F.
 //!
 //! - [`body`]: one IR [`Body`](crate::ir::Body) as a compact blob
 //!   ([`encode_body`], [`decode_body`]): LEB128 varints, locals and blocks
@@ -53,7 +53,7 @@ pub enum Error {
     NotRmeta,
     /// an .rmeta of another format version ([`rmeta::FORMAT`])
     Format,
-    /// not std, or a std from another rsc build ([`BUILD_ID`])
+    /// not std, or a std from another tinyrust build ([`BUILD_ID`])
     Stale,
 }
 
@@ -65,7 +65,7 @@ impl Error {
             Error::Corrupt => "meta: corrupt",
             Error::NotRmeta => "meta: not an rmeta file",
             Error::Format => "meta: another format version: rebuild it",
-            Error::Stale => "meta: not this rsc's std: rebuild std",
+            Error::Stale => "meta: not this tinyrust's std: rebuild std",
         }
     }
 }

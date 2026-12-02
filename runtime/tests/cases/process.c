@@ -1,4 +1,4 @@
-/* process.rs, with the entry wrapper rsc emits for `fn main() -> Result`. */
+/* process.rs, with the entry wrapper tinyrust emits for `fn main() -> Result`. */
 #include <string.h>
 #include "rsrt.h"
 #define W(s) rs_write(&rs_stdout, s, sizeof s - 1)

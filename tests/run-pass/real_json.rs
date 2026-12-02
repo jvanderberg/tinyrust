@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_json: a copy of rsc/tests/ports/json.rs (worker P's ports; keep the two in step).
+// real_json: a copy of tests/ports/json.rs (worker P's ports; keep the two in step).
 // json: a JSON tokenizer and parser over &str with a Peekable<CharIndices>,
 // string escapes including \u, a Value enum with Index by key and by
 // position, a compact and a pretty printer, and path queries like

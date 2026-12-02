@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""gaps.py [PROBES [NAME]]: group every rsc error in results.tsv (NAME.tsv) into gaps, ranked.
+"""gaps.py [PROBES [NAME]]: group every tinyrust error in results.tsv (NAME.tsv) into gaps, ranked.
 
 Each error becomes a gap key: a missing method `T::name` (with T folded:
 &str, String and str are `str`; the slice, array and Vec iterators are
-`Iterator`), a std path rsc doesn't have (the source text at the error),
+`Iterator`), a std path tinyrust doesn't have (the source text at the error),
 or the message itself. A gap's weight is the sum, over the probes it
 appears in (once per probe), of 8 / 4 / 2 / 1 for rank 1 / 2 / 3 / 4: how
-much common code it blocks. The ranked list in docs/rsc-coverage.md is
+much common code it blocks. The ranked list in docs/coverage.md is
 made from this by hand (merging related keys, adding effort).
 """
 import os

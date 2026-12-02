@@ -1,6 +1,6 @@
 //@ milestone: M6
 //@ expect: E0382
-// Closure probe 8 (docs/rsc-m6-closures-borrowck.md 1.1): moving `x.a` into a closure, then borrowing `x.a`.
+// Closure probe 8 (docs/m6-closures-borrowck.md 1.1): moving `x.a` into a closure, then borrowing `x.a`.
 
 #[allow(dead_code)]
 struct S { a: String, b: String, n: i32 }

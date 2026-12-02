@@ -1,7 +1,7 @@
 # Known borrowck-corpus bugs
 
 Bugs the borrowck corpus shows, mostly from the `rustc_*` programs (imported
-from rustc's UI tests by `harness/import-rustc-tests.py`). A test rsc gets
+from rustc's UI tests by `harness/import-rustc-tests.py`). A test tinyrust gets
 wrong carries `//@ known: OWNER: REASON`: `harness/run.sh borrowck` prints it
 as `KNOWN` and doesn't fail on it; once it passes it prints `FIXED` and
 fails, so the line gets removed (and the entry here). Line numbers are those
@@ -14,7 +14,7 @@ for those not imported.
 
 `rustc_pattern_move_ref_patterns_move_ref_patterns_default_binding_modes`
 and `_fixable` (E0507): `let (a, mut b) = &p;`, where `mut` resets the
-binding mode to by-value, so `b` moves out of `*&p`; rsc binds it by
+binding mode to by-value, so `b` moves out of `*&p`; tinyrust binds it by
 reference. `rustc_borrowck_fn_item_check_trait_ref` (E0716):
 `(&String::new()).assert_static()` selects `impl<T> AnyStatic<&'static T>
 for T`, whose region requirement (`T`'s borrow is `'static`) never reaches
@@ -59,7 +59,7 @@ built or checked. (Its String deref, the earlier reason, is fixed.)
 
 `rustc_nll_issue_54943` (rustc rejects): `return; let x = foo::<&'a
 u32>();` with `fn foo<T: 'static>()`. rustc builds MIR for unreachable
-code and borrowck checks it; rsc's builder lowers nothing after a
+code and borrowck checks it; tinyrust's builder lowers nothing after a
 `return`, so the call (and its AscribeCall, which catches the same call
 when reachable) never reaches borrowck.
 
@@ -70,7 +70,7 @@ mut _tail) = **v;` with `v: &mut Wrap<_>` and `Wrap: DerefMut`. The
 scrutinee's overloaded deref is `Deref::deref` (`_2 = &(*_1); _3 =
 deref(move _2)`), then `&mut (*_3).0`; rustc picks `deref_mut` because
 the bindings borrow the place mutably. The same holds for `&mut **v` in
-rustc's own cases (fine in rsc); only the pattern's `ref mut` misses it.
+rustc's own cases (fine in tinyrust); only the pattern's `ref mut` misses it.
 
 `rustc_borrowck_suggestions_overloaded_index_without_indexmut` (an extra
 E0515 at line 11, beside rustc's E0596): `const { &String::new() }`, an
@@ -116,7 +116,7 @@ impl's `&'static ()`. The annotation's lifetimes don't reach borrowck.
 ### Raw-pointer `==` (S)
 
 `rustc_nll_type_check_pointer_comparisons` (rustc rejects): `x == y` on
-`*mut &'a i32` and `*mut &'b i32` needs one type, so `'a == 'b`. rsc
+`*mut &'a i32` and `*mut &'b i32` needs one type, so `'a == 'b`. tinyrust
 lowers it to a call of the synthesized `rs.eq.N(&Self, &Self)`, whose
 SigRegions (`fresh_regions`) give the two arguments' inner lifetimes
 fresh and unrelated; rustc's `eq(&self, other: &Self)` shares Self's. With
@@ -166,7 +166,7 @@ written type argument behind a reference (`&drop::<&'a i32>`,
 `_promoted_annotation`).
 
 `rustc_nll_do_not_ignore_lifetime_bounds_in_copy`, `_proj`: `impl Copy
-for Foo<'static>` makes only `Foo<'static>` Copy. rsc takes every
+for Foo<'static>` makes only `Foo<'static>` Copy. tinyrust takes every
 `Foo<'a>` as Copy, so a second use of a moved `Foo<'a>` is accepted
 (rustc: E0597, from the `'static` the copy needs).
 
@@ -208,7 +208,7 @@ From the 3.4 dyn import (batch 8), each with a known line:
   fixes `rustc_borrowck_clone_on_ref`, with 0 false rejects, at +1368 B
   board text: deferred, since misses rank below text. Misses only.
 - Format arguments (G194): rustc's `format_args!` borrows every argument
-  until its call; rsc's write_fmt reads each argument's place when its
+  until its call; tinyrust's write_fmt reads each argument's place when its
   piece is formatted and then FakeReads them all, so a loan an argument
   holds stays live to the end. A non-scalar is formatted through a shared
   borrow (E0502, as rustc), but a scalar by value: a read, so E0503 where
@@ -234,13 +234,13 @@ From the 3.4 dyn import (batch 8), each with a known line:
   Otherwise it says E0597: a closure assigned out of a block, pushed into
   an outer Vec, unsized into a `Box<dyn>` stored or passed (the cast, or
   the `let` annotation, is blamed), or returned as `impl Fn` (the opaque
-  type). rsc says E0373 for every capture loan.
+  type). tinyrust says E0373 for every capture loan.
   - The cheap proxy, E0373 only when the loan reaches the return value
     or a universal region (`to_ret || univ`), nets zero on the corpus.
     It fixes `rustc_nll_closure_borrow_spans` and
     `err_for_closure_captures_item`. It breaks
     `rustc_unboxed_closures_unboxed_closure_region` and
-    `..._diagnostics_borrowck_borrowck_3` (block values, which rsc's IR
+    `..._diagnostics_borrowck_borrowck_3` (block values, which tinyrust's IR
     builds into the user local like an assignment). It still misses
     `rustc_unboxed_closures_unboxed_closures_failed_recursive_fn_1`'s
     annotated `'static`.
@@ -248,7 +248,7 @@ From the 3.4 dyn import (batch 8), each with a known line:
     `rustc_unboxed_closures_unboxed_closures_failed_recursive_fn_1` and
     `rustc_closures_2229_closure_analysis_diagnostics_borrowck_borrowck_4`
     (an `impl FnMut` return) are known lines.
-- Opaque returns: rsc gives `impl Tr` its hidden type, so a local
+- Opaque returns: tinyrust gives `impl Tr` its hidden type, so a local
   borrowed into one is E0515 here, as a returned reference. rustc blames
   the opaque type and says E0597
   (`rustc_regions_do_not_suggest_adding_bound_to_opaque_type`, known).
@@ -260,7 +260,7 @@ From the 3.4 dyn import (batch 8), each with a known line:
   `HashMap<u32, &'static i32>` is E0597 there and accepted here
   (`rustc_borrowck_return_local_binding_from_desugaring`, E0515, through
   `entry(key).or_insert(..).push(x)`). Computing it from std's fields
-  would make rsc's `Vec<T>` and `HashMap<K, V>` (raw pointers inside)
+  would make tinyrust's `Vec<T>` and `HashMap<K, V>` (raw pointers inside)
   invariant where rustc's are covariant: false rejects. A miss only.
 
 - Casts of fn items and fn pointers (`rustc_nll_mir_check_cast_reify`,
@@ -272,10 +272,10 @@ From the 3.4 dyn import (batch 8), each with a known line:
   as free would be a false reject (one slot for every call through the
   pointer), so they stay misses.
 - `rustc_lifetimes_lifetime_errors_ex1_return_one_existing_name_if_else_using_impl`
-  (known): rsc E0621, rustc the general error. rustc gives no E0621 in a
+  (known): tinyrust E0621, rustc the general error. rustc gives no E0621 in a
   method of a trait impl; `FnDef` doesn't say a fn is one (not wanted for
   now: a wrong code only).
-- Closures (docs/rsc-m6-closures-borrowck.md 3), by decision misses:
+- Closures (docs/m6-closures-borrowck.md 3), by decision misses:
   - closure region requirements are accepted in the closure's body, not
     propagated to the creator, but for the environment reference: its
     lifetime is the call's own, so its outliving another universal region
@@ -334,7 +334,7 @@ From the 3.4 dyn import (batch 8), each with a known line:
   fn(&()) = |_: &'a ()| {}`): a fn pointer's lifetimes (no slots), as the
   casts above.
 - `rustc_nll_match_on_borrowed` (known): `let n: Never; match n {}` is
-  E0381 in rustc, which reads the scrutinee of a match with no arms. rsc
+  E0381 in rustc, which reads the scrutinee of a match with no arms. tinyrust
   skips every `FakeRead`, as rustc does for a scrutinee with arms
   (`match s { _ => {} }` after a move is fine). About 30 B (a FakeRead
   before `unreachable`); a miss, left for board text.

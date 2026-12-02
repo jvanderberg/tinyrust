@@ -3,7 +3,7 @@
 // fmt::Write: String's write_str and write_char (UTF-8), through a generic
 // `W: Write`, a user impl with write_char's default (each char's UTF-8
 // through write_str), and write!/writeln! into the same String beside the
-// calls. (Oracle-only: std/fmt.rs is rsc-only, the host's fmt is core's,
+// calls. (Oracle-only: std/fmt.rs is tinyrust-only, the host's fmt is core's,
 // and a user impl's `Ok(())` would be std-lite's Result there.)
 use std::fmt::{self, Write};
 

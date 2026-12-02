@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_linked_list: a copy of rsc/tests/ports/linked_list.rs (worker P's ports; keep the two in step).
+// real_linked_list: a copy of tests/ports/linked_list.rs (worker P's ports; keep the two in step).
 // linked_list: a singly linked stack with Box, the classic "too many
 // lists" shape: push/pop/peek, iter/iter_mut/into_iter, reverse in place,
 // Display, Drop without recursion, and a generic sorted insert.

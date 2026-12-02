@@ -18,11 +18,11 @@
 # the heads are retried in two halves, and those halves again, so the
 # culprit is found and the rest land. The results go to ~/.cache/rsc-queue/log (one
 # line per head) and status.md (the latest round, with the gate's lines).
-# When the round changes rsc/runtime/*.c, the board's librsrt.a is rebuilt
+# When the round changes runtime/*.c, the board's librsrt.a is rebuilt
 # in the container first (runtime/build.sh gcc), as pack-board needs.
 set -uo pipefail
-Q=${RSC_QUEUE:-$HOME/.cache/rsc-queue}
-PLAN=${RSC_PLAN:-main}
+Q=${TINYRUST_QUEUE:-$HOME/.cache/rsc-queue}
+PLAN=${TINYRUST_PLAN:-main}
 H=$(cd "$(dirname "$0")" && pwd)
 REPO=$(git -C "$H" rev-parse --show-toplevel)
 WT=$Q/wt
@@ -97,7 +97,7 @@ head=$(git rev-parse HEAD)
 # the worktree has none or a runtime source is newer, as pack-board checks
 R=$WT/runtime
 if [ ! -f "$R/librsrt.a" ] || [ -n "$(find "$R" -maxdepth 1 \( -name '*.c' -o -name '*.h' -o -name build.sh \) -newer "$R/librsrt.a")" ]; then
-	(timeout 900 docker run --rm -v "$WT:/native/rsc" -v "${WORK_VOLUME:-rp2350-native-work}:/work" rp2350-native-tcc sh /native/rsc/runtime/build.sh gcc) > "$Q/runtime.log" 2>&1 || echo "mq.sh: the librsrt.a rebuild failed (runtime.log)" >&2
+	(timeout 900 docker run --rm -v "$WT:/native/tinyrust" -v "${WORK_VOLUME:-rp2350-native-work}:/work" rp2350-native-tcc sh /native/tinyrust/runtime/build.sh gcc) > "$Q/runtime.log" 2>&1 || echo "mq.sh: the librsrt.a rebuild failed (runtime.log)" >&2
 fi
 
 "$WT/harness/gate.sh" full > "$Q/gate.txt" 2>&1

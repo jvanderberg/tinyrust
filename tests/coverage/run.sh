@@ -1,49 +1,49 @@
 #!/usr/bin/env bash
-# run.sh: the coverage audit's runner (docs/rsc-coverage.md).
+# run.sh: the coverage audit's runner (docs/coverage.md).
 #
-#   rsc/tests/coverage/run.sh [--only AREA|AREA/NAME ...] [--no-save]
+#   tests/coverage/run.sh [--only AREA|AREA/NAME ...] [--no-save]
 #
-# Each probe is rsc/tests/coverage/AREA/NAME.rs with a "//@ rank:" line
+# Each probe is tests/coverage/AREA/NAME.rs with a "//@ rank:" line
 # (other .rs files are helpers, such as a `mod foo;` file). For each one:
-#   1. the oracle: host rustc, as rsc/harness/run.sh builds it
+#   1. the oracle: host rustc, as harness/run.sh builds it
 #      (armv7-unknown-linux-musleabi, static, edition 2021,
 #      overflow checks on);
-#   2. the candidate: rsc-host --emit=obj, with the M6 std as the board has
-#      it (rsc-host -Z build-std -o DIR, then RSC_LIB=DIR);
-#   3. the runner (rsc/harness/runner.sh; RSC_RUNNER=native|docker): by
-#      default rsc/harness/native.sh, on the host, runs the oracle under
+#   2. the candidate: tinyrust-host --emit=obj, with the M6 std as the board has
+#      it (tinyrust-host -Z build-std -o DIR, then TINYRUST_LIB=DIR);
+#   3. the runner (harness/runner.sh; TINYRUST_RUNNER=native|docker): by
+#      default harness/native.sh, on the host, runs the oracle under
 #      armrun (Unicorn), links each candidate object with the host-built
 #      cross tcc, libstd.a and librsrt.a (RSRT, default runner.sh's
-#      rsc_rsrt: runtime/librsrt.a, or runtime/build-native's when that
-#      is stale) and runs it under armrun. RSC_RUNNER=docker uses
-#      rsc/harness/in-container.sh and qemu-arm in the rp2350-native-tcc
+#      tinyrust_rsrt: runtime/librsrt.a, or runtime/build-native's when that
+#      is stale) and runs it under armrun. TINYRUST_RUNNER=docker uses
+#      harness/in-container.sh and qemu-arm in the rp2350-native-tcc
 #      image instead (not used since 2026-11-29: no Docker runs);
-#   4. classify.py sorts each probe into works, wrong output, rsc rejects
-#      (compiler), rsc rejects (std missing), unsupported by design, or
-#      crash, comparing as rsc/harness/compare.py does (stdout with floats
+#   4. classify.py sorts each probe into works, wrong output, tinyrust rejects
+#      (compiler), tinyrust rejects (std missing), unsupported by design, or
+#      crash, comparing as harness/compare.py does (stdout with floats
 #      as values, the status class, a panic's line and column).
 # Inputs as in run-pass: NAME.stdin, and a "//@ run-args:" line.
 #
-# Results: rsc/tests/coverage/results.tsv (one line per probe) and
+# Results: tests/coverage/results.tsv (one line per probe) and
 # results.md (the matrix by area), unless --no-save or --only; RESULTS=NAME
 # writes NAME.tsv and NAME.md instead. The work directory is
-# rsc/target/coverage/run-ID (ignored by git).
+# target/coverage/run-ID (ignored by git).
 #
-# RSC_TREE=DIR takes rsc-host, std and librsrt.a from another rsc/
+# TINYRUST_TREE=DIR takes tinyrust-host, std and librsrt.a from another tinyrust/
 # directory (a preview merge of worker branches, say); its runtime is
-# found (or built natively) as runner.sh does. With RSC_RUNNER=docker, DIR
+# found (or built natively) as runner.sh does. With TINYRUST_RUNNER=docker, DIR
 # must be under this repository. The probes and the oracle are this
 # tree's.
 #
-# On the shared Mac, run each heavy step (an rsc-host build, a run) in a
+# On the shared Mac, run each heavy step (an tinyrust-host build, a run) in a
 # slot of ~/.cache/rsc-heavy/heavy.sh, one at a time:
-#   HEAVY_LABEL=A ~/.cache/rsc-heavy/heavy.sh sh -c 'cd rsc && cargo build --release --bin rsc-host'
-#   HEAVY_LABEL=A ~/.cache/rsc-heavy/heavy.sh rsc/tests/coverage/run.sh
+#   HEAVY_LABEL=A ~/.cache/rsc-heavy/heavy.sh sh -c 'cd tinyrust && cargo build --release --bin tinyrust-host'
+#   HEAVY_LABEL=A ~/.cache/rsc-heavy/heavy.sh tests/coverage/run.sh
 # (run.sh's own cargo build is then a no-op).
 #
-# With RSC_RUNNER=docker: Docker is colima on the shared Mac, and this
+# With TINYRUST_RUNNER=docker: Docker is colima on the shared Mac, and this
 # never restarts it or removes containers. If the runner can't run,
-# every probe rsc accepts is "not run".
+# every probe tinyrust accepts is "not run".
 set -euo pipefail
 C=$(cd "$(dirname "$0")" && pwd)
 R=$(cd "$C/../.." && pwd)
@@ -56,9 +56,9 @@ T=armv7-unknown-linux-musleabi
 JOBS=${JOBS:-3}
 CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-3}
 export JOBS CARGO_BUILD_JOBS
-RT=$(cd "${RSC_TREE:-$R}" && pwd)
+RT=$(cd "${TINYRUST_TREE:-$R}" && pwd)
 . "$R/harness/runner.sh"
-RSRT=${RSRT:-$(rsc_rsrt "$RT")}
+RSRT=${RSRT:-$(tinyrust_rsrt "$RT")}
 RESULTS=${RESULTS:-results}
 # a compile that runs longer than this is a hang (classified as a crash)
 CTIMEOUT=${CTIMEOUT:-120}
@@ -89,16 +89,16 @@ probes() {
 }
 
 rustup target list --installed --toolchain "$TC" | grep -qx $T || rustup target add --toolchain "$TC" $T
-(cd "$RT" && cargo build --release --quiet --bin rsc-host)
-RSC_HOST=$RT/target/release/rsc-host
-echo "run.sh: rsc from $RT ($(git -C "$RT" log -1 --format=%h))"
+(cd "$RT" && cargo build --release --quiet --bin tinyrust-host)
+TINYRUST_HOST=$RT/target/release/tinyrust-host
+echo "run.sh: tinyrust from $RT ($(git -C "$RT" log -1 --format=%h))"
 
 rm -rf "$OUT"/run-*
 run=run-$(date +%s)-$$
 W=$OUT/$run
 mkdir -p "$W/oracle" "$W/cand" "$W/in" "$W/std"
-"$RSC_HOST" -Z build-std -o "$W/std" > /dev/null || echo "run.sh: rsc-host -Z build-std failed" >&2
-export RSC_LIB=$W/std TC T RSC_HOST W C CTIMEOUT
+"$TINYRUST_HOST" -Z build-std -o "$W/std" > /dev/null || echo "run.sh: tinyrust-host -Z build-std failed" >&2
+export TINYRUST_LIB=$W/std TC T TINYRUST_HOST W C CTIMEOUT
 export ORACLE_FLAGS="--edition 2021 --target $T -C overflow-checks=on -C debuginfo=0 -A warnings"
 export LINK_FLAGS="-C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes -C target-feature=+crt-static"
 
@@ -113,22 +113,22 @@ xargs -P "$JOBS" -n 1 bash -c '
 	rustc +$TC $ORACLE_FLAGS $LINK_FLAGS -o "$W/oracle/$n" "$src" 2> "$W/oracle/$n.cerr"
 	echo $? > "$W/oracle/$n.cstatus"
 	# perl: macOS has no timeout(1); SIGALRM (status 142) marks a hang
-	perl -e "alarm shift; exec @ARGV" "$CTIMEOUT" "$RSC_HOST" --emit=obj -o "$W/cand/$n.o" "$src" > /dev/null 2> "$W/cand/$n.cerr"
+	perl -e "alarm shift; exec @ARGV" "$CTIMEOUT" "$TINYRUST_HOST" --emit=obj -o "$W/cand/$n.o" "$src" > /dev/null 2> "$W/cand/$n.cerr"
 	s=$?; echo $s > "$W/cand/$n.cstatus"
 	[[ $s == 0 ]] || rm -f "$W/cand/$n.o"
 ' _ < "$W/probes"
 
-echo "run.sh: runner $RSC_RUNNER, runtime $RSRT"
-if [[ $RSC_RUNNER == native ]]; then
+echo "run.sh: runner $TINYRUST_RUNNER, runtime $RSRT"
+if [[ $TINYRUST_RUNNER == native ]]; then
 	bash "$R/harness/native.sh" "$W" "$RSRT" || echo "run.sh: the native run failed" >&2
 else
 case $RSRT in "$REPO"/*) rsrt=/native/${RSRT#"$REPO"/} ;; *) echo "run.sh: RSRT must be under $REPO" >&2; exit 2 ;; esac
-cdir=/native/rsc/target/coverage/$run
+cdir=/native/tinyrust/target/coverage/$run
 if [[ -d $REPO/tcc/tinycc ]]; then
-	"$REPO/tcc/run-host.sh" bash /native/rsc/harness/in-container.sh "$cdir" "$rsrt" || echo "run.sh: the container run failed" >&2
+	"$REPO/tcc/run-host.sh" bash /native/tinyrust/harness/in-container.sh "$cdir" "$rsrt" || echo "run.sh: the container run failed" >&2
 else
 	docker run --rm -v "$REPO:/native" -v "${WORK_VOLUME:-rp2350-native-work}:/work" rp2350-native-tcc \
-		bash /native/rsc/harness/in-container.sh "$cdir" "$rsrt" || echo "run.sh: the container run failed" >&2
+		bash /native/tinyrust/harness/in-container.sh "$cdir" "$rsrt" || echo "run.sh: the container run failed" >&2
 fi
 fi
 

@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_csv_sum: a copy of rsc/tests/ports/csv_sum.rs (worker P's ports; keep the two in step).
+// real_csv_sum: a copy of tests/ports/csv_sum.rs (worker P's ports; keep the two in step).
 // csv_sum: read a CSV file with a header from stdin (quoted fields with
 // commas and doubled quotes allowed), then summarize each numeric column
 // (count, sum, min, max, mean) and group one column's sum by another.

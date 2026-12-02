@@ -2,10 +2,10 @@
 # memcheck.sh: the board compile's peak memory, for every run-pass program,
 # against the user's budget (2560 KiB, getrusage ru_maxrss on the board).
 #
-#   rsc/harness/memcheck.sh [--only NAME...]
+#   harness/memcheck.sh [--only NAME...]
 #
-# 1. builds the board rsc (build.sh --board's cargo line) and rsc-host,
-#    and std with rsc-host -Z build-std (DIR/std.rmeta, as run.sh does)
+# 1. builds the board tinyrust (build.sh --board's cargo line) and tinyrust-host,
+#    and std with tinyrust-host -Z build-std (DIR/std.rmeta, as run.sh does)
 # 2. compiles each tests/run-pass program with the board binary under
 #    `armrun -atrans8` (-Z time-passes --emit=obj): armrun emulates the
 #    board kernel's ATRANS data block (linux/drivers/rp2350/rp2350-atrans.c
@@ -24,9 +24,9 @@
 #    The figure is path-dependent: the block grows by need + an eighth
 #    from wherever it stands, capped at need's power of two (under the old
 #    kernel's 1.5x steps a change that lowered the heap could raise it by
-#    a step: std_iter_step_by_fold at C5, 2168 -> 2612 KiB). NEED, the block's least size, and HEAP, rsc's own heap
+#    a step: std_iter_step_by_fold at C5, 2168 -> 2612 KiB). NEED, the block's least size, and HEAP, tinyrust's own heap
 #    peak (the allocator's most bytes mapped), are reported beside it.
-# Programs rsc rejects (no peak line) are skipped and counted.
+# Programs tinyrust rejects (no peak line) are skipped and counted.
 #
 # The emulated block always grows to grow_target's first choice; the board
 # falls back to just `need` when no run that big is free, so the figure is
@@ -36,9 +36,9 @@
 # ATRANS_MODE=-atrans measures the kernel's growth before grow-eighth.patch
 # (1.5x steps: std_btree, std_iter_adapters and chain_long over at 11-30).
 # BUDGET (KiB), MAXLINES, JOBS, TIMEOUT (seconds per compile, default 900) and
-# ARMRUN can be set. ARMRUN defaults to rsc/target/armrun-atrans, built here
+# ARMRUN can be set. ARMRUN defaults to target/armrun-atrans, built here
 # from harness/armrun/armrun.c (with Unicorn) when that is newer, so the
-# shared NATIVE_WORK armrun is left alone. Work and logs: rsc/target/memcheck
+# shared NATIVE_WORK armrun is left alone. Work and logs: target/memcheck
 # (one .log per program, results in res.txt: "NAME KIB BLOCK STACK NEED HEAP
 # LINES", sorted; STACK is armrun's deepest stack use, KiB, against
 # link-arm.x's 64 KiB; LINES the source's).
@@ -77,17 +77,17 @@ if [[ ! -x $ARMRUN ]] || ! grep -q -- -atrans "$ARMRUN"; then
 	exit 2
 fi
 
-(cd "$R" && cargo build --release --quiet --locked --target thumbv7m-none-eabi --no-default-features --features board --bin rsc)
-(cd "$R" && cargo build --release --quiet --bin rsc-host)
+(cd "$R" && cargo build --release --quiet --locked --target thumbv7m-none-eabi --no-default-features --features board --bin tinyrust)
+(cd "$R" && cargo build --release --quiet --bin tinyrust-host)
 rm -rf "$OUT"
 mkdir -p "$OUT/std"
-"$R/target/release/rsc-host" -Z build-std -o "$OUT/std" > /dev/null
+"$R/target/release/tinyrust-host" -Z build-std -o "$OUT/std" > /dev/null
 # each compile runs in OUT with the same relative paths in every checkout:
 # the paths' bytes are allocations, and their lengths moved std_btree's
 # peak by a block step (2412 -> 2600 KiB) between worktrees
-# RSC_TMP=.: the scratch space in OUT, as /mnt/sd/.rsc-tmp on the board
+# TINYRUST_TMP=.: the scratch space in OUT, as /mnt/sd/.tinyrust-tmp on the board
 # (the spill's file is unlinked as it is made: nothing is left there)
-export RSC_LIB=std RSC_TMP=. ARMRUN OUT D TIMEOUT MODE
+export TINYRUST_LIB=std TINYRUST_TMP=. ARMRUN OUT D TIMEOUT MODE
 
 if [[ ${#only[@]} -gt 0 ]]; then printf '%s\n' "${only[@]}"; else
 	for f in "$D"/*.rs; do basename "$f" .rs; done; fi |
@@ -95,7 +95,7 @@ if [[ ${#only[@]} -gt 0 ]]; then printf '%s\n' "${only[@]}"; else
 		n=$1; src=$D/$n.rs
 		ed=$(sed -n "s,^//@ edition: *\([0-9]*\).*,--edition \1,p" "$src")
 		st=0
-		(cd "$OUT" && "$ARMRUN" "$MODE" -t "$TIMEOUT" ../thumbv7m-none-eabi/release/rsc -Z time-passes $ed --emit=obj -o /dev/null "../../tests/run-pass/$n.rs") > "$OUT/$n.log" 2>&1 || st=$?
+		(cd "$OUT" && "$ARMRUN" "$MODE" -t "$TIMEOUT" ../thumbv7m-none-eabi/release/tinyrust -Z time-passes $ed --emit=obj -o /dev/null "../../tests/run-pass/$n.rs") > "$OUT/$n.log" 2>&1 || st=$?
 		# the armrun figure (ru_maxrss): the last time-passes line is short
 		# of it when the compile dies of the 4 MiB block (many_blocks)
 		kib=$(sed -n "s/^armrun: atrans: .*: peak \([0-9]*\) KiB.*/\1/p" "$OUT/$n.log")

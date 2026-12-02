@@ -1,9 +1,9 @@
-//! rsc-host: the driver on the host, on std, for tests and the
-//! differential harness (rsc/harness/). The same driver as the board's
-//! `rsc` (src/driver.rs). Owner: the infra workstream.
+//! tinyrust-host: the driver on the host, on std, for tests and the
+//! differential harness (harness/). The same driver as the board's
+//! `tinyrust` (src/driver.rs). Owner: the infra workstream.
 
-use rsc::driver;
-use rsc::sys::{Errno, FileAt, Sys, EIO};
+use tinyrust::driver;
+use tinyrust::sys::{Errno, FileAt, Sys, EIO};
 use std::io::Write;
 
 struct HostSys;
@@ -61,7 +61,7 @@ impl Sys for HostSys {
     }
 
     fn spawn_wait(&mut self, argv: &[&str], env: &[(&str, &str)]) -> Result<i32, Errno> {
-        let (prog, args) = argv.split_first().ok_or(rsc::sys::EINVAL)?;
+        let (prog, args) = argv.split_first().ok_or(tinyrust::sys::EINVAL)?;
         let mut cmd = std::process::Command::new(prog);
         cmd.args(args);
         for (k, v) in env {

@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_calc: a copy of rsc/tests/ports/calc.rs (worker P's ports; keep the two in step).
+// real_calc: a copy of tests/ports/calc.rs (worker P's ports; keep the two in step).
 // calc: a calculator REPL over stdin. A tokenizer, a recursive-descent
 // parser into an AST (Box'd enum), an evaluator with variables, functions
 // and error reporting; `let x = ...`, `:vars` and `:quit` commands.

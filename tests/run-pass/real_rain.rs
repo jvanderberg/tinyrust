@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_rain: a copy of rsc/tests/ports/rain.rs (worker P's ports; keep the two in step).
+// real_rain: a copy of tests/ports/rain.rs (worker P's ports; keep the two in step).
 // rain: a port of extras/games/rain.c, the falling-glyph "digital rain".
 // The simulation is rain.c's (fixed-point drops, two per column, fading
 // trails, shimmer); output goes through a small Terminal trait. Here the

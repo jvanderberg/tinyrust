@@ -1,7 +1,7 @@
 //@ milestone: M5
 // An enum's variants through a type alias (rustc's type_alias_enum_variants):
 // `fmt::Result::Ok(())` and `fmt::Result::Err(fmt::Error)` as values and in
-// patterns. (rsc has no user type aliases; fmt::Result is the alias.)
+// patterns. (tinyrust has no user type aliases; fmt::Result is the alias.)
 use std::fmt;
 struct P(bool);
 impl fmt::Display for P {

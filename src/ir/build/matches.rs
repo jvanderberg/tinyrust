@@ -91,7 +91,7 @@ struct Cx {
 /// rustc counts the rows of each matrix its usefulness check visits and
 /// stops at `#![pattern_complexity_limit]` ("reached pattern complexity
 /// limit"); stable rustc has no default, and runs (practically) forever
-/// on 30 independent bool tests. rsc's decision tree is bounded instead:
+/// on 30 independent bool tests. tinyrust's decision tree is bounded instead:
 /// far above what real matches need (the corpus peaks under 20,000, in
 /// rustc_match_large_match_mir_gen; a 1,000-arm string match is ~500,000).
 const PATTERN_COMPLEXITY_LIMIT: u64 = 1_000_000;

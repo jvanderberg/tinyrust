@@ -4,7 +4,7 @@
 #include <unistd.h>
 #include "rsrt_impl.h"
 
-/* musl's malloc returns 16-byte aligned blocks; rsc's contract promises 8 */
+/* musl's malloc returns 16-byte aligned blocks; tinyrust's contract promises 8 */
 #define MALLOC_ALIGN 8
 
 void *rs_alloc(size_t size, size_t align)

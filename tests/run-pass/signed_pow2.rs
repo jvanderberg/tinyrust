@@ -1,5 +1,5 @@
 //@ milestone: M4
-// Signed `/` and `%` by a constant power of two: rsc's LIR shifts (biased
+// Signed `/` and `%` by a constant power of two: tinyrust's LIR shifts (biased
 // toward zero for a negative dividend) instead of dividing, and a
 // remainder only compared with 0 is a mask. Every 2^k of i8, i16 and i32,
 // with dividends at the rounding edges: +-2^k +-1, MIN, MAX, -1, 0;

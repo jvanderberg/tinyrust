@@ -3,7 +3,7 @@
 // (both ways), Vec<T: PartialEq> (lengths, then elements), Box<T:
 // PartialEq>; Eq for String; derive(PartialEq) over them; a clone equals
 // its original until one changes. (Each `==`'s right side is a named
-// value: rsc moves the left side of `x == <temporary>` for now, E0382.)
+// value: tinyrust moves the left side of `x == <temporary>` for now, E0382.)
 
 #[derive(Clone, PartialEq, Debug)]
 struct Rec {

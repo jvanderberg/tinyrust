@@ -45,7 +45,7 @@ fn main() {
     }
     println!("{:?} {:?}", pk.nth(2), pk.size_hint());
 
-    // (rev before copied: Copied has no DoubleEndedIterator in rsc yet, G10)
+    // (rev before copied: Copied has no DoubleEndedIterator in tinyrust yet, G10)
     let doubled: Vec<i32> = v.iter().rev().copied().collect();
     println!("{:?} {}", doubled, doubled.capacity());
     let c: Vec<&i32> = v.iter().skip(3).collect();
@@ -56,7 +56,7 @@ fn main() {
     let chars = ['h', 'é', 'y'];
     let st: String = chars.iter().collect();
     println!("{} {}", st, st.len());
-    // (the IntoIter's type written out until rsc normalizes `into_iter()`'s
+    // (the IntoIter's type written out until tinyrust normalizes `into_iter()`'s
     // projection, gap G2)
     let wi: std::vec::IntoIter<String> = words.into_iter();
     let joined: String = wi.collect();

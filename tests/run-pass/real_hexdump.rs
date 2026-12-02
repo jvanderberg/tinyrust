@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_hexdump: a copy of rsc/tests/ports/hexdump.rs (worker P's ports; keep the two in step).
+// real_hexdump: a copy of tests/ports/hexdump.rs (worker P's ports; keep the two in step).
 // hexdump: an `xxd` work-alike. Dump stdin as offset, 16 bytes of hex in
 // groups and an ASCII column; `-r` parses such a dump back into bytes. The
 // default run dumps stdin, reverses its own dump, and checks the round

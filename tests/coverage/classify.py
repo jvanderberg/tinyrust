@@ -4,28 +4,28 @@
     classify.py WORK PROBES [--save [NAME]]
 
 WORK is run.sh's run directory (oracle/, cand/, as in-container.sh leaves
-them), PROBES is rsc/tests/coverage. Each probe gets one class:
+them), PROBES is tests/coverage. Each probe gets one class:
 
-  works       rsc compiles it, and its run matches the oracle's (stdout,
+  works       tinyrust compiles it, and its run matches the oracle's (stdout,
               floats as values; the status class; a panic's LINE:COL), as
-              rsc/harness/compare.py compares
-  wrong       rsc compiles it and it runs, with another stdout or outcome
-  reject-c    rsc rejects it: the compiler (sema, borrowck, codegen)
-  reject-l    rsc rejects it: std is missing the item (std-lite's
+              harness/compare.py compares
+  wrong       tinyrust compiles it and it runs, with another stdout or outcome
+  reject-c    tinyrust rejects it: the compiler (sema, borrowck, codegen)
+  reject-l    tinyrust rejects it: std is missing the item (std-lite's
               "not supported" path, or a method, trait impl or item of a
               std type that isn't there)
-  design      rsc rejects it, and the probe says `//@ by-design:`
-  crash       rsc-host crashed or hung, the link failed, or the program
+  design      tinyrust rejects it, and the probe says `//@ by-design:`
+  crash       tinyrust-host crashed or hung, the link failed, or the program
               died by a signal, a timeout or a runner error (armrun's
               125) where the oracle didn't
   probe-error the oracle didn't build or run (a bug in the probe)
-  not-run     rsc compiled it, but there's no run (the container failed)
+  not-run     tinyrust compiled it, but there's no run (the container failed)
 
-The reject-c / reject-l split is a heuristic on rsc's first error; the
-gap list in docs/rsc-coverage.md is checked by hand.
+The reject-c / reject-l split is a heuristic on tinyrust's first error; the
+gap list in docs/coverage.md is checked by hand.
 
 Prints a summary. --save writes PROBES/results.tsv (probe, rank, class,
-detail, and every rsc error as LINE:COL: MESSAGE) and PROBES/results.md
+detail, and every tinyrust error as LINE:COL: MESSAGE) and PROBES/results.md
 (NAME.tsv and NAME.md with a NAME) (the matrix by area).
 """
 import os
@@ -33,7 +33,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "harness"))
-import compare  # noqa: E402  (rsc/harness/compare.py: run_result, check)
+import compare  # noqa: E402  (harness/compare.py: run_result, check)
 
 CLASSES = ["works", "wrong", "reject-c", "reject-l", "design", "crash", "probe-error", "not-run"]
 TITLES = {
@@ -90,7 +90,7 @@ def base_type(t):
 
 
 def is_std_gap(err, src):
-    """True if rsc's first error looks like a missing std item."""
+    """True if tinyrust's first error looks like a missing std item."""
     if "standard library is not supported" in err:
         return True
     mine = user_types(src)
@@ -125,7 +125,7 @@ def classify(work, pdir, pid):
         if ccs not in ("1",) or "panicked at" in cerr or "internal compiler error" in cerr:
             why = "hang" if ccs == "142" else "status %s" % ccs
             m = re.search(r"panicked at ([^\n]*)\n?([^\n]*)", cerr)
-            return "crash", "rsc-host %s%s" % (why, ": panicked at " + m.group(1) + " " + m.group(2) if m else ": " + err)
+            return "crash", "tinyrust-host %s%s" % (why, ": panicked at " + m.group(1) + " " + m.group(2) if m else ": " + err)
         if design:
             return "design", "%s: %s" % (design.group(1).strip(), err)
         return ("reject-l" if is_std_gap(err, src) else "reject-c"), err

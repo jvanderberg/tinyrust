@@ -1,4 +1,4 @@
-//! `[T]` methods, as traits in the prelude (rsc has `len` and `is_empty`
+//! `[T]` methods, as traits in the prelude (tinyrust has `len` and `is_empty`
 //! built in; sort_by and sort_by_key take closures), and the slice
 //! iterators `Iter` and `IterMut` (std::slice's), with IntoIterator for
 //! `&[T]` and `&mut [T]`.
@@ -363,10 +363,10 @@ fn insertion_sort<T, F: FnMut(&T, &T) -> bool>(v: &mut [T], mut is_less: F) {
 // compare, a load and an add, with no index or bounds check. For a
 // zero-sized T, which has no addresses to walk, `ptr` stays put and `end`
 // is `ptr` plus the items left in bytes (rustc's representation too).
-// `_life` holds the borrow's lifetime (rsc has no PhantomData yet); it is
+// `_life` holds the borrow's lifetime (tinyrust has no PhantomData yet); it is
 // always None.
 
-/// `p`'s address. (rsc has no pointer-to-integer cast: the pointer's bits,
+/// `p`'s address. (tinyrust has no pointer-to-integer cast: the pointer's bits,
 /// read as a usize.)
 pub(crate) fn addr<T>(p: *mut T) -> usize {
     unsafe { ptr_read(&p as *const *mut T as *const usize) }
@@ -1246,7 +1246,7 @@ impl<'a, T> ExactSizeIterator for Windows<'a, T> {}
 /// &str separator; a &String one too, as rustc infers it), a Vec<T> for
 /// Vec<T> and &[T] items (with a &T or a &[T] separator); alloc's exact
 /// capacities. One trait over the item type, as SliceConcatExt (two
-/// would be E0034 in rsc), its separator a type parameter (core's
+/// would be E0034 in tinyrust), its separator a type parameter (core's
 /// `Join<Separator>`).
 pub trait StrJoinExt<S> {
     fn join<Sep>(&self, sep: Sep) -> <S as Joinable<Sep>>::Output
@@ -1377,7 +1377,7 @@ fn join_slices<T: Clone, V: Borrow<[T]>>(v: &[V], sep: &[T]) -> Vec<T> {
 
 /// G38: `[S].concat()`: a String for String and &str items, a Vec<T> for
 /// Vec<T> and &[T] ones (alloc's, exact capacity). One trait, the item
-/// type choosing (`Concatable`): with two traits rsc calls
+/// type choosing (`Concatable`): with two traits tinyrust calls
 /// `[Vec<T>].concat()` ambiguous (E0034, a method candidate whose impl
 /// bound fails isn't dropped).
 pub trait SliceConcatExt {
@@ -1556,7 +1556,7 @@ impl<T, const N: usize> ArrayExt<T> for [T; N] {
     }
 }
 
-/// G158: core's inherent `[T; N]::map`, as a prelude trait (rsc has no
+/// G158: core's inherent `[T; N]::map`, as a prelude trait (tinyrust has no
 /// const params on traits): `U` is the trait's so the closure's
 /// signature comes from the method's bound, and `Output` names `[U; N]`.
 /// `f` once per element in order; the results go to a scratch block

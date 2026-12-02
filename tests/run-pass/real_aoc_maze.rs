@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_aoc_maze: a copy of rsc/tests/ports/aoc_maze.rs (worker P's ports; keep the two in step).
+// real_aoc_maze: a copy of tests/ports/aoc_maze.rs (worker P's ports; keep the two in step).
 // aoc_maze: an Advent-of-Code-style grid puzzle. Read a maze from stdin
 // ('#' wall, '.' open, 'S' start, 'E' end, digits are keys), find the
 // shortest path with BFS, then the shortest tour that collects every key.

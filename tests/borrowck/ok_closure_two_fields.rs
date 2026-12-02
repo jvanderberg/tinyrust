@@ -1,6 +1,6 @@
 //@ milestone: M6
 //@ expect: accept
-// Closure probe 12 (docs/rsc-m6-closures-borrowck.md 1.1): `&x.a` and `&mut x.n` captured with `&x.b` held.
+// Closure probe 12 (docs/m6-closures-borrowck.md 1.1): `&x.a` and `&mut x.n` captured with `&x.b` held.
 
 #[allow(dead_code)]
 struct S { a: String, b: String, n: i32 }

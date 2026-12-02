@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""counts.py DOC: the checklist's per-area counts table (docs/rsc-coverage.md 1.3), from section 1.4's tables."""
+"""counts.py DOC: the checklist's per-area counts table (docs/coverage.md 1.3), from section 1.4's tables."""
 import re
 import sys
 

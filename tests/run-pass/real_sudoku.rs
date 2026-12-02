@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_sudoku: a copy of rsc/tests/ports/sudoku.rs (worker P's ports; keep the two in step).
+// real_sudoku: a copy of tests/ports/sudoku.rs (worker P's ports; keep the two in step).
 // sudoku: solve puzzles from stdin, one per line (81 cells, '.' or '0' for
 // a blank; '#' starts a comment). The grid is a [[u8; 9]; 9] with u16
 // candidate bitmasks per row, column and box; a propagation pass fills

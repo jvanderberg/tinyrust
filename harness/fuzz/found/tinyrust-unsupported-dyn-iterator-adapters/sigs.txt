@@ -1,0 +1,1 @@
+tinyrust-unsupported|error: this use of a `dyn` is not supported in tinyrust

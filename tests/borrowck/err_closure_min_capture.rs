@@ -1,6 +1,6 @@
 //@ milestone: M6
 //@ expect: E0502
-// Closure probe 13 (docs/rsc-m6-closures-borrowck.md 1.1): min-capture: `x.n += 1; &x` captures `x` by mutable reference, which conflicts with `&x.b`.
+// Closure probe 13 (docs/m6-closures-borrowck.md 1.1): min-capture: `x.n += 1; &x` captures `x` by mutable reference, which conflicts with `&x.b`.
 
 #[allow(dead_code)]
 struct S { a: String, b: String, n: i32 }

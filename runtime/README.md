@@ -1,6 +1,6 @@
-# librsrt: the runtime for rsc programs
+# librsrt: the runtime for tinyrust programs
 
-The C library that programs compiled by `rsc` link against: panics,
+The C library that programs compiled by `tinyrust` link against: panics,
 stdout/stderr, formatting, allocation, the process entry and float-to-int
 casts. Plan section 7 ([docs/rust-compiler-plan.md](../docs/rust-compiler-plan.md)).
 [`rsrt.h`](rsrt.h) is the ABI contract with the code generator: every
@@ -14,14 +14,14 @@ stdout, the same panic location and status, stderr in rustc's layout.
 
 ```sh
 # in rp2350-native-tcc: atrans-gcc -Os (shipped) and the board's tcc
-ROOT=/work/rsc-spike/root tcc/run-host.sh sh /native/rsc/runtime/build.sh
+ROOT=/work/rsc-spike/root tcc/run-host.sh sh /native/tinyrust/runtime/build.sh
 # on the board
 sh build.sh board
 ```
 
-`build.sh gcc` leaves the shipped library at `rsc/runtime/librsrt.a`
-(gitignored), where rsc's harness looks for it (`RSRT=path` overrides).
-The tcc build goes to `/work/rsc-runtime-build/tcc`. Both builds pass the
+`build.sh gcc` leaves the shipped library at `runtime/librsrt.a`
+(gitignored), where tinyrust's harness looks for it (`RSRT=path` overrides).
+The tcc build goes to `/work/tinyrust-runtime-build/tcc`. Both builds pass the
 same tests; the tcc one is twice the size.
 
 | File | What |
@@ -48,7 +48,7 @@ not garbage-collect sections). A program that only prints literals links
 ## Tests
 
 ```sh
-ROOT=/work/rsc-spike/root tcc/run-host.sh bash /native/rsc/runtime/tests/run.sh
+ROOT=/work/rsc-spike/root tcc/run-host.sh bash /native/tinyrust/runtime/tests/run.sh
 ```
 
 Each `tests/cases/NAME.c` calls the runtime the way generated code will,

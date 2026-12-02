@@ -1,4 +1,4 @@
-/* rsrt_impl.h: the runtime's internal interfaces. Not for rsc. */
+/* rsrt_impl.h: the runtime's internal interfaces. Not for tinyrust. */
 #ifndef RSRT_IMPL_H
 #define RSRT_IMPL_H
 

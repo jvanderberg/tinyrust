@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_cal: a copy of rsc/tests/ports/cal.rs (worker P's ports; keep the two in step).
+// real_cal: a copy of tests/ports/cal.rs (worker P's ports; keep the two in step).
 // cal: `cal` and `date` arithmetic. Proleptic Gregorian dates with day
 // numbers (days since 1970-01-01, either side of it), weekday, ISO week,
 // add/sub days, parse "YYYY-MM-DD", Ord and Display; then a three-month

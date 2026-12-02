@@ -1,7 +1,7 @@
 //@ milestone: M3
 //@ expect: E0499, E0506
 // NLL problem case #3: a conditional return of a borrow. rustc rejects it
-// (Polonius would accept); rsc must reproduce NLL, so it is a reject.
+// (Polonius would accept); tinyrust must reproduce NLL, so it is a reject.
 fn first_or_reset(a: &mut [i32; 2]) -> &mut i32 {
     let r = &mut a[0];
     if *r > 0 {

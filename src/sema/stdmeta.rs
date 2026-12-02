@@ -1,4 +1,4 @@
-//! std on `.rmeta`, sema's side (docs/rsc-m5-rmeta.md, H): the sema
+//! std on `.rmeta`, sema's side (docs/m5-rmeta.md, H): the sema
 //! section of `std.rmeta`, sema's tables for std as collected and checked
 //! by `-Z build-std` (`Sema::encode_std`, host only), and their import
 //! into a user crate (`Sema::import_std`), before its own items.

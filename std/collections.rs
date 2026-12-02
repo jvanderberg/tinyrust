@@ -1,4 +1,4 @@
-//! `std::collections`: HashMap and HashSet (docs/rsc-m6-plan.md 3.3).
+//! `std::collections`: HashMap and HashSet (docs/m6-plan.md 3.3).
 //!
 //! HashMap is open addressing with linear probing over a power-of-two
 //! table of `Option<(K, V)>`, hashed with std::hash's DefaultHasher

@@ -27,12 +27,12 @@
 # Each step runs inside ~/.cache/rsc-heavy/heavy.sh when it is there (3
 # slots, load under 30), with RUST_TEST_THREADS, CARGO_BUILD_JOBS and JOBS
 # at 3 unless set. A line per step: name, ok/FAIL, seconds, a summary.
-# The full logs are in target/gate/NAME.log. RSC_RUNNER defaults to native.
+# The full logs are in target/gate/NAME.log. TINYRUST_RUNNER defaults to native.
 # GATE_FAILFAST=1 stops at the first failing step (the merge queue sets it).
 set -uo pipefail
 H=$(cd "$(dirname "$0")" && pwd)
 R=$(dirname "$H")
-export RSC_RUNNER=${RSC_RUNNER:-native}
+export TINYRUST_RUNNER=${TINYRUST_RUNNER:-native}
 export RUST_TEST_THREADS=${RUST_TEST_THREADS:-3} CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-3} JOBS=${JOBS:-3}
 LOG=$R/target/gate
 mkdir -p "$LOG"

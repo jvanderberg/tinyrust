@@ -1,9 +1,9 @@
 //! `std::error` (plan 3.4; A's gap21-error draft): the Error trait,
 //! `Box<dyn Error>`'s From impls (alloc's boxed/convert.rs), and Error for
-//! std's own error types. rsc-only, as fmt.rs is: std-lite's Box is
+//! std's own error types. tinyrust-only, as fmt.rs is: std-lite's Box is
 //! `T: Sized` under rustc, so the host build has no `Box<dyn Error>`.
 //!
-//! rsc erases auto traits in a dyn (`dyn Error + Send + Sync` is `dyn
+//! tinyrust erases auto traits in a dyn (`dyn Error + Send + Sync` is `dyn
 //! Error`), so core's three `+ Send + Sync` From impls are the plain ones
 //! (each would be E0119 beside its twin); they serve both types.
 //! Left out: `description`/`cause` (deprecated), `provide` (unstable),

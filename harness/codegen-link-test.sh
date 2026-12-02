@@ -6,7 +6,7 @@
 # spikes/rsc-backend/run.sh does), runs it, and checks the -g link with
 # atrans/check-atrans.py.
 #
-#   rsc/harness/codegen-link-test.sh
+#   harness/codegen-link-test.sh
 #
 # ROOT is the board's tcc root in the work volume (default
 # /work/rsc-spike/root). Scratch: /work/rsc-infra-codegen-link. Runs through
@@ -18,22 +18,22 @@
 set -euo pipefail
 if [ "${1:-}" != inner ] && [ "${1:-}" != inner-native ]; then
 	here=$(cd "$(dirname "$0")" && pwd)
-	rsc=$(dirname "$here")
-	repo=${RP2350_LINUX:-$(dirname "$rsc")}
-	mkdir -p "$rsc/target/rsc-backend"
-	(cd "$rsc" && RSC_LINK_OBJ="$rsc/target/rsc-backend/link.o" \
+	tinyrust=$(dirname "$here")
+	repo=${RP2350_LINUX:-$(dirname "$tinyrust")}
+	mkdir -p "$tinyrust/target/tinyrust-backend"
+	(cd "$tinyrust" && TINYRUST_LINK_OBJ="$tinyrust/target/tinyrust-backend/link.o" \
 		cargo test -q --lib codegen::tests::object_matches_gas_and_reads_back >/dev/null)
 	. "$here/runner.sh"
-	if [ "$RSC_RUNNER" = native ]; then
-		export N=$repo TR=$rsc
+	if [ "$TINYRUST_RUNNER" = native ]; then
+		export N=$repo TR=$tinyrust
 		exec bash "$0" inner-native
 	fi
 	export ROOT=${ROOT:-/work/rsc-spike/root}
 	if [ -d "$repo/tcc/tinycc" ]; then
-		exec "$repo/tcc/run-host.sh" bash /native/rsc/harness/codegen-link-test.sh inner
+		exec "$repo/tcc/run-host.sh" bash /native/tinyrust/harness/codegen-link-test.sh inner
 	fi
 	exec docker run --rm -i -e ROOT -v "$repo:/native" -v "${WORK_VOLUME:-rp2350-native-work}:/work" \
-		rp2350-native-tcc bash /native/rsc/harness/codegen-link-test.sh inner
+		rp2350-native-tcc bash /native/tinyrust/harness/codegen-link-test.sh inner
 fi
 
 if [ "$1" = inner-native ]; then	# on the host (runner.sh): armrun, the cross tcc
@@ -45,14 +45,14 @@ else	# in the container: the board's tcc under qemu-arm
 	R=${ROOT:?}
 	Q="qemu-arm -L $R"
 	TCC="$Q $R/usr/bin/tcc"
-	N=/native TR=/native/rsc
+	N=/native TR=/native/tinyrust
 	W=$(mktemp -d /work/rsc-infra-codegen-link.XXXXXX)
 fi
 trap 'rm -rf "$W"' EXIT
 rm -rf $W
 mkdir -p $W
 cd $W
-cp "$TR/target/rsc-backend/link.o" "$N/spikes/rsc-backend/c_helper.c" .
+cp "$TR/target/tinyrust-backend/link.o" "$N/spikes/rsc-backend/c_helper.c" .
 $TCC -c c_helper.c -o c_helper.o
 $TCC -o prog link.o c_helper.o
 echo "link: ok"
@@ -65,5 +65,5 @@ echo "exit status $status (want 42)"
 arm-none-eabi-readelf -lW prog | grep -E "LOAD|Entry"
 $TCC -g -o progg link.o c_helper.o
 OBJDUMP=arm-none-eabi-objdump READELF=arm-none-eabi-readelf python3 "$N/atrans/check-atrans.py" progg
-[ "$status" = 42 ] && [ "$out" = "hello from rsc's Thumb-2 backend" ]
+[ "$status" = 42 ] && [ "$out" = "hello from tinyrust's Thumb-2 backend" ]
 echo "link test: PASS"

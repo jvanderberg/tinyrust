@@ -1,6 +1,6 @@
-//! `Option<T>` and its methods. rsc's Option is
+//! `Option<T>` and its methods. tinyrust's Option is
 //! compiler-known (`Tcx::lang.option`); this declaration is the one the
-//! host build uses, and rsc may bind its lang item to it.
+//! host build uses, and tinyrust may bind its lang item to it.
 
 use super::intrinsics::{panic_str, panic_unwrap_none};
 use super::mem::replace;
@@ -269,7 +269,7 @@ impl<'a, T: Clone> Option<&'a T> {
     }
 }
 
-// G52's `Option<&mut T>::cloned` waits on an rsc gap: it calls inherent
+// G52's `Option<&mut T>::cloned` waits on an tinyrust gap: it calls inherent
 // impls for `Option<&T>` and `Option<&mut T>` duplicates (E0592).
 // impl<'a, T: Clone> Option<&'a mut T> {
 //     pub fn cloned(self) -> Option<T> {

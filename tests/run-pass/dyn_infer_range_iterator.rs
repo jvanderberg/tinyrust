@@ -1,5 +1,5 @@
 //@ milestone: M6
-// G122 (fuzz found/rsc-crash-dyn-infer-var, repro.rs): a range and std
+// G122 (fuzz found/tinyrust-crash-dyn-infer-var, repro.rs): a range and std
 // adapters, their item types inferred, as `dyn Iterator`; the vtable's
 // `next` is an instance of a std generic that nothing else names.
 fn evens(n: u32) -> Box<dyn Iterator<Item = u32>> {

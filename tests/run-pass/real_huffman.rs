@@ -1,5 +1,5 @@
 //@ milestone: M6
-// real_huffman: a copy of rsc/tests/ports/huffman.rs (worker P's ports; keep the two in step).
+// real_huffman: a copy of tests/ports/huffman.rs (worker P's ports; keep the two in step).
 // huffman: compress stdin with a Huffman code and back. Byte frequencies
 // in a [u32; 256], a tree of Box'd enum nodes built with a sorted Vec as
 // the queue, canonical code lengths, a BitWriter/BitReader over Vec<u8>,
