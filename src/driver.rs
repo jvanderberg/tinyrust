@@ -509,8 +509,9 @@ pub fn run(sys: &mut dyn Sys, target: &'static Target<'static>, args: &[&str]) -
                 s
             }
         };
-        // --emit=ir or --emit=metadata alone: checked, nothing to build
-        let codegen = !(opts.emit & (EMIT_OBJ | EMIT_LINK) == 0 && (opts.output.is_none() || opts.emit & EMIT_METADATA != 0));
+        // code only for an object or a link (`-o` alone links); --emit=ir
+        // or metadata without either: checked, nothing to build
+        let codegen = opts.emit == 0 || opts.emit & (EMIT_OBJ | EMIT_LINK) != 0;
         let Some(fe) = front_end(sys, &opts, input, src, codegen) else {
             return EXIT_ERROR;
         };
@@ -1412,6 +1413,12 @@ mod tests {
         let (st, out, _) = run_args(&["--emit=ir", "a.rs"]);
         assert_eq!(st, EXIT_OK);
         assert!(out.starts_with("fn rs.main() -> () {\n") && out.contains("fn rs_user_main() -> i32 {"), "{}", out);
+        // --emit=ir -o FILE: the IR in FILE, no object, no link
+        let mut f = Fake::default();
+        assert_eq!(run(&mut f, &crate::target::THUMBV7EM_UNKNOWN_LINUX_MUSLEABI, &["--emit=ir", "-o", "x.ir", "a.rs"]), EXIT_OK, "{}", f.err);
+        assert_eq!(f.written.iter().map(|w| w.0.as_str()).collect::<Vec<_>>(), ["x.ir"]);
+        assert!(f.spawned.is_empty() && f.out.is_empty(), "{:?}", f.spawned);
+        assert!(f.data[0].starts_with(b"fn rs.main() -> () {\n"));
         assert_eq!(run_args(&[]).0, EXIT_USAGE);
         // -W unchecked: borrowck's skipped spots as warnings; quiet without it
         let (st, _, err) = run_args(&["-W", "unchecked", "--emit=ir", "fp.rs"]);
