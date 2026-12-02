@@ -7,7 +7,7 @@ overview, see [README.md](README.md). The design and its decisions are in
 
 ```sh
 cargo test                                     # host: library unit tests
-cargo build --lib --target thumbv7m-none-eabi  # the library builds for the board too
+cargo build --lib --target thumbv7m-none-eabi  # check the no_std library
 ```
 
 The differential suites, fuzzer and memory check are described in
@@ -25,27 +25,33 @@ The differential suites, fuzzer and memory check are described in
 | `src/codegen/` | Layout, lowering to Thumb-2, register allocation, the ELF writer |
 | `src/meta/` | The `.rmeta` format for std-lite |
 | `src/driver.rs` | Command-line options, the pass pipeline, linking |
-| `src/target.rs` | Targets: the built-in ones, rustc target-spec JSON, cfg values |
-| `src/sys.rs`, `src/main.rs` | The system interface (`Sys`) and the host binary's, on std; a port (the board's, in rp2350-native-linux) has its own |
+| `src/target.rs` | Built-in target, rustc target-spec JSON, target cfg values |
+| `src/sys.rs`, `src/main.rs` | The system interface (`Sys`) and its host implementation using std. Each port supplies its own implementation. |
 | `std/`, `std-tests/` | std-lite (subset Rust source) and its tests under rustc |
 | `runtime/` | `librsrt.a`, the C runtime; its header is the codegen ABI |
 | `tests/`, `harness/` | Test corpora and the differential harness |
 
 ## Install layout
 
-`tinyrust` finds its runtime and linker like this (`src/driver.rs`). TARGET is the target's name, such as `thumbv7em-atrans-linux-musleabi`:
+`tinyrust` finds its runtime and linker like this (`src/driver.rs`). TARGET is the target's name, such as `thumbv7em-unknown-linux-musleabi`:
 
 | What | Where |
 |---|---|
-| Runtime and std | `std.rmeta`, `libstd.a` and `librsrt.a`, all from one directory: `TINYRUST_LIB/` if `TINYRUST_LIB` is set. Otherwise, for `PREFIX/bin/tinyrust`, `PREFIX/lib/tinyrust/TARGET/` (`/usr/bin/tinyrust` → `/usr/lib/tinyrust/TARGET/`); for `tinyrust` anywhere else, `lib/TARGET/` beside it (`/mnt/sd/extras/tinyrust/lib/TARGET/`). Without its own path, the port's default (`Sys::default_lib_dir`) or `/usr/lib/tinyrust`, plus `/TARGET/`. |
+| Runtime and std | `std.rmeta`, `libstd.a` and `librsrt.a`, all from one directory: `TINYRUST_LIB/` if `TINYRUST_LIB` is set. Otherwise, for `PREFIX/bin/tinyrust`, `PREFIX/lib/tinyrust/TARGET/` (`/usr/bin/tinyrust` → `/usr/lib/tinyrust/TARGET/`); for `tinyrust` anywhere else, `lib/TARGET/` beside it. Without its own path, the port's default (`Sys::default_lib_dir`) or `/usr/lib/tinyrust`, plus `/TARGET/`. |
 | std | `LIB/std.rmeta`, read at every compile. It's an error if it is missing or from another tinyrust build. `tinyrust -Z build-std -o LIB` makes it and `libstd.a`; `-Z std=source` uses the std embedded in `tinyrust` instead ([docs/m5-rmeta.md](docs/m5-rmeta.md)). |
-| Linker | The target's (`/usr/bin/cc`, tcc, on the board), or `-C linker=PROG`; for a cc flavor, `TINYRUST_CC` names another cc. A cc flavor: `cc PRE.. -o OUT OBJ LIB/libstd.a LIB/librsrt.a POST.. [-g]`. An lld flavor: `ld.lld PRE.. -static -o OUT OBJ LIB/libstd.a LIB/librsrt.a -lc POST..`. PRE and POST are the target spec's link args and objects; a bare `X.o` among them is looked for in their `-L` directories, then LIB. `-C link-arg=ARG` adds ARG after the object. |
-| Scratch (the object before linking) | `TINYRUST_TMP`; then the port's default (`Sys::default_scratch_dir`: `/mnt/sd/.tinyrust-tmp` on the board, never `/tmp`, a 512 KiB RAM tmpfs); then the output's directory. |
+| Linker | The target's linker, or `-C linker=PROG`; for a cc flavor, `TINYRUST_CC` names another cc. A cc flavor: `cc PRE.. -o OUT OBJ LIB/libstd.a LIB/librsrt.a POST.. [-g]`. An lld flavor: `ld.lld PRE.. -static -o OUT OBJ LIB/libstd.a LIB/librsrt.a -lc POST..`. PRE and POST are the target spec's link args and objects; a bare `X.o` among them is looked for in their `-L` directories, then LIB. `-C link-arg=ARG` adds ARG after the object. |
+| Scratch (the object before linking) | `TINYRUST_TMP`; then the port's default (`Sys::default_scratch_dir`); then the output's directory. |
 | Big links | `TCC_LINK_SCRATCH` is set to the scratch directory when the object is over 256 KiB |
 
-The board's port in rp2350-native-linux packs the SD card's tree. The
-harness (`run.sh`, `bench.sh`, the fuzzer) builds std into each run's
+The harness (`run.sh`, `bench.sh`, the fuzzer) builds std into each run's
 `std/`.
+
+### RP2350 install layout
+
+The port packages the compiler on the SD card with its libraries in
+`/mnt/sd/extras/tinyrust/lib/thumbv7em-atrans-linux-musleabi/`.
+It uses TinyCC at `/usr/bin/cc` and defaults to `/mnt/sd/.tinyrust-tmp`
+for scratch space.
 
 ## Interfaces
 
@@ -102,8 +108,8 @@ harness (`run.sh`, `bench.sh`, the fuzzer) builds std into each run's
   `macro_rules`, no structs with lifetime parameters (use `u32` indexes
   into arenas), no trait objects with lifetimes, derives limited to Debug,
   Clone, Copy, PartialEq (and Eq, Hash, PartialOrd, Ord where needed).
-- **Small text.** The board binary has a 768 KiB text budget: no
-  `core::fmt` in hot paths, few generic instantiations.
+- **Small text.** To keep the compiler small, avoid
+  `core::fmt` in hot paths and limit generic instantiations.
 - **Tests run on the host**: `cargo test` and the differential harness
   ([harness/README.md](harness/README.md)). The board port in
   rp2350-native-linux has a short smoke test on real hardware.
@@ -111,7 +117,7 @@ harness (`run.sh`, `bench.sh`, the fuzzer) builds std into each run's
 ## Known differences from rustc (accepted)
 
 Places where tinyrust's observable behaviour differs from rustc's on purpose,
-because matching it would cost more board text than it's worth. Each has a
+because matching it would cost more compiler text than it's worth. Each has a
 fuzz gate or a test note pointing here.
 
 - **Panic location column with wide characters.** tinyrust counts a location's
@@ -144,7 +150,7 @@ fuzz gate or a test note pointing here.
   - an `impl Tr for dyn Other`.
 
   A missing `= Self` default parameter reports E0107, where rustc says
-  E0393. Missed errors, for board text: E0038 for a `trait T: Sized`, and
+  E0393. Missed errors, to save compiler text: E0038 for a `trait T: Sized`, and
   E0224 for a `dyn` with no trait (`dyn 'a`). A dyn prints as `dyn Tr`,
   without its arguments.
 - **`fmt::Formatter`'s fields are reachable** (`f.spec`, `f.out`): tinyrust's

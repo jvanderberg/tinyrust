@@ -1,13 +1,11 @@
-# A Rust-subset compiler on the board: plan
+# tinyrust compiler design
 
-Status: a plan with feasibility spikes. No compiler exists yet. The working
-name is `tinyrust`.
+tinyrust compiles a subset of Rust to 32-bit Thumb-2 code for static musl
+Linux. It can run on a development host or on its target. rustc defines the
+language behavior for the supported subset.
 
-`tinyrust` runs on the board, compiles a subset of Rust (the tiers below) and
-produces ATRANS v3 programs, as `cc` does for C. Host `rustc` stays the
-authority: it decides what valid Rust means, and it builds anything the
-subset can't (the `claude-remote/` route: `no_std`, `thumbv7m-none-eabi`,
-`link-arm.x`).
+The hardware measurements, SD card layout and ATRANS examples in this plan
+refer to the RP2350 port. On that board, TinyCC links the generated objects.
 
 Facts checked against the repository or by a spike carry a source. Anything
 marked **(unverified)** is an estimate or recalled, not measured. The spikes
@@ -25,8 +23,7 @@ directory that builds nothing.
   `--edition 2024` comes with milestone 5 (section 3.5).
 - The goal is the same operating outcome as a rustc build, not identical
   output in every detail (sections 7 and 8).
-- tcc stays the linker. No linker of our own is planned (option 2 in
-  section 1).
+- The driver invokes the target’s linker (section 1).
 - Self-hosting stays an optional late milestone.
 - Structs and enums with lifetime parameters (`struct Parser<'a>`,
   `impl<'a> Parser<'a>`) move from M6 to M3 (2026-11-28), treated as

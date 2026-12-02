@@ -1,11 +1,12 @@
 # harness: differential tests
 
-The tests of plan section 8 that need more than `cargo test`. Owner: the
-infra workstream (README.md). The corpus is in [`../tests/`](../tests/README.md).
+The host harness compares tinyrust with rustc. For run-pass tests, rustc
+builds the oracle for `armv7-unknown-linux-musleabi`. The native runner
+executes both Arm programs with [armrun](armrun/), a Unicorn-based Arm
+Linux emulator. Borrow-checker tests compare the two compilers' diagnostics
+directly on the host. [Test corpus](../tests/README.md)
 
 ```sh
-./build.sh                    # the host tinyrust and the board binary (the port, harness/board-port.sh); text size; check-atrans.py
-harness/smoke.sh              # the board binary under qemu-arm: check-atrans, driver, spawn, allocator
 harness/run.sh                # run-pass and borrowck: oracle vs. candidate
 harness/run.sh run-pass --milestone M1
 harness/run.sh run-pass --only hello fizzbuzz
@@ -76,7 +77,7 @@ Buildroot builds that make the sysroot tarball.
 
 Host `rustc`, the pinned 1.97.1, for **`armv7-unknown-linux-musleabi`**: a
 32-bit Arm target, so `usize` is 32 bits and overflow happens where it
-does on the board. Static, linked by the toolchain's own `rust-lld` with
+does in tinyrust programs. Static, linked by the toolchain's own `rust-lld` with
 musl's self-contained crt objects and libc, so no cross linker is needed:
 
 ```sh
@@ -89,18 +90,14 @@ qemu-arm prog          # in rp2350-native-tcc
 
 The panic strategy is rustc's default, unwind: a panic in `main` exits
 101, as `librsrt.a`'s `rs_panic_*` do (plan 7), so no status mapping is
-needed. (`panic=abort` would exit by SIGABRT, 134.) The i686 fallback
-wasn't needed.
+needed. (`panic=abort` would exit by SIGABRT, 134.)
 
 ## The candidate
 
-`tinyrust --emit=obj -o NAME.o NAME.rs` on the host, then, in the
-container, `armv7m-tcc -B/work/tcc-cross-board/B -g -o NAME NAME.o
-librsrt.a` (the board's sysroot is built into that tcc) and `qemu-arm
-NAME`. `RSRT=path` (under the repository) chooses the runtime archive;
-the default is `runtime/librsrt.a`, and without it the candidate is
-linked against libc alone. While `tinyrust` can't compile, it says
-"not implemented" and every test is a SKIP.
+The host compiler produces an Arm object for each test. The native runner
+links it with the cross TinyCC, the test run's `libstd.a` and the runtime
+archive, then runs the executable with armrun. The container runner uses
+qemu-arm. `RSRT` overrides the runtime archive path.
 
 `stub/candidate.sh` stands in for `tinyrust` to test this path: for the
 four tests with a C twin in `stub/` it builds an object with
@@ -144,12 +141,13 @@ there for each run-pass run: Docker Desktop's bind mount can hide from the
 container a file the host removed and made again under the same name. The container's
 scratch is `/work/rsc-infra-run` in the volume.
 
-## On the board
+## RP2350 port
 
 The board binary is the board's port of tinyrust, `tinyrust-board/` in
 rp2350-native-linux, built against this tree by `board-port.sh`
 (`./build.sh --board`). Its packaging for the SD card, the on-board
-run-pass runner and the board smoke test are there too.
+run-pass runner and the board smoke test are there too. In this repository,
+`harness/smoke.sh` exercises the port under emulation.
 
 ## rustc's borrowck tests
 
