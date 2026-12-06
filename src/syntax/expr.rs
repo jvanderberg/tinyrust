@@ -835,6 +835,22 @@ impl Parser {
                 }
             }
         }
+        // If a kept block-like expression without `;` preceded a cfg-stripped
+        // trailing statement/expression, promote it back to the block's tail.
+        if tail.is_none() {
+            let stmts_sc = StmtId::vec_mut(&mut self.sc);
+            if stmts_sc.len() > m {
+                let last = stmts_sc[stmts_sc.len() - 1];
+                if let StmtKind::Expr(e) = self.ast[last].kind {
+                    stmts_sc.pop();
+                    let sattrs = self.ast[last].attrs;
+                    if !sattrs.is_empty() {
+                        self.ast.expr_attrs.push((e, sattrs));
+                    }
+                    tail = Some(e);
+                }
+            }
+        }
         let stmts = self.finish(m);
         self.expect(T::CloseBrace)?;
         let sp = self.sp_from(lo);

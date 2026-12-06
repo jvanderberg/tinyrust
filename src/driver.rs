@@ -246,7 +246,7 @@ pub fn parse<'a>(sys: &mut dyn Sys, args: &'a [&'a str]) -> Result<Options<'a>, 
                 Some(v) => return usage_err(sys, "unsupported edition (2021 or 2024)", v),
                 None => return usage_err(sys, "--edition needs a year", a),
             },
-            _ if a.starts_with("--cfg") => match value(args, &mut i, "--cfg") {
+            _ if a == "--cfg" || a.starts_with("--cfg=") => match value(args, &mut i, "--cfg") {
                 Some(v) if !v.is_empty() => o.cfgs.push(v),
                 _ => return usage_err(sys, "--cfg needs a predicate", a),
             },

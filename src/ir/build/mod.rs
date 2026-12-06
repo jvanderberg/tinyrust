@@ -2042,18 +2042,24 @@ impl<'a> B<'a> {
                 }
             },
             ExprKind::Assign(lhs, rhs) => {
-                if let ExprKind::Path(pth) = self.ast[lhs].kind {
+                let mut ulhs = lhs;
+                while let ExprKind::Paren(x) = self.ast[ulhs].kind {
+                    ulhs = x;
+                }
+                if let ExprKind::Path(pth) = self.ast[ulhs].kind {
                     let segs = self.ast.list(self.ast[pth].segs);
-                    if segs.len() == 1 && segs[0].name == crate::syntax::intern::sym::UNDERSCORE && self.t.res(lhs) == Res::None {
+                    if segs.len() == 1 && segs[0].name == crate::syntax::intern::sym::UNDERSCORE && self.t.res(ulhs) == Res::None {
                         let _ = self.operand(rhs);
                         self.assign(dest, Rvalue::Use(self.c_unit()), span);
                         return;
                     }
                 }
-                if matches!(self.ast[lhs].kind, ExprKind::Tuple(_)) {
-                    let tmp = self.to_temp_e(rhs);
-                    let rty = self.body.locals[tmp.0 as usize].ty;
-                    self.assign_destructure(lhs, Place::local(tmp), rty, span);
+                if matches!(self.ast[ulhs].kind, ExprKind::Tuple(_)) {
+                    let rty = self.adjusted_ty(rhs, self.ety(rhs));
+                    let tmp = self.temp(rty, span);
+                    self.expr_into(Place::local(tmp), rhs);
+                    self.initialized(tmp);
+                    self.assign_destructure(ulhs, Place::local(tmp), rty, span);
                     self.assign(dest, Rvalue::Use(self.c_unit()), span);
                     return;
                 }

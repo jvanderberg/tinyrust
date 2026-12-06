@@ -1,7 +1,7 @@
 //! `std::ptr`: `null`, `null_mut`, and the raw pointers' methods
 //! (`PtrExt`, in the prelude: tinyrust's raw pointers have none of their own).
 
-use super::intrinsics::{ptr_add, ptr_read, ptr_write};
+use super::intrinsics::{ptr_add, ptr_read, ptr_write, size_of};
 use super::slice::addr;
 
 /// A zero address, read as a pointer. G46: tinyrust rejects `0 as *const T`
@@ -18,6 +18,9 @@ pub fn null_mut<T>() -> *mut T {
 }
 
 pub unsafe fn copy_nonoverlapping<T>(src: *const T, dst: *mut T, count: usize) {
+    if size_of::<T>() == 0 {
+        return;
+    }
     let mut i = 0;
     while i < count {
         unsafe {

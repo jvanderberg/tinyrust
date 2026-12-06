@@ -125,6 +125,7 @@ impl<T> Default for Paged<T> {
 
 impl<T> Paged<T> {
     pub fn with_page(page: usize) -> Self {
+        assert!(page > 0, "Paged page size must be > 0");
         Paged { pages: Vec::new(), n: 0, page }
     }
     pub fn len(&self) -> usize {
@@ -334,7 +335,8 @@ impl I128 {
         self.hi < 0
     }
 
-    pub const fn unsigned_abs_u64(self) -> u64 {
+    pub fn unsigned_abs_u64(self) -> u64 {
+        debug_assert!(self.hi == 0 || self.hi == -1);
         if self.hi < 0 {
             self.lo.wrapping_neg()
         } else {

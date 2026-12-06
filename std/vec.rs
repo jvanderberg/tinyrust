@@ -461,6 +461,7 @@ impl<T: Clone> Vec<T> {
         }
     }
 
+    #[track_caller]
     pub fn extend_from_within<R: RangeBounds<usize>>(&mut self, src: R) {
         let r = slice_range(&src, self.len);
         let (start, end) = (r.start, r.end);

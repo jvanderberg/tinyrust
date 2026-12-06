@@ -4,6 +4,7 @@
 //! the items of a block when type checking reaches it, against that body's
 //! arena.
 
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -690,37 +691,39 @@ impl Sema {
         // E0038 waits for this pass's method signatures (std's pass, then
         // the crate's)
         self.dyn_checks = Some(Vec::new());
-        // uses: non-glob imports first (so explicit imports shadow globs),
-        // then globs and any remaining imports to a fixed point, then report.
-        let uses = core::mem::take(&mut pend.uses);
-        let mut left = Vec::new();
-        let mut added = false;
-        for &(u, sc) in uses.iter() {
-            let file = self.scope_file(sc);
-            if !self.use_tree(ast, u, sc, None, None, file, false, false, &mut added) {
-                left.push((u, sc));
+        // uses: non-glob imports first to a fixed point (so explicit imports
+        // shadow globs), then globs and any remaining imports to a fixed point,
+        // then report unresolved/conflicting imports once.
+        let mut pending = core::mem::take(&mut pend.uses);
+        let mut glob_defs: BTreeSet<(u32, Sym, u8)> = BTreeSet::new();
+        for _ in 0..8 {
+            let mut added = false;
+            let mut next = Vec::new();
+            for &(u, sc) in pending.iter() {
+                let file = self.scope_file(sc);
+                if !self.use_tree(ast, u, sc, None, None, file, false, false, &mut added, &mut glob_defs) {
+                    next.push((u, sc));
+                }
             }
-        }
-        let mut left2 = Vec::new();
-        for &(u, sc) in left.iter() {
-            let file = self.scope_file(sc);
-            if !self.use_tree(ast, u, sc, None, None, file, false, false, &mut added) {
-                left2.push((u, sc));
+            pending = next;
+            if !added {
+                break;
             }
         }
         for _ in 0..8 {
-            added = false;
-            for &(u, sc) in left2.iter() {
+            let mut added = false;
+            for &(u, sc) in pending.iter() {
                 let file = self.scope_file(sc);
-                self.use_tree(ast, u, sc, None, None, file, false, true, &mut added);
+                self.use_tree(ast, u, sc, None, None, file, false, true, &mut added, &mut glob_defs);
             }
             if !added {
                 break;
             }
         }
-        for &(u, sc) in left2.iter() {
+        let mut added = false;
+        for &(u, sc) in pending.iter() {
             let file = self.scope_file(sc);
-            self.use_tree(ast, u, sc, None, None, file, true, true, &mut added);
+            self.use_tree(ast, u, sc, None, None, file, true, true, &mut added, &mut glob_defs);
         }
         // the consts' types first: an alias's array length may name one
         // (`type Row = [u8; N]`, G33; an alias is resolved on first use)
@@ -1862,7 +1865,7 @@ impl Sema {
     /// `base_name`: the last name of the path `base` came from (what
     /// `{self}` in a nested import binds).
     #[allow(clippy::too_many_arguments)]
-    fn use_tree(&mut self, ast: &Ast, u: UseTreeId, scope: ScopeId, base: Option<Def>, base_name: Option<Sym>, file: FileId, report: bool, globs: bool, added: &mut bool) -> bool {
+    fn use_tree(&mut self, ast: &Ast, u: UseTreeId, scope: ScopeId, base: Option<Def>, base_name: Option<Sym>, file: FileId, report: bool, globs: bool, added: &mut bool, glob_defs: &mut BTreeSet<(u32, Sym, u8)>) -> bool {
         let tree = ast[u];
         let segs: Vec<ast::PathSeg> = ast.list(ast[tree.prefix].segs).to_vec();
         let mut cur = base;
@@ -1875,13 +1878,33 @@ impl Sema {
                     let own = if seg.name == sym::SELF_LOWER && i == 0 { cur_name.unwrap_or(seg.name) } else { seg.name };
                     let name = rename.unwrap_or(own);
                     let mut found = false;
+                    let mut conflict = false;
                     for ns in [Ns::Type, Ns::Value] {
                         if let Some(d) = self.use_step(cur, seg.name, scope, ns) {
-                            // (a nested import retried in the second round
-                            // finds its own earlier bindings)
-                            if name != sym::UNDERSCORE && self.lookup_in(scope, name, ns) != Some(d) {
-                                self.define(scope, name, ns, d, file, tree.sp);
-                                *added = true;
+                            if name != sym::UNDERSCORE {
+                                match self.lookup_in(scope, name, ns) {
+                                    None => {
+                                        self.define(scope, name, ns, d, file, tree.sp);
+                                        *added = true;
+                                    }
+                                    Some(prev) if prev == d => {}
+                                    Some(_) if glob_defs.remove(&(scope.0, name, ns as u8)) => {
+                                        // explicit import shadows an earlier glob binding
+                                        for entry in self.scopes.names_mut(scope).iter_mut() {
+                                            if entry.0 == name && entry.1 == ns {
+                                                entry.2 = d;
+                                            }
+                                        }
+                                        *added = true;
+                                    }
+                                    Some(_) => {
+                                        if report {
+                                            self.define(scope, name, ns, d, file, tree.sp);
+                                        } else {
+                                            conflict = true;
+                                        }
+                                    }
+                                }
                             }
                             found = true;
                         }
@@ -1889,7 +1912,7 @@ impl Sema {
                     if !found && report {
                         self.unresolved_import(cur, seg, file);
                     }
-                    return found || report;
+                    return (found && !conflict) || report;
                 }
             }
             match self.use_step(cur, seg.name, scope, Ns::Type) {
@@ -1917,6 +1940,7 @@ impl Sema {
                         for (n, ns, d) in names {
                             if self.lookup_in(scope, n, ns).is_none() {
                                 self.define(scope, n, ns, d, file, tree.sp);
+                                glob_defs.insert((scope.0, n, ns as u8));
                                 *added = true;
                             }
                         }
@@ -1928,6 +1952,7 @@ impl Sema {
                             let (name, ns) = (self.tcx.adt(a).variants[v / 2].name, [Ns::Value, Ns::Type][v % 2]);
                             if self.lookup_in(scope, name, ns).is_none() {
                                 self.define(scope, name, ns, Def::Variant(a, v as u32 / 2), file, tree.sp);
+                                glob_defs.insert((scope.0, name, ns as u8));
                                 *added = true;
                             }
                         }
@@ -1944,7 +1969,7 @@ impl Sema {
             UseKind::Nested(list) => {
                 let mut ok = true;
                 for &sub in ast.list(list) {
-                    ok &= self.use_tree(ast, sub, scope, cur, cur_name, file, report, globs, added);
+                    ok &= self.use_tree(ast, sub, scope, cur, cur_name, file, report, globs, added, glob_defs);
                 }
                 ok
             }

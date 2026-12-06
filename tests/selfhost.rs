@@ -36,6 +36,10 @@ fn assert_ok(src: &str) {
     );
 }
 
+fn diag_codes(src: &str) -> Vec<String> {
+    analyze_and_borrowck(src).into_iter().map(|d| String::from(d.code.unwrap_or("-"))).collect()
+}
+
 #[test]
 fn u128_and_i128_helpers() {
     // U128 checked_mul_add and wrapping_add across the 64-bit limb boundary
@@ -118,16 +122,46 @@ fn glob_import_explicit_shadowing() {
         mod b {
             pub fn f() -> i32 { 10 }
         }
+        mod reexp {
+            pub use super::b::*;
+        }
+        mod hop1 { pub use super::b::f; }
+        mod hop2 { pub use super::hop1::f; }
+        mod hop3 { pub use super::hop2::f; }
         mod c {
             use super::a::*;
             use super::b::f;
             pub fn run() -> i32 { f() + g() }
         }
+        mod d {
+            use super::a::*;
+            use super::reexp::f;
+            pub fn run() -> i32 { f() + g() }
+        }
+        mod e {
+            use super::a::*;
+            use super::hop3::f;
+            pub fn run() -> i32 { f() + g() }
+        }
         fn main() {
-            let _ = c::run();
+            let _ = c::run() + d::run() + e::run();
         }
         "#,
     );
+
+    // Duplicate explicit import reports E0428 exactly once (no fixed-point spam).
+    let dup = diag_codes(
+        r#"
+        mod a { pub fn f() {} }
+        mod b { pub fn f() {} }
+        mod c {
+            use super::a::f;
+            use super::b::f;
+        }
+        fn main() {}
+        "#,
+    );
+    assert_eq!(dup, vec!["E0428"]);
 }
 
 #[test]
@@ -137,15 +171,62 @@ fn tuple_destructuring_assignment_and_generic_assoc_const() {
         struct List<T> { _p: core::marker::PhantomData<T> }
         impl<T> List<T> {
             const EMPTY: usize = 0;
+            const NONE: Option<T> = None;
+        }
+        fn diverger() -> i32 {
+            let mut a = 1i32;
+            let mut b = 2i32;
+            (a, b) = return 0;
+            a + b
         }
         fn main() {
             let mut a = 1i32;
             let mut b = 2i32;
             (a, b) = (b, a);
-            let _ = (a, b, List::<u32>::EMPTY, List::<bool>::EMPTY);
+            ((a, b)) = (3, 4);
+            (_) = 5;
+            let none_u32 = List::<u32>::NONE;
+            let _: Option<u32> = none_u32;
+            let _ = (a, b, diverger(), List::<u32>::EMPTY, List::<bool>::EMPTY);
         }
         "#,
     );
+
+    // Mismatched turbofish on generic associated const is rejected.
+    let bad_ty = diag_codes(
+        r#"
+        struct List<T> { _p: core::marker::PhantomData<T> }
+        impl<T> List<T> {
+            const NONE: Option<T> = None;
+        }
+        fn main() {
+            let _: Option<bool> = List::<u32>::NONE;
+        }
+        "#,
+    );
+    assert!(bad_ty.iter().any(|c| c == "E0308"), "got {bad_ty:?}");
+
+    // Const eval must not silently overwrite a generic assoc const's type.
+    let bad_const = diag_codes(
+        r#"
+        struct List<T> { _p: core::marker::PhantomData<T> }
+        impl<T> List<T> {
+            const NONE: Option<T> = None;
+        }
+        const BAD: u32 = List::<u32>::NONE;
+        fn main() { let _ = BAD; }
+        "#,
+    );
+    assert!(!bad_const.is_empty(), "expected error for BAD const");
+
+    // 128-bit literal suffix in const must not silently adopt expected int type.
+    let bad_u128 = diag_codes(
+        r#"
+        const BAD: u64 = 1u128;
+        fn main() { let _ = BAD; }
+        "#,
+    );
+    assert!(!bad_u128.is_empty(), "expected error for 1u128 const");
 }
 
 #[test]
@@ -181,7 +262,7 @@ fn cfg_on_match_arms_and_tail_exprs() {
                 _ => 30,
             }
         }
-        fn tail() -> u32 {
+        fn tail_after_stripped() -> u32 {
             #[cfg(not(custom_flag))]
             {
                 "also stripped"
@@ -191,11 +272,30 @@ fn cfg_on_match_arms_and_tail_exprs() {
                 42
             }
         }
+        fn tail_before_stripped() -> u32 {
+            #[cfg(custom_flag)]
+            {
+                42
+            }
+            #[cfg(not(custom_flag))]
+            {
+                "also stripped"
+            }
+        }
         fn main() {
-            let _ = pick(0) + tail();
+            let _ = pick(0) + tail_after_stripped() + tail_before_stripped();
         }
         "#,
     );
+
+    // Out-of-order CfgGuard drops and empty push_cfgs isolation must remain safe.
+    let g1 = target::push_cfgs(&["outer_flag"]);
+    assert!(target::extra_cfg_word(b"outer_flag"));
+    let g_empty = target::push_cfgs(&[]);
+    assert!(!target::extra_cfg_word(b"outer_flag"));
+    drop(g1);
+    assert!(!target::extra_cfg_word(b"outer_flag"));
+    drop(g_empty);
 }
 
 #[test]

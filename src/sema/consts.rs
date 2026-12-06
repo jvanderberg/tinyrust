@@ -316,8 +316,15 @@ impl Sema {
                         let v = self.const_value(c)?;
                         let mut ty = self.consts[c.0 as usize].ty;
                         if let Some(e) = exp {
-                            if crate::sema::mono::has_param(&self.tcx, ty) {
-                                ty = e;
+                            if self.consts[c.0 as usize].self_ty.is_some() && crate::sema::mono::has_param(&self.tcx, ty) {
+                                let n = crate::sema::typeck::max_param_ty(&self.tcx, ty).map_or(0, |m| m as usize + 1);
+                                let mut binds = alloc::vec![None; n];
+                                if crate::sema::traits::match_ty(&self.tcx, ty, e, &mut binds) {
+                                    let args: Vec<TyId> = binds.into_iter().map(|b| b.unwrap_or(self.p.unit)).collect();
+                                    if self.tcx.subst(ty, &args) == e {
+                                        ty = e;
+                                    }
+                                }
                             }
                         }
                         Some((v, ty))
@@ -603,14 +610,14 @@ impl Sema {
                 Some((CVal::Float(f), t))
             }
             LitKind::Int => {
+                if matches!(l.suffix, Suffix::U128 | Suffix::I128) {
+                    self.unsupported(cx.file, sp, "a 128-bit integer");
+                    return None;
+                }
                 let it = match suffix_int(l.suffix) {
                     Some(it) => it,
                     None => match exp_kind {
                         TyKind::Int(it) => it,
-                        _ if matches!(l.suffix, Suffix::U128 | Suffix::I128) => {
-                            self.unsupported(cx.file, sp, "a 128-bit integer");
-                            return None;
-                        }
                         _ => IntTy::I32,
                     },
                 };

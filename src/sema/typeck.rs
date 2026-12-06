@@ -334,6 +334,7 @@ impl<'a> Ck<'a> {
                 }
                 self.assign_lhs = Some(lhs);
                 let lt = self.expr(lhs, None);
+                self.assign_lhs = None;
                 self.mark_mut(lhs);
                 lt
             }
@@ -350,6 +351,7 @@ impl<'a> Ck<'a> {
                 }
                 self.assign_lhs = Some(lhs);
                 let lt = self.expr(lhs, None);
+                self.assign_lhs = None;
                 self.mark_mut(lhs);
                 lt
             }
@@ -357,7 +359,7 @@ impl<'a> Ck<'a> {
     }
 }
 
-fn max_param_ty(tcx: &crate::ty::Tcx, t: TyId) -> Option<u32> {
+pub(crate) fn max_param_ty(tcx: &crate::ty::Tcx, t: TyId) -> Option<u32> {
     match tcx.kind(t) {
         TyKind::Param(i) => Some(*i),
         TyKind::Adt(_, xs) | TyKind::Tuple(xs) | TyKind::FnDef(_, xs) => xs.iter().filter_map(|&x| max_param_ty(tcx, x)).max(),
@@ -974,7 +976,11 @@ impl<'a> Ck<'a> {
             }
             ExprKind::Binary(op, a, b) => self.binary(e, op, a, b, exp),
             ExprKind::Assign(lhs, rhs) => {
-                if let ExprKind::Path(pth) = self.ast[lhs].kind {
+                let mut ulhs = lhs;
+                while let ExprKind::Paren(x) = self.ast[ulhs].kind {
+                    ulhs = x;
+                }
+                if let ExprKind::Path(pth) = self.ast[ulhs].kind {
                     let segs = self.ast.list(self.ast[pth].segs);
                     if segs.len() == 1 && segs[0].name == sym::UNDERSCORE {
                         self.expr(rhs, None);
@@ -1588,6 +1594,35 @@ impl<'a> Ck<'a> {
                 ty = self.mk(TyKind::FnDef(f, args));
             }
         }
+        if let Def::Const(c) = d {
+            if let Some(self_ty) = self.s.consts[c.0 as usize].self_ty {
+                let raw_ty = self.s.consts[c.0 as usize].ty;
+                let max_p = match (max_param_ty(&self.s.tcx, self_ty), max_param_ty(&self.s.tcx, raw_ty)) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (a, b) => a.or(b),
+                };
+                if let Some(m) = max_p {
+                    let n = (m + 1) as usize;
+                    let vars: Vec<TyId> = (0..n).map(|_| self.inf.new_var(VarKind::Gen)).collect();
+                    let inst_self = self.s.tcx.subst(self_ty, &vars);
+                    let segs = self.ast.list(self.ast[path].segs);
+                    if segs.len() == 2 && segs[0].name == sym::SELF_UPPER {
+                        if let Some(cur_self) = self.self_ty {
+                            let _ = self.unify(inst_self, cur_self);
+                        }
+                    } else if let TyKind::Adt(a, _) = *self.s.tcx.kind(self_ty) {
+                        let adt_n = self.s.adtinfo[a.0 as usize].params as usize;
+                        if let Some(args) = self.path_type_args(path, adt_n) {
+                            let want = self.adt_ty(a, args);
+                            if !self.unify(inst_self, want) {
+                                self.mismatch(self.ast[e].sp, want, inst_self);
+                            }
+                        }
+                    }
+                    ty = self.s.tcx.subst(raw_ty, &vars);
+                }
+            }
+        }
         // `None::<i32>`, `Option::<i32>::None`: the enum's type arguments
         if let Def::Variant(a, _) = d {
             let n = self.s.adtinfo[a.0 as usize].params as usize;
@@ -1776,14 +1811,7 @@ impl<'a> Ck<'a> {
                 if self.s.const_init(c).is_none() {
                     self.s.const_value(c);
                 }
-                let ty = self.s.consts[c.0 as usize].ty;
-                if self.s.consts[c.0 as usize].self_ty.is_some() && crate::sema::mono::has_param(&self.s.tcx, ty) {
-                    let n = max_param_ty(&self.s.tcx, ty).map_or(0, |m| m + 1);
-                    let vars: Vec<TyId> = (0..n).map(|_| self.inf.new_var(VarKind::Gen)).collect();
-                    self.s.tcx.subst(ty, &vars)
-                } else {
-                    ty
-                }
+                self.s.consts[c.0 as usize].ty
             }
             Def::Variant(a, v) => {
                 self.t.res[e.index()] = Res::Ctor(a, v);
