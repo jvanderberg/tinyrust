@@ -1,40 +1,29 @@
-# tests/coverage: the coverage audit
+# Feature coverage probes (`tests/coverage`)
 
-Probes of common Rust, one per checklist item in
-[docs/coverage.md](../../docs/coverage.md), which also holds the
-matrix and the ranked gap list. Owner: worker A (M6), branch `rsc6/coverage`.
+Small, self-contained Rust programs probing individual language features and `std` methods, paired with the checklist and gap matrix in [docs/coverage.md](../../docs/coverage.md).
+
+## Usage
 
 ```sh
-tests/coverage/run.sh                      # every probe; writes results.tsv and results.md
-tests/coverage/run.sh --only str iter/zip  # an area or single probes (results not saved)
-python3 tests/coverage/counts.py docs/coverage.md   # the checklist's counts table
+bash tests/coverage/run.sh                      # run all probes; updates results.tsv and results.md
+bash tests/coverage/run.sh --only str iter/zip  # run one area or specific probes (does not overwrite results)
+python3 tests/coverage/counts.py docs/coverage.md
 ```
 
-- `AREA/NAME.rs` is a probe when it has a `//@ rank: N` line; other `.rs`
-  files are helpers (a `mod foo;` file). `//@ item:` and `//@ src:` say
-  what it covers, `//@ by-design: WHY` marks what tinyrust leaves out on purpose,
-  and `//@ run-args:` and `NAME.stdin` are its inputs, as in run-pass.
-- A probe is valid under rustc 2021 and prints something deterministic. It
-  doesn't print HashMap order or addresses.
-- `run.sh` builds each probe with the harness's oracle
-  (rustc, armv7-unknown-linux-musleabi) and with tinyrust (the M6 std via
-  `-Z build-std`), runs both through the harness's runner (`runner.sh`:
-  `native.sh` and armrun by default, `TINYRUST_RUNNER=docker` for
-  `in-container.sh` and qemu-arm), and `classify.py` sorts them into
-  `works`, `wrong`, `reject-c`, `reject-l`, `design`, `crash`, plus
-  `probe-error` (fix the probe) and `not-run`.
-- `results.tsv` has one line per probe: probe, rank, class, and the first
-  error or difference.
-- The runtime is runner.sh's `tinyrust_rsrt`: `runtime/librsrt.a`, or
-  `runtime/build-native/librsrt.a` (built when stale) with the native
-  runner. Native needs `harness/native-setup.sh` run once.
-- `TINYRUST_TREE=DIR/tinyrust RESULTS=results-preview run.sh` runs another tree's
-  tinyrust, std and runtime (a preview merge) against the same probes.
-- `gaps.py` groups every error in `results.tsv` into gap keys (a missing
-  `T::method`, a std path, or the message) and weights each one by the
-  probes it blocks (8 / 4 / 2 / 1 for ranks 1–4). docs/coverage.md's
-  top-30 list is made from it by hand.
-- On the shared Mac, wrap each heavy step in `~/.cache/rsc-heavy/heavy.sh`
-  (at most two heavy jobs at a time): first the tinyrust build, then the
-  run (see run.sh's header). run.sh keeps `JOBS` and `CARGO_BUILD_JOBS` at
-  3.
+## Probe format
+
+A file `AREA/NAME.rs` is treated as a probe when it contains `//@ rank: N` (1 = most common, 4 = rare); other `.rs` files in the directory are module helpers. Optional directives:
+
+- `//@ item:` / `//@ src:`: checklist entry and reference source.
+- `//@ by-design: WHY`: feature intentionally outside `tinyrust`'s subset.
+- `//@ run-args:` and `NAME.stdin`: runtime inputs (same format as `tests/run-pass/`).
+
+Probes must compile under `rustc` edition 2021 and produce deterministic output (no `HashMap` iteration order or pointer addresses).
+
+## How it runs
+
+`run.sh` builds each probe with `rustc` (`armv7-unknown-linux-musleabi`) and with `tinyrust`, runs both through `harness/runner.sh` (`native.sh` + `armrun` by default, or `TINYRUST_RUNNER=docker`), and classifies each result via `classify.py` into `works`, `wrong`, `reject-c` (compile error), `reject-l` (link error), `design`, `crash`, `probe-error`, or `not-run`.
+
+- `results.tsv` records one row per probe (`probe`, `rank`, `class`, and first error/diff).
+- `gaps.py` groups failures into gap keys weighted by rank (8 / 4 / 2 / 1 for ranks 1–4).
+- Set `TINYRUST_TREE=DIR/tinyrust RESULTS=results-alt` to run the probes against another checkout without overwriting `results.tsv`/`results.md`.

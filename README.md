@@ -1,81 +1,92 @@
 # tinyrust
 
-tinyrust compiles a subset of Rust for 32-bit machines. The compiler is small enough to run on an embedded system, where you can compile, link, and run a program locally. You can also cross-compile from macOS or Linux. The compiler itself is written in `no_std` Rust with `alloc`.
+`tinyrust` is a self-hosting compiler for a practical subset of Rust targeting 32-bit Thumb-2 Linux (musl, soft-float, static binaries). It is written in `no_std` Rust with `alloc` and is small enough to compile, link, and run Rust programs directly on an RP2350 microcontroller, or cross-compile from macOS and Linux.
 
-## What you can write
+## Supported Rust subset
 
-- **Language.** Structs, enums, pattern matching, references and slices, moves and borrowing, generics, traits, closures, and iterator chains. Supported trait features include associated types and dynamic dispatch through `dyn Trait`.
-- **Library.** The bundled Rust library, std-lite, provides familiar types including `Vec`, `String`, `Box`, `Rc`, `RefCell`, `Option`, `Result`, `HashMap`, and `HashSet`. It includes formatting, file I/O, and Unix path operations using `Path` and `PathBuf`. [Library source](std/)
-- **Threads.** Spawn and join threads, or use scoped threads to borrow local data. Share state with `Arc`, mutexes, condition variables, and atomics. [Scoped thread example](tests/run-pass/std_thread_scope.rs) · [Thread pool example](tests/run-pass/std_thread_pool.rs)
-- **Systems code.** Unsized newtypes such as `Path` work. Programs can call C functions and pass pointers to `#[repr(C)]` structs, for example to give libc a buffer with the layout it expects. [Unsized newtype example](tests/run-pass/unsized_newtype.rs) · [C layout example](tests/run-pass/repr_c_ffi.rs)
+`tinyrust` targets the behavior of `rustc` (edition 2021 by default, with `--edition 2024` supported). Overflow checks are enabled by default and can be disabled with `-C overflow-checks=off`.
 
-**Limits.** User-defined `macro_rules!` macros, `i128`/`u128`, and async Rust are outside the subset. Built-in macros such as `println!` work. The standard library API is partial. The coverage audit records individual programs and their outcomes, and the language plan describes the supported forms of features such as closures and iterators. [Coverage audit](docs/coverage.md) · [Language details](docs/m6-plan.md)
+What works today:
 
-Some accepted programs differ from rustc. For example, a caller can see the concrete type returned by `-> impl Trait`, iterating an array by value allocates, and panic columns can differ after wide characters. Trait upcasting and by-value calls on trait objects are unsupported. [Known differences from rustc](CONTRIBUTING.md#known-differences-from-rustc-accepted)
+- Core language: structs, enums, unions, tuples, arrays, slices, pattern matching (including guards, ranges, and slice patterns), references, moves, NLL borrow checking, drop elaboration, generics, traits, associated types, `dyn Trait`, closures, `for` loops, `const`/`static`, and `#[cfg]` / `--cfg`.
+- Standard library (`std/`): `Vec`, `String`, `Box`, `Rc`, `Arc`, `Cell`, `RefCell`, `Cow`, `Option`, `Result`, `HashMap`, `HashSet`, `BTreeMap`, `BTreeSet`, `VecDeque`, `BinaryHeap`, `LinkedList`, iterators, formatting (`println!`, `format!`, `write!`), `std::io`, `std::fs`, `std::env`, Unix `Path`/`PathBuf`, and `alloc` re-exports.
+- Concurrency: `std::thread::{spawn, Builder, scope, park, sleep}`, `Mutex`, `RwLock`, `Condvar`, `Barrier`, `Once`, `OnceLock`, `mpsc` channels, and 8/32-bit atomics (see [tests/run-pass/std_thread_scope.rs](tests/run-pass/std_thread_scope.rs) and [tests/run-pass/std_thread_pool.rs](tests/run-pass/std_thread_pool.rs)).
+- FFI and layout: `extern "C"`, raw pointers, `#[repr(C)]`, `#[repr(transparent)]`, integer enum reprs, and unsized newtypes such as `Path` and `OsStr` (see [tests/run-pass/repr_c_ffi.rs](tests/run-pass/repr_c_ffi.rs) and [tests/run-pass/unsized_newtype.rs](tests/run-pass/unsized_newtype.rs)).
 
-## Design goals
+Outside the subset:
 
-- **rustc is the authority.** rustc decides what valid Rust means. For the Rust that tinyrust accepts, the goal is the same behaviour as a rustc build: which programs compile, what they print, how they exit and where they panic. The output doesn't have to match rustc's in every detail. Anything outside the subset can still be built with rustc on a host.
-- **Fit small machines.** Keep the compiler executable small and limit peak memory while compiling.
-- **Safe by default.** Overflow checks are on (`-C overflow-checks=off` turns them off). The default edition is 2021, and `--edition 2024` is accepted.
-- **Reuse existing tools.** tinyrust writes ELF objects and invokes an external linker according to the target's linker flavor. It supports a C compiler driver (`cc` by default), `ld.lld` and `rust-lld`.
+- User-defined `macro_rules!` and proc macros (built-in macros such as `println!`, `format!`, `vec!`, `assert!`, `matches!`, `cfg!`, `include_str!`, and `include_bytes!` are supported).
+- `i128` / `u128` primitives and `async`/`await`.
+- Trait upcasting and by-value calls on trait objects (`Box<dyn FnOnce>`).
+- Full `std` parity; see [std/README.md](std/README.md) for what `std-lite` implements and [CONTRIBUTING.md#known-differences-from-rustc](CONTRIBUTING.md#known-differences-from-rustc) for intentional differences from `rustc`.
 
-[Compiler design and decisions](docs/rust-compiler-plan.md)
+## Building and running
 
-## Code generation targets
-
-Thumb-2 is the first implemented backend. It emits little-endian Arm code with a soft-float ABI for statically linked musl Linux programs.
-
-On a development host, select a target by triple (`--target NAME`) or supply a rustc target-spec file (`--target FILE.json`). The target supplies the compiler's target `cfg` values and linker settings. The default, `thumbv7em-unknown-linux-musleabi`, is tinyrust's built-in target. Its name is the LLVM triple. rustc has no built-in target with that name.
-
-## Build and use
-
-On the host, run these commands from the repository root with the pinned Rust toolchain (`rust-toolchain.toml`). This example compiles the supplied hello program to an Arm object using the embedded std-lite source.
+Requires the Rust toolchain pinned in `rust-toolchain.toml`:
 
 ```sh
 ./build.sh --host
 target/release/tinyrust -Z std=source -c tests/run-pass/hello.rs -o hello.o
 ```
 
-## Running the compiler on its target
+`tinyrust` emits relocatable 32-bit Thumb-2 ELF objects and invokes an external linker (`cc` by default, or `ld.lld`/`rust-lld` depending on the target spec) to link against `libstd.a` and the C runtime `librsrt.a`.
 
-A port is a crate that supplies a `Sys` implementation, allocator, entry point, linker script, default paths and a `Target`. The library's `small` feature reduces compiler size. The `stack-limit` feature enables stack checks for machines with a fixed stack.
+The built-in target is `thumbv7em-unknown-linux-musleabi` (an LLVM triple; `rustc` has no built-in target of that name). On a host, pass `--target NAME` or a `rustc` target-spec JSON file (`--target FILE.json`) to override target `cfg` values and linker flags.
 
-## How a compile works
+## Self-hosting
 
-1. The lexer and parser turn source into syntax trees with source spans. [Syntax](src/syntax/)
-2. Semantic analysis resolves names, checks types, and instantiates generic functions. [Semantic analysis](src/sema/)
-3. The IR builder represents each function body as a control-flow graph. [Intermediate representation](src/ir/)
-4. The borrow checker checks initialization, moves, and loans. Drop elaboration inserts the operations that destroy values. [Borrow checking](src/borrowck/)
-5. The backend lowers the IR to Thumb-2 instructions, allocates registers, and writes a relocatable ELF object. [Code generation](src/codegen/)
-6. The driver runs the target's linker on the object, compiled std-lite (`libstd.a`) and the C runtime (`librsrt.a`), producing a static Linux executable. [Driver](src/driver.rs) · [Targets](src/target.rs) · [Runtime ABI](runtime/rsrt.h)
-
-## RP2350 port
-
-The first and only port runs on a specific RP2350 board with a Cortex-M33, no MMU and a few MiB of PSRAM. This is where tinyrust is tested on real hardware. The port lives in rp2350-native-linux, which provides the `thumbv7em-atrans-linux-musleabi` target spec in `atrans/`. On the board, tinyrust compiles Rust source and invokes TinyCC to link an ATRANS executable. [Board port and SD card packaging](https://github.com/jvanderberg/rp2350-native-linux/tree/main/tinyrust-board)
-
-To build the port against this tree, run `./build.sh --board`. Set `RP2350_LINUX` to the rp2350-native-linux checkout if it is outside the default location (the parent directory). The port's text budget is **768 KiB**.
-
-The compiler processes function bodies individually so it can release their IR as it goes. The memory test budgets **2.5 MiB (2,560 KiB) peak** for compiling a small run-pass program of **200 source lines or fewer** to an object. It measures the board compiler under emulation and reports larger programs separately. [Memory test and measurement method](harness/memcheck.sh)
-
-Larger programs compile too, given the memory. [mc-rs](https://github.com/jvanderberg/rp2350-native-linux/tree/main/extras/rust/mc), a roughly 6,700-line Rust file manager in the style of Midnight Commander, builds on the board in 36.7 seconds at a 3,108 KiB peak. tinyrust compiles a user crate as a whole, so a large program needs a free memory block of about that size.
-
-## Testing
-
-From the repository root, run:
+`tinyrust` compiles itself via a single-crate Linux entry point in [src/selfhost.rs](src/selfhost.rs):
 
 ```sh
-cargo test               # compiler unit tests
-std-tests/run.sh         # std-lite against Rust's standard library
-harness/run.sh           # run-pass and borrow-checker comparisons
+bash harness/bootstrap.sh
 ```
 
-The native runner executes both compilers' output on the host with armrun, a Unicorn-based Arm Linux emulator. Run-pass compares output and exit or panic behavior against rustc's `armv7-unknown-linux-musleabi` build. The borrow-checker suite compares acceptance and diagnostics, recording cases where tinyrust misses an error. [Harness setup and test commands](harness/README.md)
+The bootstrap script runs three stages:
 
-The fuzzer generates programs and minimizes differences from rustc. The coverage suite uses small, named probes so you can look up a particular language feature or library method. [Differential fuzzer](harness/fuzz/README.md) · [Running coverage probes](tests/coverage/README.md)
+1. Builds Stage 0 with host `rustc`, plus `std.rmeta`, `libstd.a`, and `librsrt.a`.
+2. Compiles `src/selfhost.rs` with Stage 0 into `stage1.o` and links the Thumb-2 `stage1` executable.
+3. Runs `stage1` under `armrun` (or `qemu-arm` in CI) to compile `src/selfhost.rs` into `stage2.o` and verifies `stage1.o` and `stage2.o` are byte-for-byte identical.
 
-## Working on tinyrust
+## Compiler pipeline
 
-The contributor guide covers the source layout, interfaces between the passes, install layout, conventions, and known differences from rustc. [CONTRIBUTING.md](CONTRIBUTING.md)
+1. **Syntax** ([src/syntax/](src/syntax/)): lexer, recursive-descent parser, arena-allocated AST, and string interner.
+2. **Semantic analysis** ([src/sema/](src/sema/)): module loading, name resolution, type inference, trait solving, const evaluation, and monomorphization.
+3. **IR** ([src/ir/](src/ir/)): control-flow graph IR builder, printer, and validator.
+4. **Borrow checking** ([src/borrowck/](src/borrowck/)): initialization, moves, NLL loan checking, and drop elaboration.
+5. **Codegen** ([src/codegen/](src/codegen/)): type layout, Thumb-2 instruction selection, register allocation, and ELF object emission.
+6. **Driver and runtime** ([src/driver.rs](src/driver.rs), [src/target.rs](src/target.rs), [runtime/rsrt.h](runtime/rsrt.h)): CLI, `.rmeta` std loading, and invoking the linker.
 
-tinyrust is built by a team of AI agents with a shared backlog, a merge queue and rustc as the oracle. [How tinyrust is built](docs/process.md)
+Function bodies stream through IR construction, borrow checking, and lowering one at a time so peak memory stays bounded on small machines.
+
+## RP2350 Linux port
+
+The library crate is `no_std` + `alloc`; all OS interaction goes through the `Sys` trait in [src/sys.rs](src/sys.rs). Ports provide a `Sys` implementation, allocator, entry point, linker script, and `Target`, typically enabling the `small` and `stack-limit` Cargo features to trim binary size and enforce a fixed stack limit.
+
+The `rp2350-native-linux` port (Cortex-M33, no MMU, a few MiB of PSRAM, TinyCC as linker) lives in [rp2350-native-linux/tinyrust-board](https://github.com/jvanderberg/rp2350-native-linux/tree/main/tinyrust-board). Build it against this checkout with:
+
+```sh
+./build.sh --rp2350-linux   # set RP2350_LINUX if the checkout isn't in ../
+```
+
+Size and memory budgets for `rp2350-native-linux`:
+
+- Compiler `.text` budget: **768 KiB** (currently ~675 KiB with `rustc -Oz` + LTO).
+- Small-program compile peak (200 lines or fewer, measured by [harness/memcheck.sh](harness/memcheck.sh)): **2,560 KiB**.
+- Larger programs work when enough RAM is available; for example, [mc-rs](https://github.com/jvanderberg/rp2350-native-linux/tree/main/extras/rust/mc) (~6,700 lines) compiles on the RP2350 in 36.7 s at a 3,108 KiB peak.
+
+## Testing and CI
+
+```sh
+cargo test                 # compiler unit and integration tests
+bash std-tests/run.sh      # std-lite checked against Rust's std
+bash harness/run.sh        # run-pass (652) and borrowck (1,495) differential suites
+bash harness/bootstrap.sh  # 3-stage self-hosting bootstrap
+```
+
+The differential harness compares output, exit status, panic location, and borrow-checker diagnostics against `rustc` (`armv7-unknown-linux-musleabi`), executing Thumb-2 binaries under `armrun` (Unicorn) or `qemu-arm`. See [harness/README.md](harness/README.md) for setup details, [harness/fuzz/README.md](harness/fuzz/README.md) for the differential fuzzer, and [tests/coverage/README.md](tests/coverage/README.md) for the feature coverage probes.
+
+GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs four jobs on every push and PR: compiler tests + zero-warning `thumbv7m` library build, `std-tests` + borrowck corpus, the full LIR and v0 `run-pass` suites under `qemu-arm`, and the 3-stage self-hosting bootstrap.
+
+## Contributing and design docs
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for source layout, internal interfaces, install paths, and coding conventions. Earlier architecture notes and milestone plans live in [docs/](docs/).

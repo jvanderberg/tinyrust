@@ -1,160 +1,75 @@
-# harness: differential tests
+# Differential test harness
 
-The host harness compares tinyrust with rustc. For run-pass tests, rustc
-builds the oracle for `armv7-unknown-linux-musleabi`. The native runner
-executes both Arm programs with [armrun](armrun/), a Unicorn-based Arm
-Linux emulator. Borrow-checker tests compare the two compilers' diagnostics
-directly on the host. [Test corpus](../tests/README.md)
+The harness compares `tinyrust` against the pinned `rustc` toolchain (`rust-toolchain.toml`).
 
-```sh
-harness/run.sh                # run-pass and borrowck: oracle vs. candidate
-harness/run.sh run-pass --milestone M1
-harness/run.sh run-pass --only hello fizzbuzz
-harness/run.sh run-pass --bless   # rewrite tests/run-pass/*.stdout, *.outcome from the oracle
-harness/run.sh run-pass --regalloc=off   # the candidate with -Z regalloc=off (lowering v0, the reference; host only)
-harness/run.sh borrowck
-CANDIDATE=harness/stub/candidate.sh harness/run.sh run-pass --only hello panic_bounds float_arith int_arith
-harness/fetch-rustc-tests.sh [--volume]   # rustc's tests/ui/borrowck and tests/ui/nll
-```
+- **`run-pass`**: compiles each test with `rustc` (`armv7-unknown-linux-musleabi`, static musl) and with `tinyrust`, links the `tinyrust` object, runs both 32-bit Arm binaries under `armrun` or `qemu-arm`, and compares outcomes.
+- **`borrowck`**: runs `rustc --emit=metadata` and `tinyrust --emit=metadata` on the host and compares accept/reject decisions and error codes.
+- **`bootstrap.sh`**: runs the 3-stage self-hosting bootstrap (`stage1.o == stage2.o`).
 
-Needs: rustup with the pinned toolchain (`rust-toolchain.toml`; `run.sh`
-adds the `armv7-unknown-linux-musleabi` target to it), python3, and either
-the native runner's tools or Docker with the `rp2350-native-tcc` image and
-the `rp2350-native-work` volume holding the cross tcc
-(`/work/tcc-cross-board`, from `tcc/`). `tcc/`, `atrans/` and the sysroot
-come from the rp2350-native-linux checkout in `RP2350_LINUX` (default: the
-parent directory, where this repository is its `tinyrust/` submodule). The
-Docker paths (`/native/tinyrust/...`) assume that submodule layout.
+See [tests/README.md](../tests/README.md) for the test corpus layout.
 
-## Native runner (no Docker)
+## Common commands
 
 ```sh
-brew install unicorn arm-none-eabi-gcc   # Debian: libunicorn-dev gcc-arm-none-eabi
-harness/native-setup.sh              # once, and after tcc's patches or armrun change
+bash harness/run.sh                                # run-pass and borrowck
+bash harness/run.sh run-pass --milestone M1        # filter by milestone tag
+bash harness/run.sh run-pass --only hello fizzbuzz # run specific tests
+bash harness/run.sh run-pass --regalloc=off        # test v0 fallback lowering
+bash harness/run.sh run-pass --bless               # regenerate *.stdout and *.outcome from rustc
+bash harness/run.sh borrowck                       # borrow-checker corpus only
+bash harness/bootstrap.sh                          # 3-stage self-hosting bootstrap
+bash harness/gate.sh fast run-pass borrowck        # timed gate runner
 ```
 
-`native-setup.sh` builds into `NATIVE_WORK` (default
-`~/.cache/rp2350-native-work`, the volume's counterpart, shared by every
-checkout; one setup at a time, and each file renamed into place, so runs
-in other checkouts are safe): the patched tinycc as a host cross compiler
-(`tcc-cross-board/armv7m-tcc`, the board's sysroot from
-`out/atrans-sysroot.tar.gz` built in), and `bin/armrun`. From then on
-`run.sh`, `fuzz.sh`, `bench.sh`, `bench-compile.sh`, `smoke.sh`,
-`lower-link-test.sh` and `codegen-link-test.sh` run on the host
-([`runner.sh`](runner.sh); `TINYRUST_RUNNER=docker` goes back to the
-container): [`native.sh`](native.sh) is in-container.sh's half, with the
-programs run in parallel. The link tests use the cross tcc where the
-container used the board's tcc under qemu-arm (one source, one sysroot).
+## Runners and linking
 
-[`armrun`](armrun/armrun.c) takes qemu-arm's place: Unicorn (qemu's CPU
-emulator as a library) runs the static Arm programs, and armrun is the
-Linux they see: the ELF loader, the stack and auxv, the kuser helper page,
-both thread-pointer schemes (TPIDRURO for rustc's musl, the get_tls
-syscall for the board's) and the system calls static musl and std make,
-done with the host's. One thread (spawn, vfork and fork are host forks,
-as qemu-user makes them, and execve runs the host's program, or armrun
-for an Arm one); a program's signal handlers are not run (a fault or
-abort ends it, exit status 128+N, without a host crash report).
-`armrun -strace` logs the system calls, and an unsupported one says so
-on stderr. For the benchmarks, `-hist FILE` (bench.sh) and `-trace FILE`
-(bench-compile.sh) count instructions as qemu-arm -singlestep -d exec
-does, Thumb IT blocks' skipped instructions included: per function the
-counts are qemu's (the programs' totals differ by a few hundred, libc's
-start on another environment).
+Three execution setups are supported:
 
-The runtime archive: `runtime/librsrt.a` (`build.sh gcc`, the board's)
-while it is newer than the runtime's sources, else
-`runtime/build-native/librsrt.a`, which `runtime/build.sh native`
-(arm-none-eabi-gcc for the atrans gcc's target and ABI) makes in a second
-when needed. That one is never copied to `librsrt.a`: the board's
-packaging ships only the atrans gcc's.
-
-Still in a container: `runtime/build.sh gcc` (the board's librsrt.a: the
-atrans gcc is a Linux program), `fetch-rustc-tests.sh --volume`, and the
-Buildroot builds that make the sysroot tarball.
-
-## The oracle
-
-Host `rustc`, the pinned 1.97.1, for **`armv7-unknown-linux-musleabi`**: a
-32-bit Arm target, so `usize` is 32 bits and overflow happens where it
-does in tinyrust programs. Static, linked by the toolchain's own `rust-lld` with
-musl's self-contained crt objects and libc, so no cross linker is needed:
+### 1. Native host runner (`armrun` + `armv7m-tcc`, macOS and Linux)
 
 ```sh
-rustc +1.97.1 --edition 2021 --target armv7-unknown-linux-musleabi \
-  -C overflow-checks=on -C debuginfo=0 \
-  -C linker=rust-lld -C linker-flavor=ld.lld -C link-self-contained=yes -C target-feature=+crt-static \
-  -o prog prog.rs
-qemu-arm prog          # in rp2350-native-tcc
+brew install unicorn arm-none-eabi-gcc   # Debian/Ubuntu: libunicorn-dev gcc-arm-none-eabi
+bash harness/native-setup.sh             # builds armv7m-tcc and armrun into ~/.cache/rp2350-native-work
 ```
 
-The panic strategy is rustc's default, unwind: a panic in `main` exits
-101, as `librsrt.a`'s `rs_panic_*` do (plan 7), so no status mapping is
-needed. (`panic=abort` would exit by SIGABRT, 134.)
+`native-setup.sh` uses `RP2350_LINUX` (default `../`) for TinyCC patches and the `rp2350-native-linux` musl sysroot (`out/atrans-sysroot.tar.gz`). Once built, `runner.sh` selects `TINYRUST_RUNNER=native` automatically.
 
-## The candidate
+[`armrun`](armrun/armrun.c) runs static 32-bit Arm Linux musl binaries on Unicorn (without Docker or `qemu-arm`), implementing the ELF loader, Linux syscalls, green threads (`clone(CLONE_THREAD)` + futexes), signals, and instruction histograms (`-hist` / `-trace`) for benchmarks.
 
-The host compiler produces an Arm object for each test. The native runner
-links it with the cross TinyCC, the test run's `libstd.a` and the runtime
-archive, then runs the executable with armrun. The container runner uses
-qemu-arm. `RSRT` overrides the runtime archive path.
+### 2. Standalone Linux / CI runner (`qemu-arm` + `rust-lld`)
 
-`stub/candidate.sh` stands in for `tinyrust` to test this path: for the
-four tests with a C twin in `stub/` it builds an object with
-`arm-none-eabi-gcc`, which the cross tcc links and qemu-arm runs. Three
-pass (one prints its floats with C's `%.17g`, one panics in the runtime's
-layout) and `int_arith` fails on purpose.
+Without `rp2350-native-linux` or TinyCC (as in [.github/workflows/ci.yml](../.github/workflows/ci.yml)), install `gcc-arm-none-eabi`, `qemu-user`, musl ARM headers (`SYSROOT`), and `rustup target add armv7-unknown-linux-musleabi`, then run:
 
-## The comparison (compare.py)
+```sh
+TINYRUST_RUNNER=native \
+TINYRUST_EXEC=qemu-arm \
+TINYRUST_LINK_CMD="$PWD/harness/lld-link.sh" \
+SYSROOT=/path/to/musl-arm-sysroot \
+bash harness/run.sh run-pass
+```
 
-The operating outcome, not bytes (plan, Decisions and section 8):
+`harness/lld-link.sh` links Thumb-2 objects using `rust-lld`, `rustc`'s bundled `armv7-unknown-linux-musleabi` `crt*.o`/`libc.a`, and `arm-none-eabi-gcc`'s soft-float `libgcc.a`. `harness/bootstrap.sh` falls back to `lld-link.sh` and `qemu-arm` automatically when `armv7m-tcc` or Unicorn are absent.
 
-- **stdout**, line by line. Text between numbers must match exactly.
-  Integers must match exactly (so `{:03}` is checked); a number with a
-  `.`, an exponent, `inf` or `NaN` is compared as a value: equal as f64, or
-  equal after rounding both to f32 (the comparison doesn't know the
-  type, so a value printed at f32 precision passes for an f64 too).
-- **the status class**: `0`, `101` (a panic), or other (an exit status, a
-  signal, or 124 for the 10 s timeout). The status itself is recorded
-  but not compared.
-- **for a panic, where**: `LINE:COL` from `panicked at FILE:LINE:COL:` on
-  stderr. The file name and the message's wording are not compared;
-  stderr is not compared otherwise.
+### 3. Container runner (`TINYRUST_RUNNER=docker`)
 
-The expected results are committed beside each test (`NAME.stdout`,
-`NAME.outcome`, written by `--bless`). Each run also checks that the
-oracle still agrees with them, so a toolchain change shows up.
+Uses the `rp2350-native-tcc` Docker image and `rp2350-native-work` volume (`harness/in-container.sh` with `qemu-arm`), assuming `tinyrust/` is checked out as a submodule of `rp2350-native-linux`.
 
-**borrowck**: `rustc --emit=metadata` and `tinyrust --emit=metadata` on
-the host; each test's `//@ expect:` line (`accept`, `reject` for an error
-without a code, or the codes) must match the oracle, and the candidate is
-compared with it. A false reject fails the run (plan 8: they block CI); a
-missed error is counted as MISS. A test carrying `//@ known: OWNER:
-REASON` (a bug that has an owner, listed in `tests/borrowck/KNOWN.md`) and
-getting a different result prints `KNOWN` and is counted as known, without
-failing the run; once it passes it prints `FIXED` and fails the run, so the
-line gets removed. `import-rustc-tests.py` keeps the known lines when it
-rewrites the `rustc_*` tests.
+## How `run-pass` compares results (`compare.py`)
 
-Work files go to `target/harness/` (ignored by git), a new `run-ID/`
-there for each run-pass run: Docker Desktop's bind mount can hide from the
-container a file the host removed and made again under the same name. The container's
-scratch is `/work/rsc-infra-run` in the volume.
+- **stdout**: line by line. Text and integers must match exactly; floating-point numbers (`.`, exponent, `inf`, `NaN`) are compared numerically as `f64` or after rounding both to `f32`.
+- **Exit class**: `0`, `101` (panic), or `other` (non-zero exit, signal, or timeout `124`).
+- **Panic location**: `LINE:COL` parsed from `panicked at FILE:LINE:COL:` on stderr (file path and message wording are not compared).
 
-## RP2350 port
+Expected outputs (`NAME.stdout`, `NAME.outcome`) are committed next to each test. Every run also checks that `rustc` still agrees with the committed expectations.
 
-The board binary is the board's port of tinyrust, `tinyrust-board/` in
-rp2350-native-linux, built against this tree by `board-port.sh`
-(`./build.sh --board`). Its packaging for the SD card, the on-board
-run-pass runner and the board smoke test are there too. In this repository,
-`harness/smoke.sh` exercises the port under emulation.
+## How `borrowck` compares results
 
-## rustc's borrowck tests
+Each test in `tests/borrowck/` carries `//@ expect: accept`, `//@ expect: reject`, or a comma-separated list of `rustc` error codes. The harness verifies the oracle matches `//@ expect:` and compares `tinyrust` against it. False rejects fail the run; missed errors are counted as `MISS`. Entries marked `//@ known: OWNER: REASON` (tracked in [tests/borrowck/KNOWN.md](../tests/borrowck/KNOWN.md)) do not fail while broken and fail with `FIXED` once they start passing so the annotation gets cleaned up.
 
-`fetch-rustc-tests.sh` fetches `tests/ui/borrowck` (468 `.rs` files) and
-`tests/ui/nll` (370, with subdirectories) at the pinned toolchain's own
-commit, `8bab26f4f68e`, so the oracle and the tests agree. A sparse,
-blobless, depth-1 fetch into `~/.cache/rsc-infra/rustc-tests/COMMIT`, never
-the repository; `--volume` also copies them to `/work/rsc-infra-rustc-tests`.
-The classifier (keep what `tinyrust --parse-only` accepts, then compare) comes
-later.
+## Other scripts
+
+- `harness/bootstrap.sh`: builds Stage 0, compiles `src/selfhost.rs` to `stage1`, runs smoke tests (`--version`, `-Z spawn`, `hello.rs`), compiles `src/selfhost.rs` again with `stage1`, and checks `cmp stage1.o stage2.o`.
+- `harness/memcheck.sh`: measures `rp2350-native-linux` compiler peak memory under `armrun -atrans8` across `tests/run-pass/` (gating programs of 200 lines or fewer at 2,560 KiB).
+- `harness/board-port.sh` / `harness/smoke.sh`: builds and smoke-tests the `rp2350-native-linux` port against this tree.
+- `harness/fetch-rustc-tests.sh`: fetches upstream `rustc` borrowck/NLL UI tests at the pinned toolchain commit into `~/.cache/rsc-infra/rustc-tests/`.
+- `harness/fuzz.sh`: runs the differential fuzzer (see [fuzz/README.md](fuzz/README.md)).

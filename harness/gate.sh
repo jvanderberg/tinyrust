@@ -21,7 +21,7 @@
 #
 # full is: cargo test (default features), cargo test --no-default-features,
 # thumb, run-pass, v0, borrowck, std, llt, bench (reported, never fails)
-# armrun (armrun's own tests), pack (the board binary, build.sh --board: its text against the 768 KiB budget) and
+# armrun (armrun's own tests), pack (the rp2350-native-linux binary, build.sh --rp2350-linux: its text against the 768 KiB budget) and
 # memcheck (the board compile's peak memory, small programs gated).
 #
 # Each step runs inside ~/.cache/rsc-heavy/heavy.sh when it is there (3
@@ -104,7 +104,7 @@ full)
 	step cargo-test-nd cargo test --no-default-features
 	for a in thumb run-pass v0 borrowck std llt armrun; do area $a; done
 	step bench harness/bench.sh
-	step pack ./build.sh --board
+	step pack ./build.sh --rp2350-linux
 	area memcheck
 	;;
 fast)
