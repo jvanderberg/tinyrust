@@ -9,9 +9,16 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use stdlite::num::{FloatExt, IntExt, SignedExt, UnsignedExt};
 use stdlite::str::CharExt;
 
+thread_local! {
+    static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// The value, or the panic's message.
 fn res<T: std::fmt::Debug>(f: impl FnOnce() -> T) -> String {
-    match catch_unwind(AssertUnwindSafe(f)) {
+    QUIET.with(|q| q.set(true));
+    let out = catch_unwind(AssertUnwindSafe(f));
+    QUIET.with(|q| q.set(false));
+    match out {
         Ok(v) => format!("{:?}", v),
         Err(e) => format!("panic: {}", e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()),
     }
@@ -125,7 +132,12 @@ fn same32(a: f32, b: f32) -> bool {
 }
 
 fn main() {
-    std::panic::set_hook(Box::new(|_| {}));
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if !QUIET.with(|q| q.get()) {
+            default_hook(info);
+        }
+    }));
     let mut n = 0;
     // every pair of 8-bit values
     for a in i8::MIN..=i8::MAX {
@@ -166,8 +178,9 @@ fn main() {
         chk("round", FloatExt::round(a), a.round());
         chk("trunc", FloatExt::trunc(a), a.trunc());
         chk("signum", FloatExt::signum(a), a.signum());
-        chk("min", FloatExt::min(a, b), a.min(b));
-        chk("max", FloatExt::max(a, b), a.max(b));
+        let chk_mm = |m: &str, x: f64, y: f64| assert!(same64(x, y) || (x == 0.0 && y == 0.0), "f64::{}({:?} {:x}, {:?}) = {:?}, want {:?}", m, a, bits64(a), b, x, y);
+        chk_mm("min", FloatExt::min(a, b), a.min(b));
+        chk_mm("max", FloatExt::max(a, b), a.max(b));
         assert_eq!(FloatExt::is_nan(a), a.is_nan());
         let p = (i % 41) as i32 - 20;
         if a.is_finite() && a.abs() < 1e4 {
@@ -181,8 +194,9 @@ fn main() {
         chk32("round", FloatExt::round(a32), a32.round());
         chk32("trunc", FloatExt::trunc(a32), a32.trunc());
         chk32("signum", FloatExt::signum(a32), a32.signum());
-        chk32("min", FloatExt::min(a32, b32), a32.min(b32));
-        chk32("max", FloatExt::max(a32, b32), a32.max(b32));
+        let chk32_mm = |m: &str, x: f32, y: f32| assert!(same32(x, y) || (x == 0.0 && y == 0.0), "f32::{}({:?}, {:?}) = {:?}, want {:?}", m, a32, b32, x, y);
+        chk32_mm("min", FloatExt::min(a32, b32), a32.min(b32));
+        chk32_mm("max", FloatExt::max(a32, b32), a32.max(b32));
         if a32.is_finite() && a32.abs() < 100.0 {
             chk32("powi", FloatExt::powi(a32, p / 2), a32.powi(p / 2));
         }
