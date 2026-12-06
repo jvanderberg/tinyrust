@@ -1320,7 +1320,7 @@ fn main() { let _ = &X.a; let _ = &Y; let _ = &Z; }");
     assert!(d.is_empty(), "{}", show(&d));
     let c = c.unwrap();
     let vals: Vec<&DataVal> = c.tcx.data.iter().filter_map(|x| match x { DataDef::Static { val, .. } => Some(val), _ => None }).collect();
-    assert_eq!(vals, [&DataVal::Int(7), &DataVal::Int(crate::sema::consts::int_bits(-56, crate::ty::IntTy::I8))]);
+    assert_eq!(vals, [&DataVal::Int(7), &DataVal::Int(crate::sema::consts::int_bits(crate::util::I128::from_i64(-56), crate::ty::IntTy::I8))]);
     assert_eq!(codes("static S: u8 = 1; fn main() { match 1u8 { S => {} _ => {} } }"), ["E0530"]);
 }
 

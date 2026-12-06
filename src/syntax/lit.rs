@@ -4,6 +4,7 @@
 use alloc::vec::Vec;
 
 use super::ast::Suffix;
+use crate::util::U128;
 
 /// The text of the suffix of an integer or float literal.
 pub fn suffix_len(s: Suffix) -> usize {
@@ -18,14 +19,14 @@ pub fn suffix_len(s: Suffix) -> usize {
 
 /// The value of an integer literal (`0x1F_u8`, `1_000`, `0b101`). None if
 /// it doesn't fit in a u128.
-pub fn int_value(text: &[u8]) -> Option<u128> {
+pub fn int_value(text: &[u8]) -> Option<U128> {
     let (base, digits) = match text {
         [b'0', b'x', rest @ ..] => (16u32, rest),
         [b'0', b'o', rest @ ..] => (8, rest),
         [b'0', b'b', rest @ ..] => (2, rest),
         _ => (10, text),
     };
-    let mut v: u128 = 0;
+    let mut v = U128::ZERO;
     for &c in digits {
         if c == b'_' {
             continue;
@@ -34,7 +35,7 @@ pub fn int_value(text: &[u8]) -> Option<u128> {
             Some(d) => d,
             None => break, // the suffix
         };
-        v = v.checked_mul(base as u128)?.checked_add(d as u128)?;
+        v = v.checked_mul_add(base, d)?;
     }
     Some(v)
 }

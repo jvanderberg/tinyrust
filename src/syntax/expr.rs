@@ -743,7 +743,9 @@ impl Parser {
             self.expect(T::FatArrow)?;
             let body = self.expr_bp(0, R_STMT)?;
             let sp = self.sp_from(alo);
-            self.spush(Arm { attrs, pat, guard, body, sp });
+            if self.cfg_on(attrs) {
+                self.spush(Arm { attrs, pat, guard, body, sp });
+            }
             if !self.eat(T::Comma) && !self.is(T::CloseBrace) && !self.is_block_like(body) {
                 return Err(self.expected("`,` or `}`"));
             }
@@ -879,6 +881,9 @@ impl Parser {
         let kind = if self.eat(T::Semi) {
             StmtKind::Semi(e)
         } else if self.is(T::CloseBrace) {
+            if !self.cfg_on(attrs) {
+                return Ok(None);
+            }
             // the tail's attributes, kept beside it
             if !attrs.is_empty() {
                 self.ast.expr_attrs.push((e, attrs));

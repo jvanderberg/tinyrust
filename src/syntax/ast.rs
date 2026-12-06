@@ -871,18 +871,15 @@ pub struct Ast {
 
 /// The vector of an [`Ast`] that holds values of type `T`, so that
 /// `ast[id]`, `ast.list(l)` and the parser's list building are generic.
-pub trait Store<T> {
-    fn vec(&self) -> &Vec<T>;
-    fn vec_mut(&mut self) -> &mut Vec<T>;
+pub trait Store: Sized {
+    fn vec(ast: &Ast) -> &Vec<Self>;
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Self>;
 }
 
-impl<T> Index<Idx<T>> for Ast
-where
-    Ast: Store<T>,
-{
+impl<T: Store> Index<Idx<T>> for Ast {
     type Output = T;
     fn index(&self, i: Idx<T>) -> &T {
-        &self.vec()[i.index()]
+        &T::vec(self)[i.index()]
     }
 }
 
@@ -891,18 +888,12 @@ impl Ast {
         Ast::default()
     }
 
-    pub fn list<T>(&self, l: List<T>) -> &[T]
-    where
-        Ast: Store<T>,
-    {
-        &self.vec()[l.start as usize..(l.start + l.len) as usize]
+    pub fn list<T: Store>(&self, l: List<T>) -> &[T] {
+        &T::vec(self)[l.start as usize..(l.start + l.len) as usize]
     }
 
-    pub fn push<T>(&mut self, x: T) -> Idx<T>
-    where
-        Ast: Store<T>,
-    {
-        let v = self.vec_mut();
+    pub fn push<T: Store>(&mut self, x: T) -> Idx<T> {
+        let v = T::vec_mut(self);
         v.push(x);
         Idx::new(v.len() - 1)
     }
@@ -924,11 +915,8 @@ impl Ast {
         }
     }
 
-    pub fn get_mut<T>(&mut self, i: Idx<T>) -> &mut T
-    where
-        Ast: Store<T>,
-    {
-        &mut self.vec_mut()[i.index()]
+    pub fn get_mut<T: Store>(&mut self, i: Idx<T>) -> &mut T {
+        &mut T::vec_mut(self)[i.index()]
     }
 
     /// Element counts and bytes (len × size, not capacity) of every vector:
@@ -1138,380 +1126,380 @@ impl Ast {
 
 // One `Store` impl per vector (written out: no macro_rules in tinyrust, plan 6.2).
 
-impl Store<Expr> for Ast {
-    fn vec(&self) -> &Vec<Expr> {
-        &self.exprs
+impl Store for Expr {
+    fn vec(ast: &Ast) -> &Vec<Expr> {
+        &ast.exprs
     }
-    fn vec_mut(&mut self) -> &mut Vec<Expr> {
-        &mut self.exprs
-    }
-}
-
-impl Store<Pat> for Ast {
-    fn vec(&self) -> &Vec<Pat> {
-        &self.pats
-    }
-    fn vec_mut(&mut self) -> &mut Vec<Pat> {
-        &mut self.pats
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Expr> {
+        &mut ast.exprs
     }
 }
 
-impl Store<Ty> for Ast {
-    fn vec(&self) -> &Vec<Ty> {
-        &self.tys
+impl Store for Pat {
+    fn vec(ast: &Ast) -> &Vec<Pat> {
+        &ast.pats
     }
-    fn vec_mut(&mut self) -> &mut Vec<Ty> {
-        &mut self.tys
-    }
-}
-
-impl Store<Stmt> for Ast {
-    fn vec(&self) -> &Vec<Stmt> {
-        &self.stmts
-    }
-    fn vec_mut(&mut self) -> &mut Vec<Stmt> {
-        &mut self.stmts
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Pat> {
+        &mut ast.pats
     }
 }
 
-impl Store<Item> for Ast {
-    fn vec(&self) -> &Vec<Item> {
-        &self.items
+impl Store for Ty {
+    fn vec(ast: &Ast) -> &Vec<Ty> {
+        &ast.tys
     }
-    fn vec_mut(&mut self) -> &mut Vec<Item> {
-        &mut self.items
-    }
-}
-
-impl Store<Block> for Ast {
-    fn vec(&self) -> &Vec<Block> {
-        &self.blocks
-    }
-    fn vec_mut(&mut self) -> &mut Vec<Block> {
-        &mut self.blocks
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Ty> {
+        &mut ast.tys
     }
 }
 
-impl Store<Path> for Ast {
-    fn vec(&self) -> &Vec<Path> {
-        &self.paths
+impl Store for Stmt {
+    fn vec(ast: &Ast) -> &Vec<Stmt> {
+        &ast.stmts
     }
-    fn vec_mut(&mut self) -> &mut Vec<Path> {
-        &mut self.paths
-    }
-}
-
-impl Store<GenericArgs> for Ast {
-    fn vec(&self) -> &Vec<GenericArgs> {
-        &self.generic_args
-    }
-    fn vec_mut(&mut self) -> &mut Vec<GenericArgs> {
-        &mut self.generic_args
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Stmt> {
+        &mut ast.stmts
     }
 }
 
-impl Store<FnDecl> for Ast {
-    fn vec(&self) -> &Vec<FnDecl> {
-        &self.fns
+impl Store for Item {
+    fn vec(ast: &Ast) -> &Vec<Item> {
+        &ast.items
     }
-    fn vec_mut(&mut self) -> &mut Vec<FnDecl> {
-        &mut self.fns
-    }
-}
-
-impl Store<Impl> for Ast {
-    fn vec(&self) -> &Vec<Impl> {
-        &self.impls
-    }
-    fn vec_mut(&mut self) -> &mut Vec<Impl> {
-        &mut self.impls
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Item> {
+        &mut ast.items
     }
 }
 
-impl Store<Trait> for Ast {
-    fn vec(&self) -> &Vec<Trait> {
-        &self.traits
+impl Store for Block {
+    fn vec(ast: &Ast) -> &Vec<Block> {
+        &ast.blocks
     }
-    fn vec_mut(&mut self) -> &mut Vec<Trait> {
-        &mut self.traits
-    }
-}
-
-impl Store<TyAlias> for Ast {
-    fn vec(&self) -> &Vec<TyAlias> {
-        &self.ty_aliases
-    }
-    fn vec_mut(&mut self) -> &mut Vec<TyAlias> {
-        &mut self.ty_aliases
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Block> {
+        &mut ast.blocks
     }
 }
 
-impl Store<UseTree> for Ast {
-    fn vec(&self) -> &Vec<UseTree> {
-        &self.use_trees
+impl Store for Path {
+    fn vec(ast: &Ast) -> &Vec<Path> {
+        &ast.paths
     }
-    fn vec_mut(&mut self) -> &mut Vec<UseTree> {
-        &mut self.use_trees
-    }
-}
-
-impl Store<MacCall> for Ast {
-    fn vec(&self) -> &Vec<MacCall> {
-        &self.macros
-    }
-    fn vec_mut(&mut self) -> &mut Vec<MacCall> {
-        &mut self.macros
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Path> {
+        &mut ast.paths
     }
 }
 
-impl Store<Closure> for Ast {
-    fn vec(&self) -> &Vec<Closure> {
-        &self.closures
+impl Store for GenericArgs {
+    fn vec(ast: &Ast) -> &Vec<GenericArgs> {
+        &ast.generic_args
     }
-    fn vec_mut(&mut self) -> &mut Vec<Closure> {
-        &mut self.closures
-    }
-}
-
-impl Store<MethodCall> for Ast {
-    fn vec(&self) -> &Vec<MethodCall> {
-        &self.method_calls
-    }
-    fn vec_mut(&mut self) -> &mut Vec<MethodCall> {
-        &mut self.method_calls
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<GenericArgs> {
+        &mut ast.generic_args
     }
 }
 
-impl Store<FnTy> for Ast {
-    fn vec(&self) -> &Vec<FnTy> {
-        &self.fn_tys
+impl Store for FnDecl {
+    fn vec(ast: &Ast) -> &Vec<FnDecl> {
+        &ast.fns
     }
-    fn vec_mut(&mut self) -> &mut Vec<FnTy> {
-        &mut self.fn_tys
-    }
-}
-
-impl Store<Body> for Ast {
-    fn vec(&self) -> &Vec<Body> {
-        &self.bodies
-    }
-    fn vec_mut(&mut self) -> &mut Vec<Body> {
-        &mut self.bodies
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<FnDecl> {
+        &mut ast.fns
     }
 }
 
-impl Store<Meta> for Ast {
-    fn vec(&self) -> &Vec<Meta> {
-        &self.metas
+impl Store for Impl {
+    fn vec(ast: &Ast) -> &Vec<Impl> {
+        &ast.impls
     }
-    fn vec_mut(&mut self) -> &mut Vec<Meta> {
-        &mut self.metas
-    }
-}
-
-impl Store<Generics> for Ast {
-    fn vec(&self) -> &Vec<Generics> {
-        &self.generics
-    }
-    fn vec_mut(&mut self) -> &mut Vec<Generics> {
-        &mut self.generics
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Impl> {
+        &mut ast.impls
     }
 }
 
-impl Store<ExprId> for Ast {
-    fn vec(&self) -> &Vec<ExprId> {
-        &self.expr_lists
+impl Store for Trait {
+    fn vec(ast: &Ast) -> &Vec<Trait> {
+        &ast.traits
     }
-    fn vec_mut(&mut self) -> &mut Vec<ExprId> {
-        &mut self.expr_lists
-    }
-}
-
-impl Store<PatId> for Ast {
-    fn vec(&self) -> &Vec<PatId> {
-        &self.pat_lists
-    }
-    fn vec_mut(&mut self) -> &mut Vec<PatId> {
-        &mut self.pat_lists
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Trait> {
+        &mut ast.traits
     }
 }
 
-impl Store<TyId> for Ast {
-    fn vec(&self) -> &Vec<TyId> {
-        &self.ty_lists
+impl Store for TyAlias {
+    fn vec(ast: &Ast) -> &Vec<TyAlias> {
+        &ast.ty_aliases
     }
-    fn vec_mut(&mut self) -> &mut Vec<TyId> {
-        &mut self.ty_lists
-    }
-}
-
-impl Store<StmtId> for Ast {
-    fn vec(&self) -> &Vec<StmtId> {
-        &self.stmt_lists
-    }
-    fn vec_mut(&mut self) -> &mut Vec<StmtId> {
-        &mut self.stmt_lists
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<TyAlias> {
+        &mut ast.ty_aliases
     }
 }
 
-impl Store<ItemId> for Ast {
-    fn vec(&self) -> &Vec<ItemId> {
-        &self.item_lists
+impl Store for UseTree {
+    fn vec(ast: &Ast) -> &Vec<UseTree> {
+        &ast.use_trees
     }
-    fn vec_mut(&mut self) -> &mut Vec<ItemId> {
-        &mut self.item_lists
-    }
-}
-
-impl Store<UseTreeId> for Ast {
-    fn vec(&self) -> &Vec<UseTreeId> {
-        &self.use_tree_lists
-    }
-    fn vec_mut(&mut self) -> &mut Vec<UseTreeId> {
-        &mut self.use_tree_lists
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<UseTree> {
+        &mut ast.use_trees
     }
 }
 
-impl Store<MetaId> for Ast {
-    fn vec(&self) -> &Vec<MetaId> {
-        &self.meta_lists
+impl Store for MacCall {
+    fn vec(ast: &Ast) -> &Vec<MacCall> {
+        &ast.macros
     }
-    fn vec_mut(&mut self) -> &mut Vec<MetaId> {
-        &mut self.meta_lists
-    }
-}
-
-impl Store<Arm> for Ast {
-    fn vec(&self) -> &Vec<Arm> {
-        &self.arms
-    }
-    fn vec_mut(&mut self) -> &mut Vec<Arm> {
-        &mut self.arms
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<MacCall> {
+        &mut ast.macros
     }
 }
 
-impl Store<FieldInit> for Ast {
-    fn vec(&self) -> &Vec<FieldInit> {
-        &self.field_inits
+impl Store for Closure {
+    fn vec(ast: &Ast) -> &Vec<Closure> {
+        &ast.closures
     }
-    fn vec_mut(&mut self) -> &mut Vec<FieldInit> {
-        &mut self.field_inits
-    }
-}
-
-impl Store<FieldPat> for Ast {
-    fn vec(&self) -> &Vec<FieldPat> {
-        &self.field_pats
-    }
-    fn vec_mut(&mut self) -> &mut Vec<FieldPat> {
-        &mut self.field_pats
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Closure> {
+        &mut ast.closures
     }
 }
 
-impl Store<ClosureParam> for Ast {
-    fn vec(&self) -> &Vec<ClosureParam> {
-        &self.closure_params
+impl Store for MethodCall {
+    fn vec(ast: &Ast) -> &Vec<MethodCall> {
+        &ast.method_calls
     }
-    fn vec_mut(&mut self) -> &mut Vec<ClosureParam> {
-        &mut self.closure_params
-    }
-}
-
-impl Store<PathSeg> for Ast {
-    fn vec(&self) -> &Vec<PathSeg> {
-        &self.path_segs
-    }
-    fn vec_mut(&mut self) -> &mut Vec<PathSeg> {
-        &mut self.path_segs
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<MethodCall> {
+        &mut ast.method_calls
     }
 }
 
-impl Store<GenericArg> for Ast {
-    fn vec(&self) -> &Vec<GenericArg> {
-        &self.generic_arg_lists
+impl Store for FnTy {
+    fn vec(ast: &Ast) -> &Vec<FnTy> {
+        &ast.fn_tys
     }
-    fn vec_mut(&mut self) -> &mut Vec<GenericArg> {
-        &mut self.generic_arg_lists
-    }
-}
-
-impl Store<Bound> for Ast {
-    fn vec(&self) -> &Vec<Bound> {
-        &self.bounds
-    }
-    fn vec_mut(&mut self) -> &mut Vec<Bound> {
-        &mut self.bounds
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<FnTy> {
+        &mut ast.fn_tys
     }
 }
 
-impl Store<GenericParam> for Ast {
-    fn vec(&self) -> &Vec<GenericParam> {
-        &self.generic_params
+impl Store for Body {
+    fn vec(ast: &Ast) -> &Vec<Body> {
+        &ast.bodies
     }
-    fn vec_mut(&mut self) -> &mut Vec<GenericParam> {
-        &mut self.generic_params
-    }
-}
-
-impl Store<WherePred> for Ast {
-    fn vec(&self) -> &Vec<WherePred> {
-        &self.where_preds
-    }
-    fn vec_mut(&mut self) -> &mut Vec<WherePred> {
-        &mut self.where_preds
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Body> {
+        &mut ast.bodies
     }
 }
 
-impl Store<Param> for Ast {
-    fn vec(&self) -> &Vec<Param> {
-        &self.params
+impl Store for Meta {
+    fn vec(ast: &Ast) -> &Vec<Meta> {
+        &ast.metas
     }
-    fn vec_mut(&mut self) -> &mut Vec<Param> {
-        &mut self.params
-    }
-}
-
-impl Store<FieldDef> for Ast {
-    fn vec(&self) -> &Vec<FieldDef> {
-        &self.field_defs
-    }
-    fn vec_mut(&mut self) -> &mut Vec<FieldDef> {
-        &mut self.field_defs
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Meta> {
+        &mut ast.metas
     }
 }
 
-impl Store<Variant> for Ast {
-    fn vec(&self) -> &Vec<Variant> {
-        &self.variants
+impl Store for Generics {
+    fn vec(ast: &Ast) -> &Vec<Generics> {
+        &ast.generics
     }
-    fn vec_mut(&mut self) -> &mut Vec<Variant> {
-        &mut self.variants
-    }
-}
-
-impl Store<Attr> for Ast {
-    fn vec(&self) -> &Vec<Attr> {
-        &self.attrs
-    }
-    fn vec_mut(&mut self) -> &mut Vec<Attr> {
-        &mut self.attrs
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Generics> {
+        &mut ast.generics
     }
 }
 
-impl Store<FmtArg> for Ast {
-    fn vec(&self) -> &Vec<FmtArg> {
-        &self.fmt_args
+impl Store for ExprId {
+    fn vec(ast: &Ast) -> &Vec<ExprId> {
+        &ast.expr_lists
     }
-    fn vec_mut(&mut self) -> &mut Vec<FmtArg> {
-        &mut self.fmt_args
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<ExprId> {
+        &mut ast.expr_lists
     }
 }
 
-impl Store<Token> for Ast {
-    fn vec(&self) -> &Vec<Token> {
-        &self.tokens
+impl Store for PatId {
+    fn vec(ast: &Ast) -> &Vec<PatId> {
+        &ast.pat_lists
     }
-    fn vec_mut(&mut self) -> &mut Vec<Token> {
-        &mut self.tokens
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<PatId> {
+        &mut ast.pat_lists
+    }
+}
+
+impl Store for TyId {
+    fn vec(ast: &Ast) -> &Vec<TyId> {
+        &ast.ty_lists
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<TyId> {
+        &mut ast.ty_lists
+    }
+}
+
+impl Store for StmtId {
+    fn vec(ast: &Ast) -> &Vec<StmtId> {
+        &ast.stmt_lists
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<StmtId> {
+        &mut ast.stmt_lists
+    }
+}
+
+impl Store for ItemId {
+    fn vec(ast: &Ast) -> &Vec<ItemId> {
+        &ast.item_lists
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<ItemId> {
+        &mut ast.item_lists
+    }
+}
+
+impl Store for UseTreeId {
+    fn vec(ast: &Ast) -> &Vec<UseTreeId> {
+        &ast.use_tree_lists
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<UseTreeId> {
+        &mut ast.use_tree_lists
+    }
+}
+
+impl Store for MetaId {
+    fn vec(ast: &Ast) -> &Vec<MetaId> {
+        &ast.meta_lists
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<MetaId> {
+        &mut ast.meta_lists
+    }
+}
+
+impl Store for Arm {
+    fn vec(ast: &Ast) -> &Vec<Arm> {
+        &ast.arms
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Arm> {
+        &mut ast.arms
+    }
+}
+
+impl Store for FieldInit {
+    fn vec(ast: &Ast) -> &Vec<FieldInit> {
+        &ast.field_inits
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<FieldInit> {
+        &mut ast.field_inits
+    }
+}
+
+impl Store for FieldPat {
+    fn vec(ast: &Ast) -> &Vec<FieldPat> {
+        &ast.field_pats
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<FieldPat> {
+        &mut ast.field_pats
+    }
+}
+
+impl Store for ClosureParam {
+    fn vec(ast: &Ast) -> &Vec<ClosureParam> {
+        &ast.closure_params
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<ClosureParam> {
+        &mut ast.closure_params
+    }
+}
+
+impl Store for PathSeg {
+    fn vec(ast: &Ast) -> &Vec<PathSeg> {
+        &ast.path_segs
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<PathSeg> {
+        &mut ast.path_segs
+    }
+}
+
+impl Store for GenericArg {
+    fn vec(ast: &Ast) -> &Vec<GenericArg> {
+        &ast.generic_arg_lists
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<GenericArg> {
+        &mut ast.generic_arg_lists
+    }
+}
+
+impl Store for Bound {
+    fn vec(ast: &Ast) -> &Vec<Bound> {
+        &ast.bounds
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Bound> {
+        &mut ast.bounds
+    }
+}
+
+impl Store for GenericParam {
+    fn vec(ast: &Ast) -> &Vec<GenericParam> {
+        &ast.generic_params
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<GenericParam> {
+        &mut ast.generic_params
+    }
+}
+
+impl Store for WherePred {
+    fn vec(ast: &Ast) -> &Vec<WherePred> {
+        &ast.where_preds
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<WherePred> {
+        &mut ast.where_preds
+    }
+}
+
+impl Store for Param {
+    fn vec(ast: &Ast) -> &Vec<Param> {
+        &ast.params
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Param> {
+        &mut ast.params
+    }
+}
+
+impl Store for FieldDef {
+    fn vec(ast: &Ast) -> &Vec<FieldDef> {
+        &ast.field_defs
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<FieldDef> {
+        &mut ast.field_defs
+    }
+}
+
+impl Store for Variant {
+    fn vec(ast: &Ast) -> &Vec<Variant> {
+        &ast.variants
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Variant> {
+        &mut ast.variants
+    }
+}
+
+impl Store for Attr {
+    fn vec(ast: &Ast) -> &Vec<Attr> {
+        &ast.attrs
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Attr> {
+        &mut ast.attrs
+    }
+}
+
+impl Store for FmtArg {
+    fn vec(ast: &Ast) -> &Vec<FmtArg> {
+        &ast.fmt_args
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<FmtArg> {
+        &mut ast.fmt_args
+    }
+}
+
+impl Store for Token {
+    fn vec(ast: &Ast) -> &Vec<Token> {
+        &ast.tokens
+    }
+    fn vec_mut(ast: &mut Ast) -> &mut Vec<Token> {
+        &mut ast.tokens
     }
 }

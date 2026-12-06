@@ -862,7 +862,11 @@ fn each_operand(b: &mut Body, f: &mut dyn FnMut(&mut Operand)) {
                         f(x);
                         f(y);
                     }
-                    Rvalue::Aggregate(_, ops) => ops.iter_mut().for_each(&mut *f),
+                    Rvalue::Aggregate(_, ops) => {
+                        for o in ops.iter_mut() {
+                            f(o);
+                        }
+                    }
                     Rvalue::Ref(..) | Rvalue::Discriminant(_) | Rvalue::Len(_) | Rvalue::NullaryOp(..) => {}
                 }
             }
@@ -873,7 +877,9 @@ fn each_operand(b: &mut Body, f: &mut dyn FnMut(&mut Operand)) {
                 if let Callee::Ptr(o) = func {
                     f(o);
                 }
-                args.iter_mut().for_each(&mut *f);
+                for a in args.iter_mut() {
+                    f(a);
+                }
             }
             TermKind::Assert { cond, msg, .. } => {
                 f(cond);

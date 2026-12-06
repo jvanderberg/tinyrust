@@ -9,8 +9,7 @@
 //! [`Target`] as a `static`. The host binary picks a built-in one by name
 //! or reads a target-spec JSON file ([`parse_json`]).
 
-#[cfg(not(feature = "small"))]
-use alloc::{string::String, vec::Vec};
+use alloc::{boxed::Box, string::String, vec::Vec};
 use core::sync::atomic::{AtomicPtr, Ordering};
 
 /// How the linker is called. A small build (a port's) links with a cc
@@ -101,6 +100,66 @@ pub fn current() -> &'static Target<'static> {
     } else {
         unsafe { &*p }
     }
+}
+
+/// Extra `--cfg` predicates for the current compile (`NAME` or `NAME="VAL"`).
+static EXTRA_CFGS: AtomicPtr<Vec<(String, Option<String>)>> = AtomicPtr::new(core::ptr::null_mut());
+
+/// Set the extra `--cfg` predicates for this compile; drop the guard to clear them.
+pub struct CfgGuard {
+    prev: *mut Vec<(String, Option<String>)>,
+    cur: *mut Vec<(String, Option<String>)>,
+}
+
+impl Drop for CfgGuard {
+    fn drop(&mut self) {
+        if !self.cur.is_null() {
+            EXTRA_CFGS.store(self.prev, Ordering::Relaxed);
+            unsafe {
+                drop(Box::from_raw(self.cur));
+            }
+        }
+    }
+}
+
+pub fn push_cfgs(specs: &[&str]) -> CfgGuard {
+    if specs.is_empty() {
+        return CfgGuard { prev: core::ptr::null_mut(), cur: core::ptr::null_mut() };
+    }
+    let mut v = Vec::with_capacity(specs.len());
+    for &s in specs {
+        if let Some(p) = s.find('=') {
+            let k = s[..p].trim();
+            let mut val = s[p + 1..].trim();
+            if val.len() >= 2 && val.starts_with('"') && val.ends_with('"') {
+                val = &val[1..val.len() - 1];
+            }
+            v.push((String::from(k), Some(String::from(val))));
+        } else {
+            v.push((String::from(s.trim()), None));
+        }
+    }
+    let cur = Box::into_raw(Box::new(v));
+    let prev = EXTRA_CFGS.swap(cur, Ordering::Relaxed);
+    CfgGuard { prev, cur }
+}
+
+/// Whether `cfg(NAME)` was given on the command line (`--cfg NAME`).
+pub fn extra_cfg_word(name: &[u8]) -> bool {
+    let p = EXTRA_CFGS.load(Ordering::Relaxed);
+    if p.is_null() {
+        return false;
+    }
+    unsafe { &*p }.iter().any(|(k, v)| v.is_none() && k.as_bytes() == name)
+}
+
+/// Whether `cfg(NAME = "VALUE")` was given on the command line (`--cfg NAME="VALUE"`).
+pub fn extra_cfg_value(name: &[u8], value: &[u8]) -> bool {
+    let p = EXTRA_CFGS.load(Ordering::Relaxed);
+    if p.is_null() {
+        return false;
+    }
+    unsafe { &*p }.iter().any(|(k, v)| k.as_bytes() == name && v.as_deref().map(str::as_bytes) == Some(value))
 }
 
 impl Target<'_> {

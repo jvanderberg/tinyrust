@@ -287,7 +287,7 @@ impl Sema {
             }
         }
         let (proc_m, proc_sc) = new_mod(self, Some(std_m));
-        for n in [&b"std"[..], b"core"] {
+        for n in [&b"std"[..], b"core", b"alloc"] {
             let s = self.sy.intern(n);
             self.define(pre, s, Ns::Type, Def::Mod(std_m), f, sp);
         }
@@ -690,18 +690,37 @@ impl Sema {
         // E0038 waits for this pass's method signatures (std's pass, then
         // the crate's)
         self.dyn_checks = Some(Vec::new());
-        // uses: twice, so a use of a name another use brings in resolves
+        // uses: non-glob imports first (so explicit imports shadow globs),
+        // then globs and any remaining imports to a fixed point, then report.
         let uses = core::mem::take(&mut pend.uses);
         let mut left = Vec::new();
+        let mut added = false;
         for &(u, sc) in uses.iter() {
             let file = self.scope_file(sc);
-            if !self.use_tree(ast, u, sc, None, None, file, false) {
+            if !self.use_tree(ast, u, sc, None, None, file, false, false, &mut added) {
                 left.push((u, sc));
             }
         }
+        let mut left2 = Vec::new();
         for &(u, sc) in left.iter() {
             let file = self.scope_file(sc);
-            self.use_tree(ast, u, sc, None, None, file, true);
+            if !self.use_tree(ast, u, sc, None, None, file, false, false, &mut added) {
+                left2.push((u, sc));
+            }
+        }
+        for _ in 0..8 {
+            added = false;
+            for &(u, sc) in left2.iter() {
+                let file = self.scope_file(sc);
+                self.use_tree(ast, u, sc, None, None, file, false, true, &mut added);
+            }
+            if !added {
+                break;
+            }
+        }
+        for &(u, sc) in left2.iter() {
+            let file = self.scope_file(sc);
+            self.use_tree(ast, u, sc, None, None, file, true, true, &mut added);
         }
         // the consts' types first: an alias's array length may name one
         // (`type Row = [u8; N]`, G33; an alias is resolved on first use)
@@ -1031,7 +1050,13 @@ impl Sema {
                     self.aliases.push((it, scope, None));
                     self.define(scope, item.name.unwrap_or(sym::UNDERSCORE), Ns::Type, Def::TyAlias(m), file, sp);
                 }
-                ItemKind::ExternCrate(_) => self.unsupported(file, sp, "`extern crate`"),
+                ItemKind::ExternCrate(rename) => {
+                    let builtin = rename.is_none()
+                        && item.name.is_some_and(|n| matches!(self.sy.get(n), b"std" | b"core" | b"alloc"));
+                    if !builtin {
+                        self.unsupported(file, sp, "`extern crate`");
+                    }
+                }
                 // contract 3.8: `extern "C" { fn f(..) -> R; }`
                 ItemKind::ForeignMod(abi, fs) if abi.is_none_or(|a| a == sym::C) && !in_body => {
                     for &fi in ast.list(fs) {
@@ -1680,7 +1705,7 @@ impl Sema {
                         for &mi in ast.list(list) {
                             let w = match ast[mi] {
                                 Meta::Word(w) => ast.list(ast[w].segs).last().map_or(&b""[..], |s| self.sy.get(s.name)),
-                                _ => b"",
+                                _ => &b""[..],
                             };
                             match w {
                                 b"C" => repr_c = true,
@@ -1837,7 +1862,7 @@ impl Sema {
     /// `base_name`: the last name of the path `base` came from (what
     /// `{self}` in a nested import binds).
     #[allow(clippy::too_many_arguments)]
-    fn use_tree(&mut self, ast: &Ast, u: UseTreeId, scope: ScopeId, base: Option<Def>, base_name: Option<Sym>, file: FileId, report: bool) -> bool {
+    fn use_tree(&mut self, ast: &Ast, u: UseTreeId, scope: ScopeId, base: Option<Def>, base_name: Option<Sym>, file: FileId, report: bool, globs: bool, added: &mut bool) -> bool {
         let tree = ast[u];
         let segs: Vec<ast::PathSeg> = ast.list(ast[tree.prefix].segs).to_vec();
         let mut cur = base;
@@ -1856,6 +1881,7 @@ impl Sema {
                             // finds its own earlier bindings)
                             if name != sym::UNDERSCORE && self.lookup_in(scope, name, ns) != Some(d) {
                                 self.define(scope, name, ns, d, file, tree.sp);
+                                *added = true;
                             }
                             found = true;
                         }
@@ -1881,6 +1907,9 @@ impl Sema {
         }
         match tree.kind {
             UseKind::Glob => {
+                if !globs {
+                    return false;
+                }
                 match cur {
                     Some(Def::Mod(m)) => {
                         let sc = self.mods[m.0 as usize].scope;
@@ -1888,6 +1917,7 @@ impl Sema {
                         for (n, ns, d) in names {
                             if self.lookup_in(scope, n, ns).is_none() {
                                 self.define(scope, n, ns, d, file, tree.sp);
+                                *added = true;
                             }
                         }
                     }
@@ -1898,6 +1928,7 @@ impl Sema {
                             let (name, ns) = (self.tcx.adt(a).variants[v / 2].name, [Ns::Value, Ns::Type][v % 2]);
                             if self.lookup_in(scope, name, ns).is_none() {
                                 self.define(scope, name, ns, Def::Variant(a, v as u32 / 2), file, tree.sp);
+                                *added = true;
                             }
                         }
                     }
@@ -1913,7 +1944,7 @@ impl Sema {
             UseKind::Nested(list) => {
                 let mut ok = true;
                 for &sub in ast.list(list) {
-                    ok &= self.use_tree(ast, sub, scope, cur, cur_name, file, report);
+                    ok &= self.use_tree(ast, sub, scope, cur, cur_name, file, report, globs, added);
                 }
                 ok
             }
@@ -1984,7 +2015,7 @@ impl Sema {
             for (i, v) in ast.list(vs).to_vec().iter().enumerate() {
                 let d = match v.disc {
                     Some(e) => match self.eval_in(ast, e, sc, None, file, isz) {
-                        Some(CVal::Int(x)) => x as i64,
+                        Some(CVal::Int(x)) => x.as_i64(),
                         _ => next,
                     },
                     None => next,
@@ -2941,7 +2972,7 @@ impl Sema {
                     return self.ty(TyKind::Array(x, crate::ty::LENP + i));
                 }
                 let len = match self.eval_in(ast, n, scope, self_ty, file, self.p.usize_) {
-                    Some(CVal::Int(v)) if (0..=u32::MAX as i128).contains(&v) => v as u32,
+                    Some(CVal::Int(v)) if (crate::util::I128::ZERO..=crate::util::I128::from_u64(u32::MAX as u64)).contains(&v) => v.as_u32(),
                     _ => 0,
                 };
                 self.ty(TyKind::Array(x, len))

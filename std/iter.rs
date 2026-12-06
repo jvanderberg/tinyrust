@@ -455,6 +455,13 @@ pub trait Iterator {
         R::__rsc_output(acc)
     }
 
+    fn try_for_each<F: FnMut(Self::Item) -> R, R: RscTry<()>>(&mut self, mut f: F) -> R
+    where
+        Self: Sized,
+    {
+        self.try_fold((), move |(), x| f(x))
+    }
+
     fn position<P: FnMut(Self::Item) -> bool>(&mut self, predicate: P) -> Option<usize>
     where
         Self: Sized,
@@ -3252,6 +3259,45 @@ impl<A: Clone> DoubleEndedIterator for Repeat<A> {
         Some(self.element.clone())
     }
 }
+
+/// `iter::repeat_n(x, n)`: `n` clones of `x`.
+pub fn repeat_n<T: Clone>(element: T, count: usize) -> RepeatN<T> {
+    RepeatN { element: if count == 0 { None } else { Some(element) }, count }
+}
+
+pub struct RepeatN<A> {
+    element: Option<A>,
+    count: usize,
+}
+
+impl<A: Clone> Iterator for RepeatN<A> {
+    type Item = A;
+    fn __rsc_spec() -> u8 {
+        1
+    }
+    fn next(&mut self) -> Option<A> {
+        if self.count == 0 {
+            return None;
+        }
+        self.count -= 1;
+        if self.count == 0 {
+            self.element.take()
+        } else {
+            self.element.as_ref().map(|e| e.clone())
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.count, Some(self.count))
+    }
+}
+
+impl<A: Clone> DoubleEndedIterator for RepeatN<A> {
+    fn next_back(&mut self) -> Option<A> {
+        self.next()
+    }
+}
+
+impl<A: Clone> ExactSizeIterator for RepeatN<A> {}
 
 /// `iter::empty()`: nothing. (tinyrust has no PhantomData: an always-None
 /// Option holds T.)

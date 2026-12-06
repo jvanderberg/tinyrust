@@ -9,13 +9,14 @@ use super::*;
 use crate::syntax::ast::{self, Ast, BinOp as AB, ExprKind, LitKind, Suffix, UnOp as AU};
 use crate::syntax::lit;
 use crate::ty::{AdtKind, DataVal, FnDef, FnKind};
+use crate::util::{I128, U128};
 
 /// A constant value. Its type is known from context.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CVal {
     /// Integers (the value, in range of its type), bool and char are
     /// separate.
-    Int(i128),
+    Int(I128),
     Float(f64),
     Bool(bool),
     Char(u32),
@@ -30,30 +31,33 @@ pub enum CVal {
 }
 
 /// The range of an integer type.
-pub fn int_range(it: IntTy) -> (i128, i128) {
+pub fn int_range(it: IntTy) -> (I128, I128) {
     let bits = it.size() * 8;
     if it.signed() {
-        (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
+        let half = I128::ONE.shl_u32(bits - 1);
+        (-half, half - I128::ONE)
     } else {
-        (0, (1i128 << bits) - 1)
+        (I128::ZERO, I128::ONE.shl_u32(bits) - I128::ONE)
     }
 }
 
 /// `v` wrapped into the range of `it` (two's complement).
-pub fn wrap(v: i128, it: IntTy) -> i128 {
+pub fn wrap(v: I128, it: IntTy) -> I128 {
     let bits = it.size() * 8;
-    let m = (v as u128) & ((1u128 << bits) - 1);
-    if it.signed() && m >> (bits - 1) != 0 {
-        (m as i128) - (1i128 << bits)
+    let mask = if bits == 64 { u64::MAX } else { (1u64 << bits) - 1 };
+    let m = v.as_u64() & mask;
+    if it.signed() && (m >> (bits - 1)) != 0 {
+        I128::from_u64(m) - I128::ONE.shl_u32(bits)
     } else {
-        m as i128
+        I128::from_u64(m)
     }
 }
 
 /// The bits of an integer of type `it`, zero-extended (ConstKind::Int).
-pub fn int_bits(v: i128, it: IntTy) -> u64 {
+pub fn int_bits(v: I128, it: IntTy) -> u64 {
     let bits = it.size() * 8;
-    ((v as u128) & ((1u128 << bits) - 1)) as u64
+    let mask = if bits == 64 { u64::MAX } else { (1u64 << bits) - 1 };
+    v.as_u64() & mask
 }
 
 /// The type of an integer literal suffix; None for float suffixes.
@@ -282,19 +286,19 @@ impl Sema {
                 };
                 let r = match (v, tk) {
                     (CVal::Int(v), TyKind::Int(it)) => CVal::Int(wrap(v, it)),
-                    (CVal::Bool(b), TyKind::Int(it)) => CVal::Int(wrap(b as i128, it)),
-                    (CVal::Char(c), TyKind::Int(it)) => CVal::Int(wrap(c as i128, it)),
-                    (CVal::Int(v), TyKind::Char) if from == self.p.u8_ => CVal::Char(v as u32),
-                    (CVal::Int(v), TyKind::Float(FloatTy::F32)) => CVal::Float(v as f32 as f64),
-                    (CVal::Int(v), TyKind::Float(FloatTy::F64)) => CVal::Float(v as f64),
+                    (CVal::Bool(b), TyKind::Int(it)) => CVal::Int(wrap(I128::from_u64(b as u64), it)),
+                    (CVal::Char(c), TyKind::Int(it)) => CVal::Int(wrap(I128::from_u64(c as u64), it)),
+                    (CVal::Int(v), TyKind::Char) if from == self.p.u8_ => CVal::Char(v.as_u32()),
+                    (CVal::Int(v), TyKind::Float(FloatTy::F32)) => CVal::Float(v.as_f64() as f32 as f64),
+                    (CVal::Int(v), TyKind::Float(FloatTy::F64)) => CVal::Float(v.as_f64()),
                     (CVal::Float(f), TyKind::Float(FloatTy::F32)) => CVal::Float(f as f32 as f64),
                     (CVal::Float(f), TyKind::Float(FloatTy::F64)) => CVal::Float(f),
                     (CVal::Float(f), TyKind::Int(it)) => {
                         let (lo, hi) = int_range(it);
-                        CVal::Int(if f.is_nan() { 0 } else if f <= lo as f64 { lo } else if f >= hi as f64 { hi } else { f as i128 })
+                        CVal::Int(if f.is_nan() { I128::ZERO } else if f <= lo.as_f64() { lo } else if f >= hi.as_f64() { hi } else { I128::from_f64(f) })
                     }
                     (CVal::Variant(v, _), TyKind::Int(it)) => match *self.kind(from) {
-                        TyKind::Adt(a, _) => CVal::Int(wrap(self.tcx.adt(a).variants[v as usize].discr as i128, it)),
+                        TyKind::Adt(a, _) => CVal::Int(wrap(I128::from_i64(self.tcx.adt(a).variants[v as usize].discr), it)),
                         _ => return None,
                     },
                     _ => {
@@ -310,7 +314,13 @@ impl Sema {
                 match d {
                     Def::Const(c) => {
                         let v = self.const_value(c)?;
-                        Some((v, self.consts[c.0 as usize].ty))
+                        let mut ty = self.consts[c.0 as usize].ty;
+                        if let Some(e) = exp {
+                            if crate::sema::mono::has_param(&self.tcx, ty) {
+                                ty = e;
+                            }
+                        }
+                        Some((v, ty))
                     }
                     Def::Variant(a, v) => {
                         let args = self.const_adt_args(a, exp);
@@ -410,11 +420,12 @@ impl Sema {
                 let usz = self.p.usize_;
                 let (nv, _) = self.ev(ast, n, cx, Some(usz))?;
                 let CVal::Int(nv) = nv else { return None };
+                let nv = nv.as_u32();
                 let mut vals = Vec::new();
                 for _ in 0..nv {
                     vals.push(v.clone());
                 }
-                let t = self.ty(TyKind::Array(t, nv as u32));
+                let t = self.ty(TyKind::Array(t, nv));
                 Some((CVal::Agg(vals), t))
             }
             ExprKind::Struct(p, fields, None) => {
@@ -489,7 +500,7 @@ impl Sema {
                     _ => None,
                 };
                 match (bv, iv, el) {
-                    (CVal::Agg(vs), CVal::Int(i), Some(el)) => match vs.get(i as usize) {
+                    (CVal::Agg(vs), CVal::Int(i), Some(el)) => match vs.get(i.as_u64() as usize) {
                         Some(v) => Some((v.clone(), el)),
                         None => self.cerr(cx, sp, "index out of bounds"),
                     },
@@ -603,10 +614,12 @@ impl Sema {
                         _ => IntTy::I32,
                     },
                 };
-                let mut v = lit::int_value(&text).unwrap_or(u128::MAX) as i128;
+                let raw = lit::int_value(&text).unwrap_or(U128::MAX);
+                let mut v = raw.as_i128();
                 // rustc's overflowing_literals (an error by default), as
                 // typeck's for a body's literals; allowed, the literal wraps
-                if v as u128 > int_range(it).1 as u128 + neg as u128 {
+                let limit = int_range(it).1.as_u128().wrapping_add(U128::from_u64(neg as u64));
+                if raw > limit {
                     if !self.allow_lit_overflow {
                         self.error(cx.file, sp, None, cat(&["literal out of range for `", crate::sema::int_name(it), "`"]));
                         return None;
@@ -627,7 +640,7 @@ impl Sema {
             }
             LitKind::Bool(b) => Some((CVal::Bool(b), self.p.bool_)),
             LitKind::Char => Some((CVal::Char(lit::char_value(&text)), self.p.char_)),
-            LitKind::Byte => Some((CVal::Int(lit::char_value(&text) as i128), self.p.u8_)),
+            LitKind::Byte => Some((CVal::Int(I128::from_u64(lit::char_value(&text) as u64)), self.p.u8_)),
             LitKind::Str => {
                 let mut out = Vec::new();
                 lit::str_value(&text, &mut out);
@@ -641,7 +654,7 @@ impl Sema {
                 lit::str_value(&text, &mut out);
                 let (u8_, n) = (self.p.u8_, out.len() as u32);
                 let at = self.ty(TyKind::Array(u8_, n));
-                let val = self.data_val(&CVal::Agg(out.iter().map(|&b| CVal::Int(b as i128)).collect()), at);
+                let val = self.data_val(&CVal::Agg(out.iter().map(|&b| CVal::Int(I128::from_u64(b as u64))).collect()), at);
                 let d = self.tcx.add_data(DataDef::Static { ty: at, val });
                 let sl = matches!(exp.map(|t| self.kind(t).clone()), Some(TyKind::Ref(_, x)) if matches!(self.kind(x), TyKind::Slice(_)));
                 let t = if sl { self.ty(TyKind::Slice(u8_)) } else { at };
@@ -696,28 +709,29 @@ impl Sema {
                     AB::Add => x + y,
                     AB::Sub => x - y,
                     AB::Mul | AB::Div | AB::Rem => {
-                        if y == 0 && op != AB::Mul {
+                        if y == I128::ZERO && op != AB::Mul {
                             return self.cerr(cx, sp, "attempt to divide by zero");
                         }
                         // in 64 bits: each operand is in its type's range
                         let r = if it.signed() {
-                            let (a, b) = (x as i64, y as i64);
-                            match op { AB::Mul => a.checked_mul(b), AB::Div => a.checked_div(b), _ => a.checked_rem(b) }.map(|v| v as i128)
+                            let (a, b) = (x.as_i64(), y.as_i64());
+                            match op { AB::Mul => a.checked_mul(b), AB::Div => a.checked_div(b), _ => a.checked_rem(b) }.map(I128::from_i64)
                         } else {
-                            let (a, b) = (x as u64, y as u64);
-                            match op { AB::Mul => a.checked_mul(b), AB::Div => a.checked_div(b), _ => a.checked_rem(b) }.map(|v| v as i128)
+                            let (a, b) = (x.as_u64(), y.as_u64());
+                            match op { AB::Mul => a.checked_mul(b), AB::Div => a.checked_div(b), _ => a.checked_rem(b) }.map(I128::from_u64)
                         };
-                        r.unwrap_or(i128::MAX)
+                        r.unwrap_or(I128::MAX)
                     }
                     AB::BitAnd => wrap(x & y, it),
                     AB::BitOr => wrap(x | y, it),
                     AB::BitXor => wrap(x ^ y, it),
                     AB::Shl | AB::Shr => {
-                        let bits = (it.size() * 8) as i128;
-                        if !(0..bits).contains(&y) {
+                        let bits = I128::from_u64((it.size() * 8) as u64);
+                        if !(I128::ZERO..bits).contains(&y) {
                             return self.cerr(cx, sp, "attempt to shift with overflow");
                         }
-                        if op == AB::Shl { wrap(x << y, it) } else { x >> y }
+                        let sh = y.as_u32();
+                        if op == AB::Shl { wrap(x.shl_u32(sh), it) } else { x.shr_u32(sh) }
                     }
                     _ => return self.cerr(cx, sp, "`&&` on integers"),
                 };

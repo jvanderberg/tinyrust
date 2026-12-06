@@ -129,6 +129,17 @@ pub mod atomic {
             2
         }
     }
+    impl<T> AtomicPrimitive for *mut T {
+        fn __bits(self) -> u32 {
+            self as usize as u32
+        }
+        fn __from(b: u32) -> *mut T {
+            b as usize as *mut T
+        }
+        fn __kind() -> u32 {
+            0
+        }
+    }
 
     /// core 1.97's generic atomic (its `AtomicUsize` and the rest are
     /// aliases of it, as here).
@@ -146,6 +157,7 @@ pub mod atomic {
     pub type AtomicI32 = Atomic<i32>;
     pub type AtomicUsize = Atomic<usize>;
     pub type AtomicIsize = Atomic<isize>;
+    pub type AtomicPtr<T> = Atomic<*mut T>;
 
     fn load_order(o: Ordering) {
         match o {

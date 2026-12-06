@@ -1077,9 +1077,12 @@ fn min_max_bits(a: u64, b: u64, mant: u32, max: bool) -> u64 {
 }
 
 pub trait FloatExt: Sized {
+    type Bits;
     fn __rsc_bits(self) -> u64;
     fn __rsc_from_bits(b: u64) -> Self;
     fn __rsc_mant() -> u32;
+    fn to_bits(self) -> Self::Bits;
+    fn from_bits(v: Self::Bits) -> Self;
     fn powi(self, n: i32) -> Self;
 
     fn abs(self) -> Self {
@@ -1312,6 +1315,7 @@ extern "C" {
 /// compiler-rt's __powidf2/__powisf2, which rustc's powi calls: the same
 /// multiplications in the same order.
 impl FloatExt for f64 {
+    type Bits = u64;
     fn __rsc_bits(self) -> u64 {
         unsafe { super::intrinsics::ptr_read(&self as *const f64 as *const u64) }
     }
@@ -1320,6 +1324,12 @@ impl FloatExt for f64 {
     }
     fn __rsc_mant() -> u32 {
         52
+    }
+    fn to_bits(self) -> u64 {
+        self.__rsc_bits()
+    }
+    fn from_bits(v: u64) -> f64 {
+        Self::__rsc_from_bits(v)
     }
     fn powi(self, n: i32) -> f64 {
         let mut a = self;
@@ -1463,6 +1473,7 @@ impl FloatExt for f64 {
 }
 
 impl FloatExt for f32 {
+    type Bits = u32;
     fn __rsc_bits(self) -> u64 {
         unsafe { super::intrinsics::ptr_read(&self as *const f32 as *const u32) as u64 }
     }
@@ -1472,6 +1483,12 @@ impl FloatExt for f32 {
     }
     fn __rsc_mant() -> u32 {
         23
+    }
+    fn to_bits(self) -> u32 {
+        self.__rsc_bits() as u32
+    }
+    fn from_bits(v: u32) -> f32 {
+        Self::__rsc_from_bits(v as u64)
     }
     fn powi(self, n: i32) -> f32 {
         let mut a = self;
@@ -2582,5 +2599,56 @@ impl<T: IntExt> super::ops::Neg for Wrapping<T> {
     type Output = Wrapping<T>;
     fn neg(self) -> Wrapping<T> {
         Wrapping(self.0.wrapping_neg())
+    }
+}
+
+/// A `u32` known not to be zero (`core::num::NonZeroU32`).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct NonZeroU32(u32);
+
+impl NonZeroU32 {
+    pub const MIN: NonZeroU32 = NonZeroU32(1);
+    pub const MAX: NonZeroU32 = NonZeroU32(u32::MAX);
+
+    pub const fn new(n: u32) -> Option<NonZeroU32> {
+        if n == 0 {
+            None
+        } else {
+            Some(NonZeroU32(n))
+        }
+    }
+
+    pub const unsafe fn new_unchecked(n: u32) -> NonZeroU32 {
+        NonZeroU32(n)
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    pub const fn saturating_add(self, other: u32) -> NonZeroU32 {
+        let sum = self.0.saturating_add(other);
+        NonZeroU32(sum)
+    }
+}
+
+impl fmt::Display for NonZeroU32 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+/// `bool::then` and `bool::then_some` (in the prelude).
+pub trait BoolExt: Sized {
+    fn then_some<T>(self, t: T) -> Option<T>;
+    fn then<T, F: FnOnce() -> T>(self, f: F) -> Option<T>;
+}
+
+impl BoolExt for bool {
+    fn then_some<T>(self, t: T) -> Option<T> {
+        if self { Some(t) } else { None }
+    }
+    fn then<T, F: FnOnce() -> T>(self, f: F) -> Option<T> {
+        if self { Some(f()) } else { None }
     }
 }

@@ -429,6 +429,19 @@ impl<T> Vec<T> {
         other.len = 0;
         self.len += n;
     }
+
+    pub fn resize_with<F: FnMut() -> T>(&mut self, new_len: usize, mut f: F) {
+        let len = self.len;
+        if new_len > len {
+            let n = new_len - len;
+            self.reserve(n);
+            for _ in 0..n {
+                self.push(f());
+            }
+        } else {
+            self.truncate(new_len);
+        }
+    }
 }
 
 impl<T: Clone> Vec<T> {
@@ -445,6 +458,17 @@ impl<T: Clone> Vec<T> {
             self.push(value);
         } else {
             self.truncate(new_len);
+        }
+    }
+
+    pub fn extend_from_within<R: RangeBounds<usize>>(&mut self, src: R) {
+        let r = slice_range(&src, self.len);
+        let (start, end) = (r.start, r.end);
+        let n = end - start;
+        self.reserve(n);
+        for i in 0..n {
+            let x = unsafe { (&*self.at(start + i)).clone() };
+            self.push(x);
         }
     }
 }

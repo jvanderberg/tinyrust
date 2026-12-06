@@ -103,7 +103,7 @@ const NAME_T: u32 = 1;
 const NAME_D: u32 = 4;
 
 /// An object file under construction.
-pub struct Obj<T: TextStore = Vec<u8>> {
+pub struct Obj<T: TextStore> {
     text: T,
     /// is `.text` currently in a `$d` (data) run?
     text_data: bool,

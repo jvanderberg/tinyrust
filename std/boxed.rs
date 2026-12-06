@@ -36,6 +36,10 @@ impl<T> Box<T> {
     pub unsafe fn from_raw(ptr: *mut T) -> Box<T> {
         Box { ptr }
     }
+
+    pub fn leak<'a>(b: Box<T>) -> &'a mut T {
+        unsafe { &mut *Box::into_raw(b) }
+    }
 }
 
 /// Frees a Box's allocation without dropping its contents: drop

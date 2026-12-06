@@ -185,7 +185,7 @@ struct Abi {
 struct Cx<'t> {
     tcx: &'t mut Tcx,
     lay: Layouts,
-    obj: Obj,
+    obj: Obj<Vec<u8>>,
     srcs: &'t [&'t [u8]],
     fns: Vec<Sym>,
     data: Vec<Sym>,
@@ -212,7 +212,7 @@ impl<'t> Cx<'t> {
     /// Unicode tables are in libstd.a's members, which use them).
     fn data_sym(&mut self, d: DataId) -> R<Sym> {
         match self.data.get(d.0 as usize).copied() {
-            Some(UNDECL) => self.define_data(d.0 as usize),
+            Some(s) if s == UNDECL => self.define_data(d.0 as usize),
             Some(s) => Ok(s),
             None => Err(err("data id out of range")),
         }
@@ -287,7 +287,7 @@ impl<'t> Cx<'t> {
     /// (only its instances have code).
     fn fn_sym(&mut self, f: FnId) -> R<Sym> {
         match self.fns.get(f.0 as usize).copied() {
-            Some(UNDECL) => self.declare_fn(f.0 as usize),
+            Some(s) if s == UNDECL => self.declare_fn(f.0 as usize),
             Some(s) => Ok(s),
             None => Err(err("fn id out of range")),
         }
@@ -3039,7 +3039,7 @@ pub struct Stats {
 pub struct Session {
     opts: CgOpts,
     lay: Layouts,
-    obj: Obj,
+    obj: Obj<Vec<u8>>,
     fns: Vec<Sym>,
     data: Vec<Sym>,
     ext: Vec<(String, Sym)>,
@@ -3177,7 +3177,7 @@ impl Session {
     /// its bytes (G198: std_btree's 108 KiB was mapped above the ATRANS
     /// block's top as codegen ended, and grew the block). Not for a
     /// library (`opts.lib`: its archive is built from the bytes).
-    pub fn finish_obj(self, tcx: &mut Tcx) -> Result<(Obj, Stats), String> {
+    pub fn finish_obj(self, tcx: &mut Tcx) -> Result<(Obj<Vec<u8>>, Stats), String> {
         self.close(tcx)
     }
 
@@ -3188,7 +3188,7 @@ impl Session {
     }
 
     /// The checks and the helpers: the object complete.
-    fn close(mut self, tcx: &mut Tcx) -> Result<(Obj, Stats), String> {
+    fn close(mut self, tcx: &mut Tcx) -> Result<(Obj<Vec<u8>>, Stats), String> {
         let mut cx = self.take(tcx, &[]);
         Self::declare_new(&mut cx)?;
         for i in 0..cx.tcx.fns.len() {

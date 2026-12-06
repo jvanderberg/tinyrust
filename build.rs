@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 fn main() {
+    println!("cargo::rustc-check-cfg=cfg(tinyrust)");
     println!("cargo:rerun-if-changed=build.rs");
     build_id();
 }
@@ -41,6 +42,9 @@ fn build_id() {
     };
     for f in &files {
         let rel = f.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+        if rel == "src/meta/build_id.rs" {
+            continue;
+        }
         let text = std::fs::read(f).unwrap();
         eat(rel.as_bytes());
         eat(&(text.len() as u64).to_le_bytes());

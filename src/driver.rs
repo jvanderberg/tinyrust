@@ -23,17 +23,16 @@ pub const EXIT_OK: i32 = 0;
 pub const EXIT_ERROR: i32 = 1;
 pub const EXIT_USAGE: i32 = 2;
 
-/// The help text, with `link` the linker options (a small build has none).
-macro_rules! usage {
-    ($link:literal) => {
-        concat!("usage: tinyrust [OPTIONS] INPUT.rs [FILE.c|FILE.o..]
+#[cfg(feature = "small")]
+const USAGE: &str = "usage: tinyrust [OPTIONS] INPUT.rs [FILE.c|FILE.o..]
   -o PATH                 output file (default: INPUT without .rs)
   -c                      object file only (--emit=obj)
   --emit=KIND[,KIND]      link (default), obj, metadata, ir, lir, listing
   --parse-only            parse, then stop
   --edition 2021|2024     the language edition (default 2021)
+  --cfg SPEC              enable a cfg predicate (NAME or NAME=\"VALUE\")
   -C overflow-checks=on|off
-", $link, "  -O, -C opt-level=N      accepted and ignored: tinyrust has one level
+  -O, -C opt-level=N      accepted and ignored: tinyrust has one level
   -g                      keep the symbol table at link time
   -W unchecked            say where borrow checking was skipped
   -Z time-passes          pass times and peak memory, to stderr
@@ -42,18 +41,28 @@ macro_rules! usage {
   -Z regalloc=off         lowering v0: every local in a frame slot (the reference; host only)
   -V, --version
   -h, --help
-")
-    };
-}
-
-#[cfg(feature = "small")]
-const USAGE: &str = usage!("");
+";
 #[cfg(not(feature = "small"))]
-const USAGE: &str = usage!(
-    "  -C linker=PROG          link with PROG (default: the target's)
+const USAGE: &str = "usage: tinyrust [OPTIONS] INPUT.rs [FILE.c|FILE.o..]
+  -o PATH                 output file (default: INPUT without .rs)
+  -c                      object file only (--emit=obj)
+  --emit=KIND[,KIND]      link (default), obj, metadata, ir, lir, listing
+  --parse-only            parse, then stop
+  --edition 2021|2024     the language edition (default 2021)
+  --cfg SPEC              enable a cfg predicate (NAME or NAME=\"VALUE\")
+  -C overflow-checks=on|off
+  -C linker=PROG          link with PROG (default: the target's)
   -C link-arg=ARG         pass ARG to the linker
-"
-);
+  -O, -C opt-level=N      accepted and ignored: tinyrust has one level
+  -g                      keep the symbol table at link time
+  -W unchecked            say where borrow checking was skipped
+  -Z time-passes          pass times and peak memory, to stderr
+  -Z spawn -- PROG ARG..  run PROG, wait, report its status (a test of spawn)
+  -Z alloc-stress         exercise the allocator, check it, report (a test)
+  -Z regalloc=off         lowering v0: every local in a frame slot (the reference; host only)
+  -V, --version
+  -h, --help
+";
 
 pub use crate::syntax::Edition;
 
@@ -94,6 +103,8 @@ pub struct Options<'a> {
     pub linker: Option<&'a str>,
     /// `-C link-arg=ARG`s, in order
     pub link_args: Vec<&'a str>,
+    /// `--cfg SPEC`s
+    pub cfgs: Vec<&'a str>,
     pub help: bool,
     pub version: bool,
 }
@@ -190,6 +201,7 @@ pub fn parse<'a>(sys: &mut dyn Sys, args: &'a [&'a str]) -> Result<Options<'a>, 
         std_source: false,
         linker: None,
         link_args: Vec::new(),
+        cfgs: Vec::new(),
         help: false,
         version: false,
     };
@@ -233,6 +245,10 @@ pub fn parse<'a>(sys: &mut dyn Sys, args: &'a [&'a str]) -> Result<Options<'a>, 
                 Some("2024") => o.edition = Edition::E2024,
                 Some(v) => return usage_err(sys, "unsupported edition (2021 or 2024)", v),
                 None => return usage_err(sys, "--edition needs a year", a),
+            },
+            _ if a.starts_with("--cfg") => match value(args, &mut i, "--cfg") {
+                Some(v) if !v.is_empty() => o.cfgs.push(v),
+                _ => return usage_err(sys, "--cfg needs a predicate", a),
             },
             _ if a.starts_with("-C") => {
                 let v = value(args, &mut i, "-C").unwrap_or("");
@@ -432,6 +448,7 @@ pub fn run(sys: &mut dyn Sys, target: &'static Target<'static>, args: &[&str]) -
         Ok(o) => o,
         Err(st) => return st,
     };
+    let _cfg_guard = crate::target::push_cfgs(&opts.cfgs);
     if opts.help {
         sys.stdout(USAGE.as_bytes());
         return EXIT_OK;
@@ -961,7 +978,7 @@ pub fn scratch_dir(sys: &mut dyn Sys, out: &str) -> String {
 /// link it unless only an object was asked for. The object is streamed
 /// from its tables to the file ([`Sys::write_file_with`]): the board never
 /// holds its bytes.
-fn build(sys: &mut dyn Sys, opts: &Options, r: Result<(crate::codegen::elf::Obj, crate::codegen::lower::Stats), String>, cg_us: u64, out: &str) -> i32 {
+fn build(sys: &mut dyn Sys, opts: &Options, r: Result<(crate::codegen::elf::Obj<Vec<u8>>, crate::codegen::lower::Stats), String>, cg_us: u64, out: &str) -> i32 {
     let (mut obj, stats) = match r {
         Ok(x) => x,
         Err(e) => {
@@ -1058,7 +1075,7 @@ fn open_std(sys: &mut dyn Sys) -> Option<crate::meta::StdLib> {
     // memory, and only while it is), else whole
     let r = match sys.open_at(&p) {
         Ok(f) => crate::meta::StdLib::open_reader(alloc::boxed::Box::new(StdFile(f))).map_err(|e| e.msg()),
-        Err(crate::sys::ENOSYS) => match sys.read_file(&p) {
+        Err(e) if e == crate::sys::ENOSYS => match sys.read_file(&p) {
             Ok(b) => crate::meta::StdLib::open(b).map_err(|e| e.msg()),
             Err(e) => Err(errno_text(e)),
         },
@@ -1495,7 +1512,7 @@ mod tests {
     }
 
     /// The object of the hello program.
-    fn hello() -> Result<(crate::codegen::elf::Obj, crate::codegen::lower::Stats), String> {
+    fn hello() -> Result<(crate::codegen::elf::Obj<Vec<u8>>, crate::codegen::lower::Stats), String> {
         let mut p = crate::codegen::test_programs().into_iter().find(|p| p.name == "hello").unwrap();
         let mut s = crate::codegen::lower::Session::new(&Default::default());
         for b in &p.c.bodies {

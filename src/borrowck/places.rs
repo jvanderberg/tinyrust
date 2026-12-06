@@ -1095,7 +1095,7 @@ fn walk_drop(tcx: &Tcx, t: TyId, env: &DEnv, pos: &mut u32, seen: Seen, depth: u
             let regions = if lb > 0 { tcx.adt_regions(*b) } else { None };
             for (v, var) in d.variants.iter().enumerate() {
                 for (n, f) in var.fields.iter().enumerate() {
-                    let ls: &[u32] = regions.and_then(|r| r.fields.get(v)).and_then(|fs| fs.get(n)).map_or(&[], |x| &x[..]);
+                    let ls: &[u32] = regions.and_then(|r| r.fields.get(v)).and_then(|fs| fs.get(n)).map_or(&[][..], |x| &x[..]);
                     let fenv = DEnv { slots: Slots::Field(ls, &lts), params: &params };
                     walk_drop(tcx, f.ty, &fenv, &mut 0, Seen::Owned, depth - 1, out);
                 }

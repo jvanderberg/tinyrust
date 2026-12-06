@@ -18,6 +18,7 @@ use super::*;
 use crate::sema::consts::int_range;
 use crate::sema::typeck::PRes;
 use crate::syntax::ast::{ExprKind, Member, PatId, PatKind};
+use crate::util::{I128, U128};
 
 #[derive(Clone, Debug)]
 struct Test {
@@ -46,7 +47,7 @@ struct Row {
 #[derive(Clone, Debug, PartialEq)]
 enum Head {
     Variant(u32),
-    Range(i128, i128),
+    Range(I128, I128),
     Str(Vec<u8>),
     Float(f64),
 }
@@ -468,10 +469,12 @@ impl<'a> B<'a> {
         let text = self.s.lit_text(self.file, self.sp(e)).to_vec();
         Some(match l.kind {
             LitKind::Int if !matches!(l.suffix, Suffix::F32 | Suffix::F64) => {
-                let v = lit::int_value(&text).unwrap_or(0) as i128;
+                let raw = lit::int_value(&text).unwrap_or(U128::ZERO);
                 if matches!(self.s.tcx.kind(self.ety(e)), TyKind::Float(_)) {
-                    Head::Float(if neg { -(v as f64) } else { v as f64 })
+                    let f = raw.as_f64();
+                    Head::Float(if neg { -f } else { f })
                 } else {
+                    let v = raw.as_i128();
                     let v = if neg { -v } else { v };
                     Head::Range(v, v)
                 }
@@ -484,9 +487,12 @@ impl<'a> B<'a> {
                 };
                 Head::Float(if neg { -f } else { f })
             }
-            LitKind::Bool(b) => Head::Range(b as i128, b as i128),
+            LitKind::Bool(b) => {
+                let v = I128::from_u64(b as u64);
+                Head::Range(v, v)
+            }
             LitKind::Char | LitKind::Byte => {
-                let c = lit::char_value(&text) as i128;
+                let c = I128::from_u64(lit::char_value(&text) as u64);
                 Head::Range(c, c)
             }
             // (G146: a byte string's bytes, compared as a str's)
@@ -502,8 +508,14 @@ impl<'a> B<'a> {
     fn cval_head(&mut self, v: &CVal) -> Option<Head> {
         Some(match v {
             CVal::Int(i) => Head::Range(*i, *i),
-            CVal::Bool(b) => Head::Range(*b as i128, *b as i128),
-            CVal::Char(c) => Head::Range(*c as i128, *c as i128),
+            CVal::Bool(b) => {
+                let v = I128::from_u64(*b as u64);
+                Head::Range(v, v)
+            }
+            CVal::Char(c) => {
+                let v = I128::from_u64(*c as u64);
+                Head::Range(v, v)
+            }
             CVal::Float(f) => Head::Float(*f),
             CVal::Str(d) => match &self.s.tcx.data[d.0 as usize] {
                 crate::ty::DataDef::Bytes(b) => Head::Str(b.clone()),
@@ -515,12 +527,12 @@ impl<'a> B<'a> {
     }
 
     /// The domain of an integer-like type.
-    fn int_domain(&self, ty: TyId) -> (i128, i128) {
+    fn int_domain(&self, ty: TyId) -> (I128, I128) {
         match *self.s.tcx.kind(ty) {
             TyKind::Int(it) => int_range(it),
-            TyKind::Char => (0, 0x10ffff),
-            TyKind::Bool => (0, 1),
-            _ => (0, 0),
+            TyKind::Char => (I128::ZERO, I128::from_u64(0x10ffff)),
+            TyKind::Bool => (I128::ZERO, I128::ONE),
+            _ => (I128::ZERO, I128::ZERO),
         }
     }
 
@@ -541,7 +553,7 @@ impl<'a> B<'a> {
                     Some(x) => match self.pat_value(x)? {
                         Head::Range(v, _) => {
                             if limits == RangeLimits::HalfOpen {
-                                v - 1
+                                v - I128::ONE
                             } else {
                                 v
                             }
@@ -1030,7 +1042,7 @@ impl<'a> B<'a> {
 
     /// The ranges test `t` (at an integer, char or bool `ty`) matches: one,
     /// or a merged or-pattern's (expand), clamped to the domain.
-    fn ranges(&mut self, t: &Test, ty: TyId) -> Vec<(i128, i128)> {
+    fn ranges(&mut self, t: &Test, ty: TyId) -> Vec<(I128, I128)> {
         let (dmin, dmax) = self.int_domain(ty);
         let alts: Vec<PatId> = match self.ast[t.pat].kind {
             PatKind::Or(l) => self.ast.list(l).to_vec(),
@@ -1050,15 +1062,15 @@ impl<'a> B<'a> {
     fn switch_int(&mut self, rows: Vec<Row>, place: &Place, ty: TyId, cx: &mut Cx) {
         let span = cx.span;
         let (dmin, dmax) = self.int_domain(ty);
-        let mut heads: Vec<Option<(usize, Vec<(i128, i128)>)>> = Vec::new();
-        let mut bounds: Vec<i128> = alloc::vec![dmin, dmax + 1];
+        let mut heads: Vec<Option<(usize, Vec<(I128, I128)>)>> = Vec::new();
+        let mut bounds: Vec<I128> = alloc::vec![dmin, dmax + I128::ONE];
         for r in rows.iter() {
             match self.test_at(r, place) {
                 Some(i) => {
                     let rs = self.ranges(&r.tests[i], ty);
                     for &(lo, hi) in rs.iter() {
                         bounds.push(lo);
-                        bounds.push(hi + 1);
+                        bounds.push(hi + I128::ONE);
                     }
                     heads.push(Some((i, rs)));
                 }
@@ -1067,9 +1079,9 @@ impl<'a> B<'a> {
         }
         sort_dedup(&mut bounds);
         // segments, each with the rows that cover it
-        let mut segs: Vec<(i128, i128, Vec<u32>)> = Vec::new();
+        let mut segs: Vec<(I128, I128, Vec<u32>)> = Vec::new();
         for w in bounds.windows(2) {
-            let (lo, hi) = (w[0], w[1] - 1);
+            let (lo, hi) = (w[0], w[1] - I128::ONE);
             let mut set = Vec::new();
             for (k, h) in heads.iter().enumerate() {
                 match h {
@@ -1080,7 +1092,7 @@ impl<'a> B<'a> {
             }
             // merge with the previous segment if it has the same rows
             if let Some(last) = segs.last_mut() {
-                if last.2 == set && last.1 + 1 == lo {
+                if last.2 == set && last.1 + I128::ONE == lo {
                     last.1 = hi;
                     continue;
                 }
@@ -1093,10 +1105,10 @@ impl<'a> B<'a> {
             TyKind::Int(it) => Some(it),
             _ => None,
         };
-        let bits = |v: i128| -> u64 {
+        let bits = |v: I128| -> u64 {
             match it {
                 Some(it) => crate::sema::consts::int_bits(v, it),
-                None => v as u64,
+                None => v.as_u64(),
             }
         };
         let specialize = |b: &mut B, set: &[u32]| -> Vec<Row> {
@@ -1112,7 +1124,9 @@ impl<'a> B<'a> {
             out
         };
         // a segment nobody covers: the surrogate gap of char is no value
-        let missing = |lo: i128, hi: i128| -> bool { !(is_char && lo >= 0xd800 && hi <= 0xdfff) };
+        let missing = |lo: I128, hi: I128| -> bool {
+            !(is_char && lo >= I128::from_u64(0xd800) && hi <= I128::from_u64(0xdfff))
+        };
         let singles = segs.iter().all(|(lo, hi, set)| *set == default_set || lo == hi);
         if singles {
             // values with the same rows share one subtree (`43 | 65 if g`
@@ -1195,13 +1209,13 @@ impl<'a> B<'a> {
         }
     }
 
-    fn int_witness(&self, ty: TyId, lo: i128, hi: i128) -> String {
-        let one = |v: i128| -> String {
+    fn int_witness(&self, ty: TyId, lo: I128, hi: I128) -> String {
+        let one = |v: I128| -> String {
             match *self.s.tcx.kind(ty) {
-                TyKind::Bool => String::from(if v != 0 { "true" } else { "false" }),
+                TyKind::Bool => String::from(if v != I128::ZERO { "true" } else { "false" }),
                 TyKind::Char => {
                     let mut s = String::from("'");
-                    s.push(char::from_u32(v as u32).unwrap_or('?'));
+                    s.push(char::from_u32(v.as_u32()).unwrap_or('?'));
                     s.push('\'');
                     s
                 }
@@ -1212,10 +1226,10 @@ impl<'a> B<'a> {
                         cat(&[name, if v == max { "::MAX" } else { "::MIN" }])
                     } else {
                         let mut s = String::new();
-                        if v < 0 {
+                        if v.is_neg() {
                             s.push('-');
                         }
-                        s.push_str(&crate::sema::num(v.unsigned_abs() as u64));
+                        s.push_str(&crate::sema::num(v.unsigned_abs_u64()));
                         s.push('_');
                         s.push_str(name);
                         s
@@ -1430,7 +1444,7 @@ impl<'a> B<'a> {
     }
 }
 
-fn sort_dedup(v: &mut Vec<i128>) {
+fn sort_dedup(v: &mut Vec<I128>) {
     // insertion sort: few elements, and no driftsort text (see sort_diags)
     for i in 1..v.len() {
         let mut j = i;

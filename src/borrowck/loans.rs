@@ -423,7 +423,7 @@ impl Checker<'_, '_> {
         self.at = p as usize;
         let sp = cx.span(bb, idx);
         // Activations first, as rustc's check_activations.
-        let acts = if self.la.marked.contains(p as usize) { self.la.acts_at(p) } else { &[] };
+        let acts = if self.la.marked.contains(p as usize) { self.la.acts_at(p) } else { &[][..] };
         for &(_, i) in acts {
             let i = i as usize;
             let place = &self.la.loans[i].place;
