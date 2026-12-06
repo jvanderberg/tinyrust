@@ -16,10 +16,12 @@ OUT=${1:?usage: native.sh OUT [RSRT]}
 RSRT=${2:-$H/../runtime/librsrt.a}
 NW=${NATIVE_WORK:-$HOME/.cache/rp2350-native-work}
 XB=${XB:-$NW/tcc-cross-board}
+TINYRUST_EXEC=${TINYRUST_EXEC:-armrun}
+TINYRUST_LINK_CMD=${TINYRUST_LINK_CMD:-}
 # armrun from this tree's armrun.c (its run-pass tests may need what it
 # added: G231's signals), one build per source, kept by its hash, so
 # worktrees at different heads never overwrite each other's
-if [ -z "${ARMRUN:-}" ]; then
+if [ "$TINYRUST_EXEC" != qemu-arm ] && [ -z "${ARMRUN:-}" ]; then
 	A=$H/armrun/armrun.c
 	ARMRUN=$NW/bin/armrun-$(shasum "$A" | cut -c1-12)
 	if [ ! -x "$ARMRUN" ]; then
@@ -28,8 +30,16 @@ if [ -z "${ARMRUN:-}" ]; then
 fi
 TIMEOUT=${TIMEOUT:-10}
 JOBS=${JOBS:-$( (sysctl -n hw.ncpu || nproc) 2>/dev/null || echo 4)}
-if [ ! -x "$ARMRUN" ] || [ ! -x "$XB/armv7m-tcc" ]; then
-	echo "native.sh: no $ARMRUN or $XB/armv7m-tcc: run harness/native-setup.sh" >&2
+if [ "$TINYRUST_EXEC" = qemu-arm ]; then
+	command -v qemu-arm >/dev/null || { echo "native.sh: missing qemu-arm" >&2; exit 2; }
+elif [ ! -x "$ARMRUN" ]; then
+	echo "native.sh: no $ARMRUN: run harness/native-setup.sh" >&2
+	exit 2
+fi
+if [ -n "$TINYRUST_LINK_CMD" ]; then
+	[ -x "$TINYRUST_LINK_CMD" ] || { echo "native.sh: no $TINYRUST_LINK_CMD" >&2; exit 2; }
+elif [ ! -x "$XB/armv7m-tcc" ]; then
+	echo "native.sh: no $XB/armv7m-tcc: run harness/native-setup.sh" >&2
 	exit 2
 fi
 W=$(mktemp -d "${TMPDIR:-/tmp}/tinyrust-native-run.XXXXXX")
@@ -39,7 +49,7 @@ rsrt=
 if [ -f "$RSRT" ]; then rsrt=$RSRT; else echo "native: no $RSRT: candidates are linked without librsrt.a" >&2; fi
 libstd=
 [ -f "$OUT/std/libstd.a" ] && libstd=$OUT/std/libstd.a
-export OUT W XB ARMRUN TIMEOUT rsrt libstd
+export OUT W XB ARMRUN TIMEOUT rsrt libstd TINYRUST_EXEC TINYRUST_LINK_CMD
 
 # one line per program: "o NAME" (the oracle's OUT/oracle/NAME) or
 # "c NAME" (OUT/cand/NAME.o, linked first)
@@ -58,7 +68,11 @@ export OUT W XB ARMRUN TIMEOUT rsrt libstd
 	else
 		base=$OUT/cand/$name exe=$W/$name
 		rm -f "$base.stdout" "$base.stderr" "$base.status" "$base.lerr"
-		"$XB/armv7m-tcc" -B"$XB/B" -g -o "$exe" "$base.o" $libstd $rsrt 2> "$base.lerr" || exit 0
+		if [ -n "$TINYRUST_LINK_CMD" ]; then
+			"$TINYRUST_LINK_CMD" -o "$exe" "$base.o" $libstd $rsrt 2> "$base.lerr" || exit 0
+		else
+			"$XB/armv7m-tcc" -B"$XB/B" -g -o "$exe" "$base.o" $libstd $rsrt 2> "$base.lerr" || exit 0
+		fi
 	fi
 	# as in-container.sh: a fresh, empty working directory, argv[0] NAME,
 	# stdin from OUT/in/NAME.stdin (else /dev/null), the arguments in
@@ -67,7 +81,11 @@ export OUT W XB ARMRUN TIMEOUT rsrt libstd
 	[ -f "$OUT/in/$name.stdin" ] && in=$OUT/in/$name.stdin
 	[ -f "$OUT/in/$name.args" ] && read -ra a < "$OUT/in/$name.args"
 	cwd=$(mktemp -d "$W/cwd.XXXXXX")
-	(cd "$cwd" && "$ARMRUN" -t "$TIMEOUT" -0 "$name" "$exe" ${a[@]+"${a[@]}"}) > "$base.stdout" 2> "$base.stderr" < "$in"
+	if [ "$TINYRUST_EXEC" = qemu-arm ]; then
+		(cd "$cwd" && timeout "$TIMEOUT" qemu-arm -0 "$name" "$exe" ${a[@]+"${a[@]}"}) > "$base.stdout" 2> "$base.stderr" < "$in"
+	else
+		(cd "$cwd" && "$ARMRUN" -t "$TIMEOUT" -0 "$name" "$exe" ${a[@]+"${a[@]}"}) > "$base.stdout" 2> "$base.stderr" < "$in"
+	fi
 	echo $? > "$base.status"
 	rm -rf "$cwd"
 ' _
