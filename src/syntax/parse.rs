@@ -368,34 +368,25 @@ impl Parser {
 
     // ------------------------------------------------------------ lists
 
-    pub(super) fn mark<E>(&self) -> usize
-    where
-        Ast: Store<E>,
-    {
-        <Ast as Store<E>>::vec(&self.sc).len()
+    pub(super) fn mark<E: Store>(&self) -> usize {
+        E::vec(&self.sc).len()
     }
 
-    pub(super) fn spush<E>(&mut self, x: E)
-    where
-        Ast: Store<E>,
-    {
-        <Ast as Store<E>>::vec_mut(&mut self.sc).push(x)
+    pub(super) fn spush<E: Store>(&mut self, x: E) {
+        E::vec_mut(&mut self.sc).push(x)
     }
 
     /// Moves the scratch elements above `m` into the arena as a list.
-    pub(super) fn finish<E: Copy>(&mut self, m: usize) -> List<E>
-    where
-        Ast: Store<E>,
-    {
-        let dst = <Ast as Store<E>>::vec_mut(&mut self.ast);
+    pub(super) fn finish<E: Copy + Store>(&mut self, m: usize) -> List<E> {
+        let dst = E::vec_mut(&mut self.ast);
         let start = dst.len();
-        let src = <Ast as Store<E>>::vec(&self.sc);
+        let src = E::vec(&self.sc);
         let len = src.len() - m;
         if len == 0 {
             return List::EMPTY;
         }
         dst.extend_from_slice(&src[m..]);
-        <Ast as Store<E>>::vec_mut(&mut self.sc).truncate(m);
+        E::vec_mut(&mut self.sc).truncate(m);
         List::new(start, len)
     }
 
@@ -941,10 +932,15 @@ impl Parser {
 
     fn builtin_name(&self, path: PathId) -> Option<Sym> {
         let p = self.ast[path];
-        if p.segs.len != 1 || p.qself.is_some() || p.global {
+        if p.qself.is_some() || p.global {
             return None;
         }
-        let s = self.ast.list(p.segs)[0];
+        let segs = self.ast.list(p.segs);
+        let s = match segs {
+            [s] => *s,
+            [p0, s] if p0.args.is_none() && matches!(self.sy.get(p0.name), b"std" | b"core" | b"alloc") => *s,
+            _ => return None,
+        };
         if s.args.is_some() {
             return None;
         }

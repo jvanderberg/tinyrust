@@ -128,9 +128,9 @@ impl Sema {
         let mut s = Sema::new(Options::new(crate::syntax::token::Edition::E2021), crate::syntax::intern::Interner::new());
         let recs = lib.sema_records();
         lib.import(&mut s.tcx, &mut s.sy)?;
-        s.fninfo.attach(alloc::rc::Rc::new(StdInfos::new(recs.clone(), lib.remap.clone())));
-        s.impls.attach(alloc::rc::Rc::new(StdInfos::new(recs.clone(), lib.remap.clone())));
-        s.scopes.attach(alloc::rc::Rc::new(StdInfos::new(recs.clone(), lib.remap.clone())));
+        s.fninfo.attach(alloc::rc::Rc::new(alloc::boxed::Box::new(StdInfos::new(recs.clone(), lib.remap.clone()))));
+        s.impls.attach(alloc::rc::Rc::new(alloc::boxed::Box::new(StdInfos::new(recs.clone(), lib.remap.clone()))));
+        s.scopes.attach(alloc::rc::Rc::new(alloc::boxed::Box::new(StdInfos::new(recs.clone(), lib.remap.clone()))));
         s.import_std_from(Win::over(&recs, recs.len()), &lib.remap)?;
         for i in 0..s.impls.len() {
             let _ = &s.impls[i];
@@ -201,8 +201,8 @@ impl En {
         match v {
             CVal::Int(i) => {
                 self.u(0);
-                self.u(*i as u64);
-                self.u((*i >> 64) as u64);
+                self.u(i.lo);
+                self.u(i.hi as u64);
             }
             CVal::Float(f) => {
                 self.u(1);
@@ -562,7 +562,7 @@ impl Sema {
         let fnid = |x: Option<u32>| x.map(FnId);
         let adt = |x: Option<u32>| x.map(AdtId);
         self.str_eq = fnid(ids[0]);
-        [self.clone_trait, self.default_trait, self.from_trait, self.into_trait, self.peq_trait, self.eq_trait] = [ids[1], ids[2], ids[3], ids[4], ids[5], ids[6]];
+        (self.clone_trait, self.default_trait, self.from_trait, self.into_trait, self.peq_trait, self.eq_trait) = (ids[1], ids[2], ids[3], ids[4], ids[5], ids[6]);
         self.ops_traits = [ids[7], ids[8], ids[9], ids[10]];
         self.arith_base = ids[28];
         self.fn_traits = ids[29];
@@ -571,7 +571,7 @@ impl Sema {
         self.io_lang = [ids[37], ids[38], ids[39]];
         (self.pord_trait, self.ord_trait, self.ordering) = (ids[11], ids[12], adt(ids[13]));
         (self.std_prelude, self.formatter) = (ids[14].map(ScopeId), adt(ids[15]));
-        [self.lang_box, self.lang_vec, self.lang_string, self.fmt_error, self.spec_adt] = [adt(ids[16]), adt(ids[17]), adt(ids[18]), adt(ids[19]), adt(ids[20])];
+        (self.lang_box, self.lang_vec, self.lang_string, self.fmt_error, self.spec_adt) = (adt(ids[16]), adt(ids[17]), adt(ids[18]), adt(ids[19]), adt(ids[20]));
         (self.display_trait, self.debug_trait, self.drop_trait) = (ids[21].unwrap_or(0), ids[22].unwrap_or(0), ids[23].unwrap_or(0));
         self.mem_drop = fnid(ids[24]);
         self.fmt_markers = ids[25].zip(ids[26]).map(|(a, b)| (FnId(a), FnId(b)));
@@ -745,7 +745,7 @@ impl De<'_, '_> {
         match k {
             0 => {
                 let (lo, hi) = (self.u64(), self.u64());
-                CVal::Int((lo as u128 | (hi as u128) << 64) as i128)
+                CVal::Int(crate::util::I128::from_parts(lo, hi as i64))
             }
             1 => CVal::Float(f64::from_bits(self.u64())),
             2 => CVal::Bool(self.b()),
@@ -959,8 +959,8 @@ impl Sema {
 #[test]
 fn cval_round_trip() {
     let v = CVal::Agg(alloc::vec![
-        CVal::Int(-5),
-        CVal::Int(i128::MAX),
+        CVal::Int(crate::util::I128::from_i64(-5)),
+        CVal::Int(crate::util::I128::MAX),
         CVal::Float(-0.5),
         CVal::Bool(true),
         CVal::Char(0x10ffff),

@@ -315,6 +315,60 @@ pub fn is_rest_pat(ast: &Ast, p: PatId) -> bool {
     }
 }
 
+/// Type-check the left-hand side of an assignment, supporting `_` and tuple
+/// destructuring `(a, b) = rhs`.
+impl<'a> Ck<'a> {
+    fn assign_target(&mut self, lhs: ExprId) -> TyId {
+        match self.ast[lhs].kind {
+            ExprKind::Paren(x) => {
+                let t = self.assign_target(x);
+                self.t.ty[lhs.index()] = t;
+                t
+            }
+            ExprKind::Path(pth) => {
+                let segs = self.ast.list(self.ast[pth].segs);
+                if segs.len() == 1 && segs[0].name == sym::UNDERSCORE {
+                    let v = self.inf.new_var(VarKind::Gen);
+                    self.t.ty[lhs.index()] = v;
+                    return v;
+                }
+                self.assign_lhs = Some(lhs);
+                let lt = self.expr(lhs, None);
+                self.assign_lhs = None;
+                self.mark_mut(lhs);
+                lt
+            }
+            ExprKind::Tuple(elems) => {
+                let xs: Vec<ExprId> = self.ast.list(elems).to_vec();
+                let ts: Vec<TyId> = xs.into_iter().map(|x| self.assign_target(x)).collect();
+                let t = self.mk(TyKind::Tuple(ts));
+                self.t.ty[lhs.index()] = t;
+                t
+            }
+            _ => {
+                if !is_place(self.ast, lhs) {
+                    self.err(self.ast[lhs].sp, "E0070", String::from("invalid left-hand side of assignment"));
+                }
+                self.assign_lhs = Some(lhs);
+                let lt = self.expr(lhs, None);
+                self.assign_lhs = None;
+                self.mark_mut(lhs);
+                lt
+            }
+        }
+    }
+}
+
+pub(crate) fn max_param_ty(tcx: &crate::ty::Tcx, t: TyId) -> Option<u32> {
+    match tcx.kind(t) {
+        TyKind::Param(i) => Some(*i),
+        TyKind::Adt(_, xs) | TyKind::Tuple(xs) | TyKind::FnDef(_, xs) => xs.iter().filter_map(|&x| max_param_ty(tcx, x)).max(),
+        TyKind::FnPtr(ps, r) => ps.iter().copied().chain(core::iter::once(*r)).filter_map(|x| max_param_ty(tcx, x)).max(),
+        TyKind::Array(e, _) | TyKind::Slice(e) | TyKind::Ref(_, e) | TyKind::RawPtr(_, e) => max_param_ty(tcx, *e),
+        _ => None,
+    }
+}
+
 pub fn is_place(ast: &Ast, e: ExprId) -> bool {
     match ast[e].kind {
         ExprKind::Path(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Unary(AU::Deref, _) => true,
@@ -685,10 +739,11 @@ impl<'a> Ck<'a> {
             let t = self.t.ty[e.index()];
             if let TyKind::Int(it) = *self.s.tcx.kind(t) {
                 let text = self.s.lit_text(self.file, self.ast[e].sp).to_vec();
-                let v = lit::int_value(&text).unwrap_or(u128::MAX);
-                let max = consts::int_range(it).1 as u128;
+                let v = lit::int_value(&text).unwrap_or(crate::util::U128::MAX);
+                let max = consts::int_range(it).1.as_u128();
                 let neg = self.neg_lits.contains(&e);
-                if v > max + neg as u128 && !self.s.allow_lit_overflow {
+                let limit = max.wrapping_add(crate::util::U128::from_u64(neg as u64));
+                if v > limit && !self.s.allow_lit_overflow {
                     let m = cat(&["literal out of range for `", int_name(it), "`"]);
                     self.err(self.ast[e].sp, "", m);
                 }
@@ -921,7 +976,11 @@ impl<'a> Ck<'a> {
             }
             ExprKind::Binary(op, a, b) => self.binary(e, op, a, b, exp),
             ExprKind::Assign(lhs, rhs) => {
-                if let ExprKind::Path(pth) = self.ast[lhs].kind {
+                let mut ulhs = lhs;
+                while let ExprKind::Paren(x) = self.ast[ulhs].kind {
+                    ulhs = x;
+                }
+                if let ExprKind::Path(pth) = self.ast[ulhs].kind {
                     let segs = self.ast.list(self.ast[pth].segs);
                     if segs.len() == 1 && segs[0].name == sym::UNDERSCORE {
                         self.expr(rhs, None);
@@ -929,12 +988,7 @@ impl<'a> Ck<'a> {
                         return p.unit;
                     }
                 }
-                if !is_place(self.ast, lhs) {
-                    self.err(self.ast[lhs].sp, "E0070", String::from("invalid left-hand side of assignment"));
-                }
-                self.assign_lhs = Some(lhs);
-                let lt = self.expr(lhs, None);
-                self.mark_mut(lhs);
+                let lt = self.assign_target(lhs);
                 self.expr_coerce(rhs, lt);
                 p.unit
             }
@@ -1174,7 +1228,7 @@ impl<'a> Ck<'a> {
                 let len = match self.s.const_param(self.ast, n, self.scope) {
                     Some(i) => crate::ty::LENP + i,
                     None => match self.s.eval_in(self.ast, n, self.scope, self.self_ty, self.file, usz) {
-                        Some(CVal::Int(v)) => v as u32,
+                        Some(CVal::Int(v)) => v.as_u32(),
                         _ => 0,
                     },
                 };
@@ -1540,6 +1594,35 @@ impl<'a> Ck<'a> {
                 ty = self.mk(TyKind::FnDef(f, args));
             }
         }
+        if let Def::Const(c) = d {
+            if let Some(self_ty) = self.s.consts[c.0 as usize].self_ty {
+                let raw_ty = self.s.consts[c.0 as usize].ty;
+                let max_p = match (max_param_ty(&self.s.tcx, self_ty), max_param_ty(&self.s.tcx, raw_ty)) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (a, b) => a.or(b),
+                };
+                if let Some(m) = max_p {
+                    let n = (m + 1) as usize;
+                    let vars: Vec<TyId> = (0..n).map(|_| self.inf.new_var(VarKind::Gen)).collect();
+                    let inst_self = self.s.tcx.subst(self_ty, &vars);
+                    let segs = self.ast.list(self.ast[path].segs);
+                    if segs.len() == 2 && segs[0].name == sym::SELF_UPPER {
+                        if let Some(cur_self) = self.self_ty {
+                            let _ = self.unify(inst_self, cur_self);
+                        }
+                    } else if let TyKind::Adt(a, _) = *self.s.tcx.kind(self_ty) {
+                        let adt_n = self.s.adtinfo[a.0 as usize].params as usize;
+                        if let Some(args) = self.path_type_args(path, adt_n) {
+                            let want = self.adt_ty(a, args);
+                            if !self.unify(inst_self, want) {
+                                self.mismatch(self.ast[e].sp, want, inst_self);
+                            }
+                        }
+                    }
+                    ty = self.s.tcx.subst(raw_ty, &vars);
+                }
+            }
+        }
         // `None::<i32>`, `Option::<i32>::None`: the enum's type arguments
         if let Def::Variant(a, _) = d {
             let n = self.s.adtinfo[a.0 as usize].params as usize;
@@ -1696,7 +1779,7 @@ impl<'a> Ck<'a> {
                     let n = match (i, c) {
                         (Some(i), _) => crate::ty::LENP + i,
                         (None, Err(e)) => match self.s.eval_in(self.ast, e, self.scope, self.self_ty, self.file, self.s.p.usize_) {
-                            Some(CVal::Int(v)) => v as u32,
+                            Some(CVal::Int(v)) => v.as_u32(),
                             _ => 0,
                         },
                         _ => 0,
@@ -3761,7 +3844,7 @@ impl<'a> Ck<'a> {
                 // the rest is a `Proj::Subslice` place: `[T; n - k]` of an
                 // array, `[T]` of a slice (only borrowed)
                 let st = match len {
-                    Some(n) => self.mk(TyKind::Array(el, n.saturating_sub(fixed as _))),
+                    Some(n) => self.mk(TyKind::Array(el, n.saturating_sub(fixed as u32))),
                     None => {
                         if bm.is_none() {
                             let m = cat(&["the size for values of type `[", &self.tys(el), "]` cannot be known at compilation time"]);

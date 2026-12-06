@@ -743,6 +743,41 @@ impl<'a> B<'a> {
         }
     }
 
+    /// Lower a destructuring assignment `(a, b) = src` (Rust 1.59).
+    fn assign_destructure(&mut self, lhs: ExprId, src: Place, ty: TyId, span: Sp) {
+        match self.ast[lhs].kind {
+            ExprKind::Paren(x) => self.assign_destructure(x, src, ty, span),
+            ExprKind::Path(pth) => {
+                let segs = self.ast.list(self.ast[pth].segs);
+                if segs.len() == 1 && segs[0].name == crate::syntax::intern::sym::UNDERSCORE && self.t.res(lhs) == Res::None {
+                    return;
+                }
+                let pl = self.place(lhs);
+                self.drop_place(pl.clone(), span);
+                let v = self.use_place(src, ty);
+                self.assign(pl, Rvalue::Use(v), span);
+            }
+            ExprKind::Tuple(elems) => {
+                let xs: Vec<ExprId> = self.ast.list(elems).to_vec();
+                let ts: Vec<TyId> = match self.s.tcx.kind(ty) {
+                    TyKind::Tuple(ts) => ts.clone(),
+                    _ => Vec::new(),
+                };
+                for (i, &el) in xs.iter().enumerate() {
+                    let et = ts.get(i).copied().unwrap_or(self.s.p.unit);
+                    let fsrc = proj(&src, Proj::Field(i as u32));
+                    self.assign_destructure(el, fsrc, et, span);
+                }
+            }
+            _ => {
+                let pl = self.place(lhs);
+                self.drop_place(pl.clone(), span);
+                let v = self.use_place(src, ty);
+                self.assign(pl, Rvalue::Use(v), span);
+            }
+        }
+    }
+
     pub fn c_int(&self, ty: TyId, v: u64) -> Operand {
         Operand::Const(Const { ty, kind: ConstKind::Int(v) })
     }
@@ -1594,13 +1629,13 @@ impl<'a> B<'a> {
         match l.kind {
             LitKind::Int | LitKind::Float => match *self.s.tcx.kind(ty) {
                 TyKind::Int(it) => {
-                    let v = lit::int_value(&text).unwrap_or(0) as i128;
+                    let v = lit::int_value(&text).unwrap_or(crate::util::U128::ZERO).as_i128();
                     let v = if neg { -v } else { v };
                     self.c_int(ty, int_bits(v, it))
                 }
                 TyKind::Float(ft) => {
                     let mut f = if l.kind == LitKind::Int && !matches!(l.suffix, Suffix::F32 | Suffix::F64) {
-                        lit::int_value(&text).unwrap_or(0) as f64
+                        lit::int_value(&text).unwrap_or(crate::util::U128::ZERO).as_f64()
                     } else if ft == FloatTy::F32 {
                         // rounded once, to f32 (not to f64, then to f32)
                         lit::float_value_f32(&text, l.suffix) as f64
@@ -2007,13 +2042,26 @@ impl<'a> B<'a> {
                 }
             },
             ExprKind::Assign(lhs, rhs) => {
-                if let ExprKind::Path(pth) = self.ast[lhs].kind {
+                let mut ulhs = lhs;
+                while let ExprKind::Paren(x) = self.ast[ulhs].kind {
+                    ulhs = x;
+                }
+                if let ExprKind::Path(pth) = self.ast[ulhs].kind {
                     let segs = self.ast.list(self.ast[pth].segs);
-                    if segs.len() == 1 && segs[0].name == crate::syntax::intern::sym::UNDERSCORE && self.t.res(lhs) == Res::None {
+                    if segs.len() == 1 && segs[0].name == crate::syntax::intern::sym::UNDERSCORE && self.t.res(ulhs) == Res::None {
                         let _ = self.operand(rhs);
                         self.assign(dest, Rvalue::Use(self.c_unit()), span);
                         return;
                     }
+                }
+                if matches!(self.ast[ulhs].kind, ExprKind::Tuple(_)) {
+                    let rty = self.adjusted_ty(rhs, self.ety(rhs));
+                    let tmp = self.temp(rty, span);
+                    self.expr_into(Place::local(tmp), rhs);
+                    self.initialized(tmp);
+                    self.assign_destructure(ulhs, Place::local(tmp), rty, span);
+                    self.assign(dest, Rvalue::Use(self.c_unit()), span);
+                    return;
                 }
                 // the value is read before the place is evaluated (a read
                 // through a deref, `*Index::index(&v, j)`, in a temporary,
@@ -2197,7 +2245,7 @@ impl<'a> B<'a> {
                     Operand::Const(Const { kind: ConstKind::Int(v), .. }) => Some(*v),
                     _ => None,
                 };
-                let m1 = int_bits(-1, it);
+                let m1 = int_bits(crate::util::I128::from_i64(-1), it);
                 let a = match a {
                     Operand::Const(_) => a,
                     Operand::Copy(ref pl) if pl.proj.is_empty() => a,

@@ -9,7 +9,6 @@
 //! [`Target`] as a `static`. The host binary picks a built-in one by name
 //! or reads a target-spec JSON file ([`parse_json`]).
 
-#[cfg(not(feature = "small"))]
 use alloc::{string::String, vec::Vec};
 use core::sync::atomic::{AtomicPtr, Ordering};
 
@@ -90,17 +89,187 @@ pub fn builtin(name: &str) -> Option<&'static Target<'static>> {
 static CURRENT: AtomicPtr<Target<'static>> = AtomicPtr::new(core::ptr::null_mut());
 
 pub fn set(t: &'static Target<'static>) {
-    CURRENT.store(t as *const Target as *mut Target, Ordering::Relaxed);
+    CURRENT.store(t as *const Target as *mut Target, Ordering::Release);
 }
 
 /// The target [`set`] gave; the generic Linux one before that (tests).
 pub fn current() -> &'static Target<'static> {
-    let p = CURRENT.load(Ordering::Relaxed);
+    let p = CURRENT.load(Ordering::Acquire);
     if p.is_null() {
         &THUMBV7EM_UNKNOWN_LINUX_MUSLEABI
     } else {
         unsafe { &*p }
     }
+}
+
+/// Extra `--cfg` predicates for the current compile (`NAME` or `NAME="VAL"`).
+///
+/// Under `#[cfg(test)]`, stored in a `thread_local!` stack so parallel unit
+/// tests never observe each other's flags. Otherwise guarded by a spinlock
+/// with an atomic active counter so readers take no lock in the common case
+/// and never race with `push_cfgs` / `CfgGuard::drop` (even out-of-order).
+type CfgList = Vec<(String, Option<String>)>;
+
+#[cfg(test)]
+mod extra_cfgs {
+    use super::CfgList;
+    use alloc::vec::Vec;
+    use core::cell::RefCell;
+
+    std::thread_local! {
+        static NEXT_ID: RefCell<u64> = const { RefCell::new(1) };
+        static STACK: RefCell<Vec<(u64, CfgList)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub fn push(v: CfgList) -> u64 {
+        let id = NEXT_ID.with(|n| {
+            let mut n = n.borrow_mut();
+            let id = *n;
+            *n += 1;
+            id
+        });
+        STACK.with(|s| s.borrow_mut().push((id, v)));
+        id
+    }
+
+    pub fn pop(id: u64) {
+        STACK.with(|s| {
+            let mut s = s.borrow_mut();
+            if let Some(pos) = s.iter().rposition(|(k, _)| *k == id) {
+                s.remove(pos);
+            }
+        });
+    }
+
+    pub fn has_word(name: &[u8]) -> bool {
+        STACK.with(|s| {
+            s.borrow()
+                .last()
+                .is_some_and(|(_, v)| v.iter().any(|(k, val)| val.is_none() && k.as_bytes() == name))
+        })
+    }
+
+    pub fn has_value(name: &[u8], value: &[u8]) -> bool {
+        STACK.with(|s| {
+            s.borrow()
+                .last()
+                .is_some_and(|(_, v)| v.iter().any(|(k, val)| k.as_bytes() == name && val.as_deref().map(str::as_bytes) == Some(value)))
+        })
+    }
+}
+
+#[cfg(not(test))]
+mod extra_cfgs {
+    use super::{AtomicPtr, CfgList, Ordering};
+    use alloc::{boxed::Box, vec::Vec};
+    use core::sync::atomic::{AtomicBool, AtomicUsize};
+
+    static LOCK: AtomicBool = AtomicBool::new(false);
+    static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+    static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
+    static STACK: AtomicPtr<Vec<(u64, CfgList)>> = AtomicPtr::new(core::ptr::null_mut());
+
+    struct Unlock;
+    impl Drop for Unlock {
+        fn drop(&mut self) {
+            LOCK.store(false, Ordering::Release);
+        }
+    }
+
+    fn with_stack<R>(create: bool, f: impl FnOnce(Option<&mut Vec<(u64, CfgList)>>) -> R) -> R {
+        while LOCK.swap(true, Ordering::Acquire) {}
+        let _unlock = Unlock;
+        let mut p = STACK.load(Ordering::Relaxed);
+        if p.is_null() && create {
+            p = Box::into_raw(Box::new(Vec::new()));
+            STACK.store(p, Ordering::Relaxed);
+        }
+        if p.is_null() {
+            f(None)
+        } else {
+            f(Some(unsafe { &mut *p }))
+        }
+    }
+
+    pub fn push(v: CfgList) -> u64 {
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed) as u64;
+        with_stack(true, |s| {
+            if let Some(s) = s {
+                s.push((id, v));
+                ACTIVE.fetch_add(1, Ordering::Release);
+            }
+        });
+        id
+    }
+
+    pub fn pop(id: u64) {
+        with_stack(false, |s| {
+            if let Some(s) = s {
+                if let Some(pos) = s.iter().rposition(|(k, _)| *k == id) {
+                    s.remove(pos);
+                    ACTIVE.fetch_sub(1, Ordering::Release);
+                }
+            }
+        });
+    }
+
+    pub fn has_word(name: &[u8]) -> bool {
+        if ACTIVE.load(Ordering::Acquire) == 0 {
+            return false;
+        }
+        with_stack(false, |s| {
+            s.and_then(|s| s.last())
+                .is_some_and(|(_, v)| v.iter().any(|(k, val)| val.is_none() && k.as_bytes() == name))
+        })
+    }
+
+    pub fn has_value(name: &[u8], value: &[u8]) -> bool {
+        if ACTIVE.load(Ordering::Acquire) == 0 {
+            return false;
+        }
+        with_stack(false, |s| {
+            s.and_then(|s| s.last())
+                .is_some_and(|(_, v)| v.iter().any(|(k, val)| k.as_bytes() == name && val.as_deref().map(str::as_bytes) == Some(value)))
+        })
+    }
+}
+
+/// Set the extra `--cfg` predicates for this compile; drop the guard to restore.
+pub struct CfgGuard {
+    id: u64,
+}
+
+impl Drop for CfgGuard {
+    fn drop(&mut self) {
+        extra_cfgs::pop(self.id);
+    }
+}
+
+pub fn push_cfgs(specs: &[&str]) -> CfgGuard {
+    let mut v = Vec::with_capacity(specs.len());
+    for &s in specs {
+        if let Some(p) = s.find('=') {
+            let k = s[..p].trim();
+            let mut val = s[p + 1..].trim();
+            if val.len() >= 2 && val.starts_with('"') && val.ends_with('"') {
+                val = &val[1..val.len() - 1];
+            }
+            v.push((String::from(k), Some(String::from(val))));
+        } else {
+            v.push((String::from(s.trim()), None));
+        }
+    }
+    CfgGuard { id: extra_cfgs::push(v) }
+}
+
+/// Whether `cfg(NAME)` was given on the command line (`--cfg NAME`).
+pub fn extra_cfg_word(name: &[u8]) -> bool {
+    extra_cfgs::has_word(name)
+}
+
+/// Whether `cfg(NAME = "VALUE")` was given on the command line (`--cfg NAME="VALUE"`).
+pub fn extra_cfg_value(name: &[u8], value: &[u8]) -> bool {
+    extra_cfgs::has_value(name, value)
 }
 
 impl Target<'_> {

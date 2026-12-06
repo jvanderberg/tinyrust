@@ -207,7 +207,7 @@ pub struct Scopes {
     /// the end
     ix: Vec<u32>,
     own: Vec<Names>,
-    src: Option<alloc::rc::Rc<dyn LazyScopes>>,
+    src: Option<alloc::rc::Rc<alloc::boxed::Box<dyn LazyScopes>>>,
 }
 
 impl Scopes {
@@ -219,7 +219,7 @@ impl Scopes {
         self.heads = heads;
         self.ix = ix;
     }
-    pub fn attach(&mut self, src: alloc::rc::Rc<dyn LazyScopes>) {
+    pub fn attach(&mut self, src: alloc::rc::Rc<alloc::boxed::Box<dyn LazyScopes>>) {
         self.src = Some(src);
     }
     pub fn len(&self) -> usize {
@@ -516,7 +516,7 @@ pub struct Infos {
     /// then the end (C5: not one a fn)
     ix: Vec<u32>,
     own: Vec<FnInfo>,
-    src: Option<alloc::rc::Rc<dyn LazyInfos>>,
+    src: Option<alloc::rc::Rc<alloc::boxed::Box<dyn LazyInfos>>>,
 }
 
 impl Infos {
@@ -527,7 +527,7 @@ impl Infos {
         self.lib = crate::util::LazySlots::new(n);
         self.ix = ix;
     }
-    pub fn attach(&mut self, src: alloc::rc::Rc<dyn LazyInfos>) {
+    pub fn attach(&mut self, src: alloc::rc::Rc<alloc::boxed::Box<dyn LazyInfos>>) {
         self.src = Some(src);
     }
     pub fn len(&self) -> usize {
@@ -601,7 +601,7 @@ pub struct Impls {
     /// section, then the end
     ix: Vec<u32>,
     own: Vec<traits::ImplInfo>,
-    src: Option<alloc::rc::Rc<dyn LazyImpls>>,
+    src: Option<alloc::rc::Rc<alloc::boxed::Box<dyn LazyImpls>>>,
 }
 
 impl Impls {
@@ -614,7 +614,7 @@ impl Impls {
         self.heads = heads;
         self.ix = ix;
     }
-    pub fn attach(&mut self, src: alloc::rc::Rc<dyn LazyImpls>) {
+    pub fn attach(&mut self, src: alloc::rc::Rc<alloc::boxed::Box<dyn LazyImpls>>) {
         self.src = Some(src);
     }
     pub fn len(&self) -> usize {
@@ -1264,14 +1264,17 @@ impl Sema {
     /// `self::`, `super::`, `m::n::` (G31's walk; an empty prefix is `sc`).
     pub fn mod_scope(&self, mut sc: ScopeId, segs: &[crate::syntax::ast::PathSeg]) -> Option<ScopeId> {
         for (i, seg) in segs.iter().enumerate() {
-            let m = match seg.name {
-                crate::syntax::intern::sym::CRATE if i == 0 => ModId(0),
-                crate::syntax::intern::sym::SELF_LOWER if i == 0 => self.module_of(sc),
-                crate::syntax::intern::sym::SUPER => self.mods[self.module_of(sc).0 as usize].parent?,
-                x => match if i == 0 { self.lookup(sc, x, Ns::Type) } else { self.lookup_in(sc, x, Ns::Type) }? {
+            let m = if seg.name == crate::syntax::intern::sym::CRATE && i == 0 {
+                ModId(0)
+            } else if seg.name == crate::syntax::intern::sym::SELF_LOWER && i == 0 {
+                self.module_of(sc)
+            } else if seg.name == crate::syntax::intern::sym::SUPER {
+                self.mods[self.module_of(sc).0 as usize].parent?
+            } else {
+                match if i == 0 { self.lookup(sc, seg.name, Ns::Type) } else { self.lookup_in(sc, seg.name, Ns::Type) }? {
                     Def::Mod(m) => m,
                     _ => return None,
-                },
+                }
             };
             sc = self.mods[m.0 as usize].scope;
         }
@@ -1488,15 +1491,11 @@ impl Sema {
         let (ty, v) = match *self.tcx.kind(t) {
             TyKind::Int(it) => {
                 let bits = it.size() * 8;
-                let (min, max): (i128, i128) = if it.signed() {
-                    (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
-                } else {
-                    (0, (1i128 << bits) - 1)
-                };
+                let (min, max) = consts::int_range(it);
                 match n {
                     "MAX" => (t, CVal::Int(max)),
                     "MIN" => (t, CVal::Int(min)),
-                    "BITS" => (self.p.u32_, CVal::Int(bits as i128)),
+                    "BITS" => (self.p.u32_, CVal::Int(crate::util::I128::from_u64(bits as u64))),
                     _ => return None,
                 }
             }
@@ -1850,9 +1849,9 @@ impl Sema {
             let r = lib.import(&mut self.tcx, &mut self.sy).and_then(|_| {
                 // std's FnInfos, impls and scopes decode from the file, on
                 // demand (the import itself reads some scopes)
-                self.fninfo.attach(alloc::rc::Rc::new(stdmeta::StdInfos::new(recs.clone(), lib.remap.clone())));
-                self.impls.attach(alloc::rc::Rc::new(stdmeta::StdInfos::new(recs.clone(), lib.remap.clone())));
-                self.scopes.attach(alloc::rc::Rc::new(stdmeta::StdInfos::new(recs.clone(), lib.remap.clone())));
+                self.fninfo.attach(alloc::rc::Rc::new(alloc::boxed::Box::new(stdmeta::StdInfos::new(recs.clone(), lib.remap.clone()))));
+                self.impls.attach(alloc::rc::Rc::new(alloc::boxed::Box::new(stdmeta::StdInfos::new(recs.clone(), lib.remap.clone()))));
+                self.scopes.attach(alloc::rc::Rc::new(alloc::boxed::Box::new(stdmeta::StdInfos::new(recs.clone(), lib.remap.clone()))));
                 self.import_std_from(crate::meta::leb::Win::over(&recs, recs.len()), &lib.remap)
             });
             self.std_lib = Some(lib);

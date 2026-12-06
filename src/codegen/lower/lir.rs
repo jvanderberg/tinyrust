@@ -132,7 +132,7 @@ pub enum I {
     Bc(Cond, Lab),
     Cbz { nz: bool, rn: V, l: Lab },
     /// tbb/tbh on rn, already bounds-checked
-    Table { rn: V, ls: alloc::boxed::Box<[Lab]> },
+    Table { rn: V, ls: Vec<Lab> },
     /// the epilogue; uses r0..n
     Ret { n: u8 },
     Udf,
@@ -142,130 +142,225 @@ pub enum I {
 
 const CLOBBERS: [u32; 6] = [0, 1, 2, 3, 12, 14];
 
-/// The registers of an instruction, (reg, is a definition), uses first:
-/// one table for both walks, by `&mut` ([`I::visit`]) and by `&`
-/// ([`I::regs`]).
-macro_rules! walk {
-    ($ins:expr, $f:ident $(, $m:tt)?) => {
-        match $ins {
-            I::Dp { rd, rn, b, .. } => {
-                $f(rn, false);
-                if let B2::R(v) | B2::Sh(v, _) = b {
-                    $f(v, false);
-                }
-                $f(rd, true);
-            }
-            I::Mvn { rd, rm } | I::Shift { rd, rm, .. } | I::Ext { rd, rm, .. } => {
-                $f(rm, false);
-                $f(rd, true);
-            }
-            I::Test { rn, b, .. } => {
-                $f(rn, false);
-                if let B2::R(v) | B2::Sh(v, _) = b {
-                    $f(v, false);
-                }
-            }
-            I::ShiftReg { rd, rn, rm, .. } | I::Mul { rd, rn, rm } | I::Div { rd, rn, rm, .. } => {
-                $f(rn, false);
-                $f(rm, false);
-                $f(rd, true);
-            }
-            I::Imm { rd, .. } | I::Addr { rd, .. } | I::SetCond { rd, .. } => $f(rd, true),
-            I::Lea { rd, base: b, .. } => {
-                if let Base::R(v) = b {
-                    $f(v, false);
-                }
-                $f(rd, true);
-            }
-            I::Mla { rd, rn, rm, ra } | I::Mls { rd, rn, rm, ra } => {
-                $f(rn, false);
-                $f(rm, false);
-                $f(ra, false);
-                $f(rd, true);
-            }
-            I::Mull { lo, hi, rn, rm, .. } => {
-                $f(rn, false);
-                $f(rm, false);
-                $f(lo, true);
-                $f(hi, true);
-            }
-            I::Ld { rt, base: b, .. } => {
-                if let Base::R(v) = b {
-                    $f(v, false);
-                }
-                $f(rt, true);
-            }
-            I::St { rt, base: b, .. } => {
-                $f(rt, false);
-                if let Base::R(v) = b {
-                    $f(v, false);
-                }
-            }
-            I::LdX { rt, rn, rm, .. } => {
-                $f(rn, false);
-                $f(rm, false);
-                $f(rt, true);
-            }
-            I::StX { rt, rn, rm, .. } => {
-                $f(rt, false);
-                $f(rn, false);
-                $f(rm, false);
-            }
-            I::Copy { rd, rs } => {
-                $f(rs, false);
-                $f(rd, true);
-            }
-            I::Ldstm { load, rn, rs, n, wb } => {
-                $f(rn, false);
-                for k in 0..*n as usize {
-                    $f(&$($m)? rs[k], *load);
-                }
-                if *wb {
-                    $f(rn, true);
-                }
-            }
-            I::Call { to, uses, noret } => {
-                if let To::R(v) = to {
-                    $f(v, false);
-                }
-                for k in 0..4 {
-                    if *uses & (1 << k) != 0 {
-                        $f(&$($m)? V(k), false);
-                    }
-                }
-                if !*noret {
-                    for r in CLOBBERS {
-                        $f(&$($m)? V(r), true);
-                    }
-                }
-            }
-            I::Cbz { rn, .. } | I::Table { rn, .. } => $f(rn, false),
-            I::Ret { n } => {
-                for k in 0..*n as u32 {
-                    $f(&$($m)? V(k), false);
-                }
-            }
-            I::Cmp64Eq { a0, a1, b0, b1 } => {
-                $f(a0, false);
-                $f(b0, false);
-                $f(a1, false);
-                $f(b1, false);
-            }
-            I::Bind(_) | I::B(_) | I::Bc(..) | I::Udf => {}
-        }
-    };
-}
-
 impl I {
     /// Visit the registers: (reg, is a definition). Uses come first.
     /// (Through `dyn`: one copy of the match, not one per caller.)
     pub fn visit(&mut self, f: &mut dyn FnMut(&mut V, bool)) {
-        walk!(self, f, mut)
+        match self {
+            I::Dp { rd, rn, b, .. } => {
+                f(rn, false);
+                if let B2::R(v) | B2::Sh(v, _) = b {
+                    f(v, false);
+                }
+                f(rd, true);
+            }
+            I::Mvn { rd, rm } | I::Shift { rd, rm, .. } | I::Ext { rd, rm, .. } => {
+                f(rm, false);
+                f(rd, true);
+            }
+            I::Test { rn, b, .. } => {
+                f(rn, false);
+                if let B2::R(v) | B2::Sh(v, _) = b {
+                    f(v, false);
+                }
+            }
+            I::ShiftReg { rd, rn, rm, .. } | I::Mul { rd, rn, rm } | I::Div { rd, rn, rm, .. } => {
+                f(rn, false);
+                f(rm, false);
+                f(rd, true);
+            }
+            I::Imm { rd, .. } | I::Addr { rd, .. } | I::SetCond { rd, .. } => f(rd, true),
+            I::Lea { rd, base: b, .. } => {
+                if let Base::R(v) = b {
+                    f(v, false);
+                }
+                f(rd, true);
+            }
+            I::Mla { rd, rn, rm, ra } | I::Mls { rd, rn, rm, ra } => {
+                f(rn, false);
+                f(rm, false);
+                f(ra, false);
+                f(rd, true);
+            }
+            I::Mull { lo, hi, rn, rm, .. } => {
+                f(rn, false);
+                f(rm, false);
+                f(lo, true);
+                f(hi, true);
+            }
+            I::Ld { rt, base: b, .. } => {
+                if let Base::R(v) = b {
+                    f(v, false);
+                }
+                f(rt, true);
+            }
+            I::St { rt, base: b, .. } => {
+                f(rt, false);
+                if let Base::R(v) = b {
+                    f(v, false);
+                }
+            }
+            I::LdX { rt, rn, rm, .. } => {
+                f(rn, false);
+                f(rm, false);
+                f(rt, true);
+            }
+            I::StX { rt, rn, rm, .. } => {
+                f(rt, false);
+                f(rn, false);
+                f(rm, false);
+            }
+            I::Copy { rd, rs } => {
+                f(rs, false);
+                f(rd, true);
+            }
+            I::Ldstm { load, rn, rs, n, wb } => {
+                f(rn, false);
+                for k in 0..*n as usize {
+                    f(&mut rs[k], *load);
+                }
+                if *wb {
+                    f(rn, true);
+                }
+            }
+            I::Call { to, uses, noret } => {
+                if let To::R(v) = to {
+                    f(v, false);
+                }
+                for k in 0..4 {
+                    if *uses & (1 << k) != 0 {
+                        f(&mut V(k), false);
+                    }
+                }
+                if !*noret {
+                    for r in CLOBBERS {
+                        f(&mut V(r), true);
+                    }
+                }
+            }
+            I::Cbz { rn, .. } | I::Table { rn, .. } => f(rn, false),
+            I::Ret { n } => {
+                for k in 0..*n as u32 {
+                    f(&mut V(k), false);
+                }
+            }
+            I::Cmp64Eq { a0, a1, b0, b1 } => {
+                f(a0, false);
+                f(b0, false);
+                f(a1, false);
+                f(b1, false);
+            }
+            I::Bind(_) | I::B(_) | I::Bc(..) | I::Udf => {}
+        }
     }
 
     fn regs(&self, f: &mut dyn FnMut(V, bool)) {
-        let mut g = |v: &V, d: bool| f(*v, d);
-        walk!(self, g)
+        match self {
+            I::Dp { rd, rn, b, .. } => {
+                f(*rn, false);
+                if let B2::R(v) | B2::Sh(v, _) = b {
+                    f(*v, false);
+                }
+                f(*rd, true);
+            }
+            I::Mvn { rd, rm } | I::Shift { rd, rm, .. } | I::Ext { rd, rm, .. } => {
+                f(*rm, false);
+                f(*rd, true);
+            }
+            I::Test { rn, b, .. } => {
+                f(*rn, false);
+                if let B2::R(v) | B2::Sh(v, _) = b {
+                    f(*v, false);
+                }
+            }
+            I::ShiftReg { rd, rn, rm, .. } | I::Mul { rd, rn, rm } | I::Div { rd, rn, rm, .. } => {
+                f(*rn, false);
+                f(*rm, false);
+                f(*rd, true);
+            }
+            I::Imm { rd, .. } | I::Addr { rd, .. } | I::SetCond { rd, .. } => f(*rd, true),
+            I::Lea { rd, base: b, .. } => {
+                if let Base::R(v) = b {
+                    f(*v, false);
+                }
+                f(*rd, true);
+            }
+            I::Mla { rd, rn, rm, ra } | I::Mls { rd, rn, rm, ra } => {
+                f(*rn, false);
+                f(*rm, false);
+                f(*ra, false);
+                f(*rd, true);
+            }
+            I::Mull { lo, hi, rn, rm, .. } => {
+                f(*rn, false);
+                f(*rm, false);
+                f(*lo, true);
+                f(*hi, true);
+            }
+            I::Ld { rt, base: b, .. } => {
+                if let Base::R(v) = b {
+                    f(*v, false);
+                }
+                f(*rt, true);
+            }
+            I::St { rt, base: b, .. } => {
+                f(*rt, false);
+                if let Base::R(v) = b {
+                    f(*v, false);
+                }
+            }
+            I::LdX { rt, rn, rm, .. } => {
+                f(*rn, false);
+                f(*rm, false);
+                f(*rt, true);
+            }
+            I::StX { rt, rn, rm, .. } => {
+                f(*rt, false);
+                f(*rn, false);
+                f(*rm, false);
+            }
+            I::Copy { rd, rs } => {
+                f(*rs, false);
+                f(*rd, true);
+            }
+            I::Ldstm { load, rn, rs, n, wb } => {
+                f(*rn, false);
+                for k in 0..*n as usize {
+                    f(rs[k], *load);
+                }
+                if *wb {
+                    f(*rn, true);
+                }
+            }
+            I::Call { to, uses, noret } => {
+                if let To::R(v) = to {
+                    f(*v, false);
+                }
+                for k in 0..4 {
+                    if *uses & (1 << k) != 0 {
+                        f(V(k), false);
+                    }
+                }
+                if !*noret {
+                    for r in CLOBBERS {
+                        f(V(r), true);
+                    }
+                }
+            }
+            I::Cbz { rn, .. } | I::Table { rn, .. } => f(*rn, false),
+            I::Ret { n } => {
+                for k in 0..*n as u32 {
+                    f(V(k), false);
+                }
+            }
+            I::Cmp64Eq { a0, a1, b0, b1 } => {
+                f(*a0, false);
+                f(*b0, false);
+                f(*a1, false);
+                f(*b1, false);
+            }
+            I::Bind(_) | I::B(_) | I::Bc(..) | I::Udf => {}
+        }
     }
 
     fn reads_flags(&self) -> bool {
@@ -301,7 +396,11 @@ impl I {
     fn targets_mut(&mut self, f: &mut dyn FnMut(&mut Lab)) {
         match self {
             I::B(l) | I::Bc(_, l) | I::Cbz { l, .. } => f(l),
-            I::Table { ls, .. } => ls.iter_mut().for_each(f),
+            I::Table { ls, .. } => {
+                for l in ls.iter_mut() {
+                    f(l);
+                }
+            }
             _ => {}
         }
     }

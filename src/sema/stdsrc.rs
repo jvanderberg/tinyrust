@@ -7,6 +7,7 @@
 /// without its whole-line `//` comments (the newlines, and so line
 /// numbers, kept; about 7 KiB of board text). Columns in std-lite's own
 /// diagnostics shift; std-lite has no string literal spanning lines.
+#[cfg(not(feature = "small"))]
 macro_rules! squeezed {
     ($s:expr) => {{
         const S: &[u8] = $s;
@@ -16,6 +17,7 @@ macro_rules! squeezed {
 }
 
 /// The length of `s` squeezed.
+#[cfg(not(feature = "small"))]
 const fn squeeze_len(s: &[u8]) -> usize {
     let (mut i, mut n) = (0, 0);
     while i < s.len() {
@@ -29,6 +31,7 @@ const fn squeeze_len(s: &[u8]) -> usize {
 }
 
 /// `s` squeezed (N: `squeeze_len(s)`).
+#[cfg(not(feature = "small"))]
 const fn squeeze<const N: usize>(s: &[u8]) -> [u8; N] {
     let mut out = [0u8; N];
     let (mut i, mut n) = (0, 0);
@@ -45,6 +48,7 @@ const fn squeeze<const N: usize>(s: &[u8]) -> [u8; N] {
 
 /// At `s[i]`: the next index and whether `s[i]` is kept. At a line's
 /// start its spaces go, and a `//` comment up to the newline.
+#[cfg(not(feature = "small"))]
 const fn squeeze_at(s: &[u8], i: usize) -> (usize, bool) {
     let bol = i == 0 || s[i - 1] == b'\n';
     if !bol {
@@ -132,6 +136,7 @@ pub trait Default {
 /// forwarding impls for references; std-lite has the impls for its
 /// types); G85's Infallible, TryFrom and TryInto with core's blanket
 /// impls (std-lite has the integer and char ones).
+#[cfg(not(feature = "small"))]
 const CONVERT_SRC: &[u8] = b"
 pub trait From<T> {
     fn from(value: T) -> Self;
@@ -194,6 +199,7 @@ impl<T, U: Into<T>> TryFrom<U> for T {
 }
 ";
 
+#[cfg(not(feature = "small"))]
 pub static CONVERT: &[u8] = squeezed!(CONVERT_SRC);
 
 /// `std::cmp`: compiler-bound, in core's shape (`Rhs = Self`). `==` on
@@ -202,6 +208,7 @@ pub static CONVERT: &[u8] = squeezed!(CONVERT_SRC);
 /// ADTs (`rs.eq.N`). Floats are PartialEq but not Eq. PartialOrd and Ord
 /// likewise (`rs.pcmp.N`, `rs.cmp.N`): lexicographic for tuples, arrays,
 /// slices, `str` and structs; an enum by discriminant, then fields.
+#[cfg(not(feature = "small"))]
 const CMP_SRC: &[u8] = b"
 pub trait PartialEq<Rhs: ?Sized = Self> {
     fn eq(&self, other: &Rhs) -> bool;
@@ -325,6 +332,7 @@ impl<T: Ord> Ord for Reverse<T> {
 ";
 
 /// `std::cmp`, as embedded (squeezed).
+#[cfg(not(feature = "small"))]
 pub static CMP: &[u8] = squeezed!(CMP_SRC);
 
 /// `std::ops`: compiler-bound (with the compiler's `Drop`). `*x` and
@@ -338,6 +346,7 @@ pub static CMP: &[u8] = squeezed!(CMP_SRC);
 /// compiler-known: closures, fn items, fn pointers and `&F`/`&mut F`
 /// implement them (`Sema::fn_kind`), users can't (E0183), and a call
 /// `f(a, b)` goes through `rs.call.K.N`, their untupled `call*`.
+#[cfg(not(feature = "small"))]
 const OPS_SRC: &[u8] = b"
 pub use super::iter::Range;
 pub trait Deref {
@@ -346,6 +355,23 @@ pub trait Deref {
 }
 pub trait DerefMut: Deref {
     fn deref_mut(&mut self) -> &mut Self::Target;
+}
+impl<T: ?Sized> Deref for &T {
+    type Target = T;
+    fn deref(&self) -> &T {
+        *self
+    }
+}
+impl<T: ?Sized> Deref for &mut T {
+    type Target = T;
+    fn deref(&self) -> &T {
+        *self
+    }
+}
+impl<T: ?Sized> DerefMut for &mut T {
+    fn deref_mut(&mut self) -> &mut T {
+        *self
+    }
 }
 pub trait Index<Idx: ?Sized> {
     type Output: ?Sized;
@@ -441,6 +467,7 @@ pub trait FnMut<Args>: FnOnce<Args> {}
 pub trait Fn<Args>: FnMut<Args> {}
 ";
 
+#[cfg(not(feature = "small"))]
 pub static OPS: &[u8] = squeezed!(OPS_SRC);
 
 /// The compiler-bound modules parsed as std source after STD_FILES (host

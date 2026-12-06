@@ -37,7 +37,12 @@ pub use rmeta::{Bytes, Pread, Rmeta, RmetaWriter, Sec};
 pub use stdlib::StdLib;
 pub use store::BodyStore;
 
+#[cfg(not(tinyrust))]
 include!(concat!(env!("OUT_DIR"), "/build_id.rs"));
+#[cfg(tinyrust)]
+mod build_id;
+#[cfg(tinyrust)]
+pub use build_id::{BUILD_ID, STD_ID_SYMBOL, VERSION};
 
 /// A malformed blob or file: what kind of wrong (one byte, so that each
 /// of the readers' many `?` stays cheap in the board's text).
@@ -197,7 +202,7 @@ pub trait LazyPrefixes {
 #[derive(Clone, Default)]
 pub struct Prefixes {
     pub all: (alloc::string::String, alloc::vec::Vec<u32>),
-    pub lazy: Option<alloc::rc::Rc<dyn LazyPrefixes>>,
+    pub lazy: Option<alloc::rc::Rc<alloc::boxed::Box<dyn LazyPrefixes>>>,
 }
 
 impl core::fmt::Debug for Prefixes {

@@ -1077,7 +1077,7 @@ static int32_t syscall_(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, uint
 		}
 		return put_statfs64(r, a1, a2, &s);
 	}
-	case 397: {	/* statx (dfd, path, flags, mask, buf): mode, size, blocks */
+	case 397: {	/* statx (dfd, path, flags, mask, buf): mode, nlink, size, blocks */
 		struct stat st;
 		char *p = rdstr(a1);
 		int r;
@@ -1087,8 +1087,10 @@ static int32_t syscall_(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, uint
 		free(p);
 		if (r < 0) return herr();
 		uint8_t x[256] = {0};
-		uint32_t m = 0x603; uint16_t mode = (uint16_t)st.st_mode; uint64_t sz = (uint64_t)st.st_size, bl = (uint64_t)st.st_blocks;
-		memcpy(x, &m, 4); memcpy(x + 28, &mode, 2); memcpy(x + 40, &sz, 8); memcpy(x + 48, &bl, 8);
+		uint32_t m = 0x607, nlink = (uint32_t)st.st_nlink;
+		uint16_t mode = (uint16_t)st.st_mode;
+		uint64_t sz = (uint64_t)st.st_size, bl = (uint64_t)st.st_blocks;
+		memcpy(x, &m, 4); memcpy(x + 16, &nlink, 4); memcpy(x + 28, &mode, 2); memcpy(x + 40, &sz, 8); memcpy(x + 48, &bl, 8);
 		return wr(a4, x, 256) ? -LEFAULT : 0;
 	}
 	case 10: case 40:	/* unlink, rmdir */

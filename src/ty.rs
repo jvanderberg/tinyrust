@@ -429,7 +429,7 @@ pub trait LazyLines {
 
 #[derive(Clone)]
 pub struct LibLines {
-    pub src: alloc::rc::Rc<dyn LazyLines>,
+    pub src: alloc::rc::Rc<alloc::boxed::Box<dyn LazyLines>>,
     pub off: u32,
     pub len: u32,
 }
@@ -527,14 +527,24 @@ pub fn sym_hash(s: &[u8]) -> u32 {
 /// The fn table (`Tcx::fns`): `Vec<FnDef>`'s indexing, `get`, `len`,
 /// `push` and `iter`, with a library's fns (ids `0..lib_len`) decoded on
 /// first access. `iter` decodes every one: tests and the library writer.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Fns {
     lib: crate::util::LazySlots<FnDef>,
     /// In pages of 28: 4032 B on the board (an FnDef is 144), one page of
     /// its allocator's. A doubling Vec held both copies while it grew
     /// (std_btree: 72 -> 144 KB, mapped above the block's top).
-    own: crate::util::Paged<FnDef, 28>,
-    src: Option<alloc::rc::Rc<dyn LazyFns>>,
+    own: crate::util::Paged<FnDef>,
+    src: Option<alloc::rc::Rc<alloc::boxed::Box<dyn LazyFns>>>,
+}
+
+impl Default for Fns {
+    fn default() -> Self {
+        Fns {
+            lib: crate::util::LazySlots::default(),
+            own: crate::util::Paged::with_page(28),
+            src: None,
+        }
+    }
 }
 
 impl core::fmt::Debug for Fns {
@@ -546,7 +556,7 @@ impl core::fmt::Debug for Fns {
 impl Fns {
     /// Make ids `0..n` the library's, decoded through `src`; the table
     /// must be empty.
-    pub fn set_lib(&mut self, n: u32, src: alloc::rc::Rc<dyn LazyFns>) {
+    pub fn set_lib(&mut self, n: u32, src: alloc::rc::Rc<alloc::boxed::Box<dyn LazyFns>>) {
         assert!(self.len() == 0);
         self.lib = crate::util::LazySlots::new(n);
         self.src = Some(src);
@@ -622,7 +632,7 @@ pub trait LazyData {
 pub struct Datas {
     lib: crate::util::LazySlots<DataDef>,
     own: Vec<DataDef>,
-    src: Option<alloc::rc::Rc<dyn LazyData>>,
+    src: Option<alloc::rc::Rc<alloc::boxed::Box<dyn LazyData>>>,
 }
 
 impl core::fmt::Debug for Datas {
@@ -634,7 +644,7 @@ impl core::fmt::Debug for Datas {
 impl Datas {
     /// Make ids `0..n` the library's, decoded through `src`; the table
     /// must be empty.
-    pub fn set_lib(&mut self, n: u32, src: alloc::rc::Rc<dyn LazyData>) {
+    pub fn set_lib(&mut self, n: u32, src: alloc::rc::Rc<alloc::boxed::Box<dyn LazyData>>) {
         assert!(self.len() == 0);
         self.lib = crate::util::LazySlots::new(n);
         self.src = Some(src);
@@ -678,7 +688,7 @@ impl core::ops::Index<usize> for Datas {
 /// the board, one of its allocator's small blocks): no doubling slack, and
 /// growing never copies (one Vec had 4096 slots for real_traits_math's
 /// types, 80 KB on the board, and held both copies while it grew).
-pub type TyStore = crate::util::Paged<TyKind, 64>;
+pub type TyStore = crate::util::Paged<TyKind>;
 
 /// The crate's tables. Built by semantic analysis; read by everything after.
 #[derive(Clone, Debug, Default)]

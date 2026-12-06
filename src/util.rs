@@ -105,24 +105,29 @@ impl IdMap {
     }
 }
 
-/// A Vec in pages of `P` (each its own allocation): growing never copies
+/// A Vec in pages of `page` (each its own allocation): growing never copies
 /// and leaves no hole, and the slack is under one page. A big Vec that
 /// doubles copies itself (no mremap on the board) and its old block is a
 /// hole below the new one, which the ATRANS block's size counts (G198:
 /// std_btree needed 2.5 MiB of block for 1.5 MiB of heap).
 #[derive(Clone, Debug)]
-pub struct Paged<T, const P: usize> {
+pub struct Paged<T> {
     pages: Vec<Vec<T>>,
     n: usize,
+    page: usize,
 }
 
-impl<T, const P: usize> Default for Paged<T, P> {
+impl<T> Default for Paged<T> {
     fn default() -> Self {
-        Paged { pages: Vec::new(), n: 0 }
+        Paged { pages: Vec::new(), n: 0, page: 64 }
     }
 }
 
-impl<T, const P: usize> Paged<T, P> {
+impl<T> Paged<T> {
+    pub fn with_page(page: usize) -> Self {
+        assert!(page > 0, "Paged page size must be > 0");
+        Paged { pages: Vec::new(), n: 0, page }
+    }
     pub fn len(&self) -> usize {
         self.n
     }
@@ -130,33 +135,34 @@ impl<T, const P: usize> Paged<T, P> {
         self.n == 0
     }
     pub fn push(&mut self, x: T) {
-        if self.n % P == 0 {
-            self.pages.push(Vec::with_capacity(P));
+        if self.n % self.page == 0 {
+            self.pages.push(Vec::with_capacity(self.page));
         }
-        self.pages[self.n / P].push(x);
+        let p = self.n / self.page;
+        self.pages[p].push(x);
         self.n += 1;
     }
     pub fn get(&self, i: usize) -> Option<&T> {
-        self.pages.get(i / P).and_then(|p| p.get(i % P))
+        self.pages.get(i / self.page).and_then(|p| p.get(i % self.page))
     }
     pub fn get_mut(&mut self, i: usize) -> Option<&mut T> {
-        self.pages.get_mut(i / P).and_then(|p| p.get_mut(i % P))
+        self.pages.get_mut(i / self.page).and_then(|p| p.get_mut(i % self.page))
     }
     pub fn iter(&self) -> impl Iterator<Item = &T> {
         self.pages.iter().flatten()
     }
 }
 
-impl<T, const P: usize> core::ops::Index<usize> for Paged<T, P> {
+impl<T> core::ops::Index<usize> for Paged<T> {
     type Output = T;
     fn index(&self, i: usize) -> &T {
-        &self.pages[i / P][i % P]
+        &self.pages[i / self.page][i % self.page]
     }
 }
 
-impl<T, const P: usize> core::ops::IndexMut<usize> for Paged<T, P> {
+impl<T> core::ops::IndexMut<usize> for Paged<T> {
     fn index_mut(&mut self, i: usize) -> &mut T {
-        &mut self.pages[i / P][i % P]
+        &mut self.pages[i / self.page][i % self.page]
     }
 }
 
@@ -222,6 +228,224 @@ impl<T> LazySlots<T> {
     pub fn get_mut(&mut self, i: u32) -> Option<&mut T> {
         let k = self.at.get_mut().get(i)?;
         Some(&mut *self.items.get_mut()[k as usize])
+    }
+}
+
+/// Unsigned 128-bit integer built from two `u64`s (tinyrust itself has no
+/// built-in `u128`/`i128` types).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct U128 {
+    pub lo: u64,
+    pub hi: u64,
+}
+
+impl U128 {
+    pub const ZERO: U128 = U128 { lo: 0, hi: 0 };
+    pub const ONE: U128 = U128 { lo: 1, hi: 0 };
+    pub const MAX: U128 = U128 { lo: u64::MAX, hi: u64::MAX };
+
+    pub const fn from_u64(lo: u64) -> U128 {
+        U128 { lo, hi: 0 }
+    }
+
+    pub const fn as_i128(self) -> I128 {
+        I128 { lo: self.lo, hi: self.hi as i64 }
+    }
+
+    pub fn as_f64(self) -> f64 {
+        (self.hi as f64) * 18446744073709551616.0 + (self.lo as f64)
+    }
+
+    pub fn wrapping_add(self, rhs: U128) -> U128 {
+        let (lo, carry) = self.lo.overflowing_add(rhs.lo);
+        U128 { lo, hi: self.hi.wrapping_add(rhs.hi).wrapping_add(carry as u64) }
+    }
+
+    /// `self * base + d` for `base <= 16` and `d < base`, returning `None` on overflow.
+    pub fn checked_mul_add(self, base: u32, d: u32) -> Option<U128> {
+        let b = base as u64;
+        let c0 = (self.lo & 0xffff_ffff) * b + d as u64;
+        let c1 = (self.lo >> 32) * b + (c0 >> 32);
+        let c2 = (self.hi & 0xffff_ffff) * b + (c1 >> 32);
+        let c3 = (self.hi >> 32) * b + (c2 >> 32);
+        if (c3 >> 32) != 0 {
+            return None;
+        }
+        Some(U128 {
+            lo: (c0 & 0xffff_ffff) | (c1 << 32),
+            hi: (c2 & 0xffff_ffff) | (c3 << 32),
+        })
+    }
+}
+
+impl core::cmp::Ord for U128 {
+    fn cmp(&self, other: &U128) -> core::cmp::Ordering {
+        self.hi.cmp(&other.hi).then_with(|| self.lo.cmp(&other.lo))
+    }
+}
+
+impl core::cmp::PartialOrd for U128 {
+    fn partial_cmp(&self, other: &U128) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Signed two's-complement 128-bit integer built from `(u64, i64)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct I128 {
+    pub lo: u64,
+    pub hi: i64,
+}
+
+impl I128 {
+    pub const ZERO: I128 = I128 { lo: 0, hi: 0 };
+    pub const ONE: I128 = I128 { lo: 1, hi: 0 };
+    pub const MAX: I128 = I128 { lo: u64::MAX, hi: i64::MAX };
+    pub const MIN: I128 = I128 { lo: 0, hi: i64::MIN };
+
+    pub const fn from_i64(v: i64) -> I128 {
+        I128 { lo: v as u64, hi: v >> 63 }
+    }
+
+    pub const fn from_u64(v: u64) -> I128 {
+        I128 { lo: v, hi: 0 }
+    }
+
+    pub const fn from_parts(lo: u64, hi: i64) -> I128 {
+        I128 { lo, hi }
+    }
+
+    pub const fn as_u128(self) -> U128 {
+        U128 { lo: self.lo, hi: self.hi as u64 }
+    }
+
+    pub const fn as_u64(self) -> u64 {
+        self.lo
+    }
+
+    pub const fn as_i64(self) -> i64 {
+        self.lo as i64
+    }
+
+    pub const fn as_u32(self) -> u32 {
+        self.lo as u32
+    }
+
+    pub const fn is_neg(self) -> bool {
+        self.hi < 0
+    }
+
+    pub fn unsigned_abs_u64(self) -> u64 {
+        debug_assert!(self.hi == 0 || self.hi == -1);
+        if self.hi < 0 {
+            self.lo.wrapping_neg()
+        } else {
+            self.lo
+        }
+    }
+
+    pub fn as_f64(self) -> f64 {
+        if self.hi < 0 {
+            -((-self).as_u128().as_f64())
+        } else {
+            self.as_u128().as_f64()
+        }
+    }
+
+    /// Conversion from a finite `f64` already clamped to `i64::MIN..=u64::MAX`.
+    pub fn from_f64(f: f64) -> I128 {
+        if f < 0.0 {
+            I128::from_i64(f as i64)
+        } else {
+            I128::from_u64(f as u64)
+        }
+    }
+
+    pub const fn shl_u32(self, s: u32) -> I128 {
+        if s == 0 {
+            self
+        } else if s < 64 {
+            I128 { lo: self.lo << s, hi: (((self.hi as u64) << s) | (self.lo >> (64 - s))) as i64 }
+        } else if s < 128 {
+            I128 { lo: 0, hi: (self.lo << (s - 64)) as i64 }
+        } else {
+            I128::ZERO
+        }
+    }
+
+    pub const fn shr_u32(self, s: u32) -> I128 {
+        if s == 0 {
+            self
+        } else if s < 64 {
+            I128 { lo: (self.lo >> s) | ((self.hi as u64) << (64 - s)), hi: self.hi >> s }
+        } else if s < 128 {
+            I128 { lo: (self.hi >> (s - 64)) as u64, hi: self.hi >> 63 }
+        } else {
+            I128 { lo: (self.hi >> 63) as u64, hi: self.hi >> 63 }
+        }
+    }
+}
+
+impl core::cmp::Ord for I128 {
+    fn cmp(&self, other: &I128) -> core::cmp::Ordering {
+        self.hi.cmp(&other.hi).then_with(|| self.lo.cmp(&other.lo))
+    }
+}
+
+impl core::cmp::PartialOrd for I128 {
+    fn partial_cmp(&self, other: &I128) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl core::ops::Add for I128 {
+    type Output = I128;
+    fn add(self, rhs: I128) -> I128 {
+        let (lo, carry) = self.lo.overflowing_add(rhs.lo);
+        I128 { lo, hi: self.hi.wrapping_add(rhs.hi).wrapping_add(carry as i64) }
+    }
+}
+
+impl core::ops::Sub for I128 {
+    type Output = I128;
+    fn sub(self, rhs: I128) -> I128 {
+        let (lo, borrow) = self.lo.overflowing_sub(rhs.lo);
+        I128 { lo, hi: self.hi.wrapping_sub(rhs.hi).wrapping_sub(borrow as i64) }
+    }
+}
+
+impl core::ops::Neg for I128 {
+    type Output = I128;
+    fn neg(self) -> I128 {
+        I128::ZERO - self
+    }
+}
+
+impl core::ops::Not for I128 {
+    type Output = I128;
+    fn not(self) -> I128 {
+        I128 { lo: !self.lo, hi: !self.hi }
+    }
+}
+
+impl core::ops::BitAnd for I128 {
+    type Output = I128;
+    fn bitand(self, rhs: I128) -> I128 {
+        I128 { lo: self.lo & rhs.lo, hi: self.hi & rhs.hi }
+    }
+}
+
+impl core::ops::BitOr for I128 {
+    type Output = I128;
+    fn bitor(self, rhs: I128) -> I128 {
+        I128 { lo: self.lo | rhs.lo, hi: self.hi | rhs.hi }
+    }
+}
+
+impl core::ops::BitXor for I128 {
+    type Output = I128;
+    fn bitxor(self, rhs: I128) -> I128 {
+        I128 { lo: self.lo ^ rhs.lo, hi: self.hi ^ rhs.hi }
     }
 }
 

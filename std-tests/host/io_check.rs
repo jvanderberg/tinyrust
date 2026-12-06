@@ -364,8 +364,12 @@ fn main() {
         assert_eq!(ha.0, hb.0, "{:?}'s discriminant", b);
         n += 1;
     }
-    // the kinds std can't name: their text through an OS error (macOS's numbers)
-    for (code, k) in [(62, L::FilesystemLoop), (36, L::InProgress), (999, L::Uncategorized)] {
+    // the kinds std can't name: their text through an OS error
+    #[cfg(target_os = "macos")]
+    let os_extra = [(62, L::FilesystemLoop), (36, L::InProgress), (999, L::Uncategorized)];
+    #[cfg(target_os = "linux")]
+    let os_extra = [(40, L::FilesystemLoop), (115, L::InProgress), (999, L::Uncategorized)];
+    for (code, k) in os_extra {
         let b = std::io::Error::from_raw_os_error(code).kind();
         assert_eq!(format!("{:?} {}", k, k), format!("{:?} {}", b, b));
         let (mut ha, mut hb) = (Rec(vec![]), Rec(vec![]));

@@ -97,9 +97,8 @@ pub trait LazyStrs {
 /// - one thread: the interner is `!Sync` (and `!Send`: an `Rc`), so no
 ///   access to `chunks` overlaps another.
 struct Arena {
-    /// (start, capacity) of each chunk, from `Box<[u8]>`s (no reference
-    /// into the Vec lives past a call: one thread, `!Sync`)
-    chunks: UnsafeCell<Vec<(*mut u8, usize)>>,
+    /// Fixed-length byte chunks whose heap buffers never move while live.
+    chunks: UnsafeCell<Vec<Vec<u8>>>,
     /// bytes used of the last chunk
     fill: Cell<usize>,
 }
@@ -115,26 +114,27 @@ impl Arena {
         let need = 2 + s.len();
         // SAFETY: see `chunks`
         let ch = unsafe { &mut *self.chunks.get() };
-        if ch.last().is_none_or(|c| self.fill.get() + need > c.1) {
+        if ch.last().is_none_or(|c| self.fill.get() + need > c.len()) {
             let cap = need.max(CHUNK);
-            let b = alloc::vec![0u8; cap].into_boxed_slice();
-            ch.push((alloc::boxed::Box::into_raw(b) as *mut u8, cap));
+            ch.push(alloc::vec![0u8; cap]);
             self.fill.set(0);
         }
-        let (base, off) = (ch[ch.len() - 1].0, self.fill.get());
-        // SAFETY: off + need <= the chunk's capacity, and no slice handed
+        let last = ch.len() - 1;
+        let off = self.fill.get();
+        let base = ch[last].as_mut_ptr();
+        // SAFETY: off + need <= the chunk's length, and no slice handed
         // out covers these bytes (they are past the fill)
         unsafe {
             core::ptr::copy_nonoverlapping(h.as_ptr(), base.add(off), 2);
             core::ptr::copy_nonoverlapping(s.as_ptr(), base.add(off + 2), s.len());
         }
         self.fill.set(off + need);
-        ((ch.len() - 1) << 11 | off) as u32
+        ((last << 11) | off) as u32
     }
 
     fn get(&self, p: u32) -> &[u8] {
         // SAFETY: see `chunks`
-        let (base, _) = unsafe { (&*self.chunks.get())[(p >> 11) as usize] };
+        let base = unsafe { (&*self.chunks.get())[(p >> 11) as usize].as_ptr() };
         // SAFETY: `push` wrote a length and that many bytes at the place,
         // which are never written again or freed before the arena is
         // dropped (it takes `&mut`, so no slice outlives it)
@@ -145,18 +145,9 @@ impl Arena {
     }
 }
 
-impl Drop for Arena {
-    fn drop(&mut self) {
-        for &(b, n) in self.chunks.get_mut().iter() {
-            // SAFETY: each chunk is a `Box<[u8]>` of `n` bytes, freed once
-            unsafe { drop(alloc::boxed::Box::from_raw(core::ptr::slice_from_raw_parts_mut(b, n))) }
-        }
-    }
-}
-
 /// The lazy block: symbols `lo..lo + at.len()`.
 struct Lazy {
-    src: Rc<dyn LazyStrs>,
+    src: Rc<alloc::boxed::Box<dyn LazyStrs>>,
     lo: u32,
     /// the strings that were symbols before the block (no symbol of it):
     /// their indexes, in order
@@ -254,14 +245,14 @@ impl Interner {
     /// Bytes of heap the interner holds (for the memory measurements).
     pub fn heap_bytes(&self) -> usize {
         // SAFETY: see `Arena::chunks`
-        let z = self.lazy.as_ref().map_or(0, |z| 2 * z.at.capacity() + 4 * unsafe { &*z.places.get() }.capacity() + unsafe { &*z.arena.chunks.get() }.iter().map(|c| c.1).sum::<usize>());
+        let z = self.lazy.as_ref().map_or(0, |z| 2 * z.at.capacity() + 4 * unsafe { &*z.places.get() }.capacity() + unsafe { &*z.arena.chunks.get() }.iter().map(|c| c.len()).sum::<usize>());
         self.bytes.capacity() + 4 * self.ends.capacity() + 4 * self.table.capacity() + z
     }
 
     /// The lazy block (once): the `n` strings of `src` are symbols from
     /// here on, in order, but those that are symbols already: (index,
     /// symbol) of each, in order. None: there is one, or `n` is too many.
-    pub fn begin_lazy(&mut self, src: Rc<dyn LazyStrs>, n: usize) -> Option<Vec<(u32, Sym)>> {
+    pub fn begin_lazy(&mut self, src: Rc<alloc::boxed::Box<dyn LazyStrs>>, n: usize) -> Option<Vec<(u32, Sym)>> {
         if self.lazy.is_some() || n >= MAX_LAZY {
             return None;
         }

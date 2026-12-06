@@ -332,11 +332,12 @@ fn lex_comments() {
 #[test]
 fn literal_values() {
     use super::lit::*;
-    assert_eq!(int_value(b"1_000"), Some(1000));
-    assert_eq!(int_value(b"0xFF_u8"), Some(255));
-    assert_eq!(int_value(b"0b1010i64"), Some(10));
-    assert_eq!(int_value(b"0o17"), Some(15));
-    assert_eq!(int_value(b"340282366920938463463374607431768211455"), Some(u128::MAX));
+    use crate::util::U128;
+    assert_eq!(int_value(b"1_000"), Some(U128::from_u64(1000)));
+    assert_eq!(int_value(b"0xFF_u8"), Some(U128::from_u64(255)));
+    assert_eq!(int_value(b"0b1010i64"), Some(U128::from_u64(10)));
+    assert_eq!(int_value(b"0o17"), Some(U128::from_u64(15)));
+    assert_eq!(int_value(b"340282366920938463463374607431768211455"), Some(U128::MAX));
     assert_eq!(int_value(b"340282366920938463463374607431768211456"), None);
     assert_eq!(float_value(b"2.5e-3f32", Suffix::F32), 2.5e-3);
     assert_eq!(float_value(b"1_000.5", Suffix::None), 1000.5);

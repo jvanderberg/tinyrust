@@ -138,8 +138,8 @@ fn lazy_strings_match_eager() {
         it.intern(b"before");
     }
     let lo = b.len() as u32;
-    let dups = b.begin_lazy(Rc::new(Src(strs.clone(), index, reads.clone())), strs.len()).unwrap();
-    assert!(b.begin_lazy(Rc::new(Src(Vec::new(), HashMap::new(), reads.clone())), 0).is_none());
+    let dups = b.begin_lazy(Rc::new(Box::new(Src(strs.clone(), index, reads.clone()))), strs.len()).unwrap();
+    assert!(b.begin_lazy(Rc::new(Box::new(Src(Vec::new(), HashMap::new(), reads.clone()))), 0).is_none());
     assert_eq!(dups, [(7, a.intern(b"self")), (1500, a.intern(b"before"))]);
     // the block's symbols as `Remap::sym` numbers them
     let remap = crate::meta::Remap { lazy_syms: Some((lo, strs.len() as u32, dups)), ..Default::default() };

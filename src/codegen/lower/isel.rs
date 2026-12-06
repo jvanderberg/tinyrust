@@ -3158,7 +3158,7 @@ impl<'a, 't> Sel<'a, 't> {
                 self.push(I::Test { op: Test::Cmp, rn: ix, b: b2 });
                 self.push(I::Bc(Cond::Hs, other));
             }
-            self.push(I::Table { rn: ix, ls: tab.into_boxed_slice() });
+            self.push(I::Table { rn: ix, ls: tab });
             return Ok(());
         }
         for (i, &v) in vals.iter().enumerate() {

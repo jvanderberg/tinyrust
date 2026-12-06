@@ -1,0 +1,145 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  compiler:
+    name: Compiler tests & board lib
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        run: rustc --version && cargo --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-compiler-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: cargo-compiler-${{ runner.os }}-
+      - name: Build board library (thumbv7m, zero warnings)
+        env:
+          RUSTFLAGS: "-D warnings"
+        run: cargo build --lib --target thumbv7m-none-eabi --no-default-features --features small,stack-limit
+      - name: cargo test (default features)
+        run: cargo test
+      - name: cargo test (--no-default-features)
+        run: cargo test --no-default-features
+
+  std-and-borrowck:
+    name: std-lite & borrowck corpus
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain & armv7 musl target
+        run: |
+          rustc --version
+          rustup target add armv7-unknown-linux-musleabi
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-std-bck-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: cargo-std-bck-${{ runner.os }}-
+      - name: std-tests/run.sh
+        run: bash std-tests/run.sh
+      - name: harness/run.sh borrowck
+        run: bash harness/run.sh borrowck
+
+  run-pass:
+    name: run-pass differential suite (LIR & v0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust target & ARM toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi qemu-user
+          rustup target add armv7-unknown-linux-musleabi
+      - uses: actions/cache@v4
+        id: musl-headers
+        with:
+          path: ~/.cache/tinyrust-musl-arm-1.2.5
+          key: musl-arm-headers-1.2.5
+      - name: Install musl 1.2.5 ARM headers
+        if: steps.musl-headers.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.cache/tinyrust-musl-arm-1.2.5
+          curl -fsSL https://musl.libc.org/releases/musl-1.2.5.tar.gz | tar -xz -C /tmp
+          make -C /tmp/musl-1.2.5 ARCH=arm prefix="$HOME/.cache/tinyrust-musl-arm-1.2.5" includedir="$HOME/.cache/tinyrust-musl-arm-1.2.5/include" install-headers
+          rm -rf /tmp/musl-1.2.5
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/release
+          key: cargo-runpass-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: cargo-runpass-${{ runner.os }}-
+      - name: Run differential run-pass suite (LIR)
+        env:
+          TINYRUST_RUNNER: native
+          TINYRUST_EXEC: qemu-arm
+          TINYRUST_LINK_CMD: ${{ github.workspace }}/harness/lld-link.sh
+        run: SYSROOT="$HOME/.cache/tinyrust-musl-arm-1.2.5" bash harness/run.sh run-pass
+      - name: Run differential run-pass suite (v0)
+        env:
+          TINYRUST_RUNNER: native
+          TINYRUST_EXEC: qemu-arm
+          TINYRUST_LINK_CMD: ${{ github.workspace }}/harness/lld-link.sh
+        run: SYSROOT="$HOME/.cache/tinyrust-musl-arm-1.2.5" bash harness/run.sh run-pass --regalloc=off
+
+  self-hosting:
+    name: 3-stage self-hosting bootstrap
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust target & ARM toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi qemu-user
+          rustup target add armv7-unknown-linux-musleabi
+      - uses: actions/cache@v4
+        id: musl-headers
+        with:
+          path: ~/.cache/tinyrust-musl-arm-1.2.5
+          key: musl-arm-headers-1.2.5
+      - name: Install musl 1.2.5 ARM headers
+        if: steps.musl-headers.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.cache/tinyrust-musl-arm-1.2.5
+          curl -fsSL https://musl.libc.org/releases/musl-1.2.5.tar.gz | tar -xz -C /tmp
+          make -C /tmp/musl-1.2.5 ARCH=arm prefix="$HOME/.cache/tinyrust-musl-arm-1.2.5" includedir="$HOME/.cache/tinyrust-musl-arm-1.2.5/include" install-headers
+          rm -rf /tmp/musl-1.2.5
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/release
+          key: cargo-selfhost-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: cargo-selfhost-${{ runner.os }}-
+      - name: 3-stage self-hosting bootstrap (stage1.o == stage2.o)
+        env:
+          TINYRUST_EXEC: qemu-arm
+          TINYRUST_LINK_CMD: ${{ github.workspace }}/harness/lld-link.sh
+          STAGE2_TIMEOUT: 1800
+        run: SYSROOT="$HOME/.cache/tinyrust-musl-arm-1.2.5" bash harness/bootstrap.sh

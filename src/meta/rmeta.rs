@@ -896,7 +896,7 @@ impl<P: Pread> Rmeta<P> {
     /// The files' line tables stay in the file too, read through `lines`.
     /// So do the strings (item 8, G262: `syms`, the lazy block's symbols,
     /// as `Remap::lazy_syms`) and the fn symbol prefixes (`prefixes`).
-    pub fn import_lazy(&mut self, tcx: &mut Tcx, sy: &mut Interner, lines: alloc::rc::Rc<dyn crate::ty::LazyLines>, syms: (u32, u32, Vec<(u32, Sym)>), prefixes: alloc::rc::Rc<dyn super::LazyPrefixes>) -> R<(Remap, FnSum)> {
+    pub fn import_lazy(&mut self, tcx: &mut Tcx, sy: &mut Interner, lines: alloc::rc::Rc<alloc::boxed::Box<dyn crate::ty::LazyLines>>, syms: (u32, u32, Vec<(u32, Sym)>), prefixes: alloc::rc::Rc<alloc::boxed::Box<dyn super::LazyPrefixes>>) -> R<(Remap, FnSum)> {
         if !tcx.fns.is_empty() || !tcx.data.is_empty() {
             return Err(bad(Error::Corrupt));
         }
@@ -908,7 +908,7 @@ impl<P: Pread> Rmeta<P> {
     /// `lazy`: the fns, the files' line tables and the strings are read on
     /// demand (`m` has the strings' and prefixes' sources).
     #[cfg_attr(feature = "small", allow(unused_variables, unused_mut))]
-    fn import_with(&mut self, tcx: &mut Tcx, sy: &mut Interner, mut m: Remap, lazy: Option<alloc::rc::Rc<dyn crate::ty::LazyLines>>) -> R<(Remap, FnSum)> {
+    fn import_with(&mut self, tcx: &mut Tcx, sy: &mut Interner, mut m: Remap, lazy: Option<alloc::rc::Rc<alloc::boxed::Box<dyn crate::ty::LazyLines>>>) -> R<(Remap, FnSum)> {
         // each section is dropped once decoded: the next is read only then
         #[cfg(not(feature = "small"))]
         if lazy.is_none() {

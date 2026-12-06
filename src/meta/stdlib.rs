@@ -223,14 +223,15 @@ impl StdLib {
         let mut ix = self.rm.borrow_mut().str_index()?;
         let (n, pfx) = (ix.n, core::mem::take(&mut ix.prefixes));
         let lo = sy.len() as u32;
-        let dups = sy.begin_lazy(Rc::new(StdStrs(self.rm.clone(), ix, RefCell::default())), n as usize).ok_or(Error::Corrupt)?;
-        let pfx = Rc::new(StdPrefixes(self.rm.clone(), pfx, RefCell::default()));
-        let (m, mut sum) = self.rm.borrow_mut().import_lazy(tcx, sy, Rc::new(StdLines(self.rm.clone())), (lo, n, dups), pfx)?;
+        let dups = sy.begin_lazy(Rc::new(Box::new(StdStrs(self.rm.clone(), ix, RefCell::default()))), n as usize).ok_or(Error::Corrupt)?;
+        let pfx: Rc<Box<dyn super::LazyPrefixes>> = Rc::new(Box::new(StdPrefixes(self.rm.clone(), pfx, RefCell::default())));
+        let lines: Rc<Box<dyn crate::ty::LazyLines>> = Rc::new(Box::new(StdLines(self.rm.clone())));
+        let (m, mut sum) = self.rm.borrow_mut().import_lazy(tcx, sy, lines, (lo, n, dups), pfx)?;
         self.remap = Rc::new(m);
         let at = core::mem::take(&mut sum.data);
-        tcx.data.set_lib(self.remap.data.n, Rc::new(StdData { rm: self.rm.clone(), m: self.remap.clone(), at, failed: Cell::new(false) }));
+        tcx.data.set_lib(self.remap.data.n, Rc::new(Box::new(StdData { rm: self.rm.clone(), m: self.remap.clone(), at, failed: Cell::new(false) })));
         let n = self.remap.fns.n;
-        tcx.fns.set_lib(n, Rc::new(StdFns { rm: self.rm.clone(), m: self.remap.clone(), sum, failed: Cell::new(false) }));
+        tcx.fns.set_lib(n, Rc::new(Box::new(StdFns { rm: self.rm.clone(), m: self.remap.clone(), sum, failed: Cell::new(false) })));
         Ok(())
     }
 

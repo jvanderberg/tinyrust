@@ -5,7 +5,7 @@ use super::option::Option::{self, None, Some};
 use super::result::Result;
 use super::fmt;
 use super::intrinsics::{char_from_u32_unchecked, str_from_utf8_unchecked};
-use super::iter::{DoubleEndedIterator, ExactSizeIterator, Iterator};
+use super::iter::{Bound, DoubleEndedIterator, ExactSizeIterator, Iterator, RangeBounds};
 use super::slice::SliceCloneExt;
 use super::string::{encode_utf8, String};
 use super::vec::Vec;
@@ -938,6 +938,36 @@ pub trait StrExt: StrLike {
     fn is_char_boundary(&self, index: usize) -> bool {
         let s = self.__rsc_str();
         is_char_boundary(s, index)
+    }
+
+    fn get<R: RangeBounds<usize>>(&self, range: R) -> Option<&str> {
+        let s = self.__rsc_str();
+        let len = s.len();
+        let start = match range.start_bound() {
+            Bound::Included(&n) => n,
+            Bound::Excluded(&n) => {
+                if n == usize::MAX {
+                    return None;
+                }
+                n + 1
+            }
+            Bound::Unbounded => 0,
+        };
+        let end = match range.end_bound() {
+            Bound::Included(&n) => {
+                if n == usize::MAX {
+                    return None;
+                }
+                n + 1
+            }
+            Bound::Excluded(&n) => n,
+            Bound::Unbounded => len,
+        };
+        if start <= end && end <= len && is_char_boundary(s, start) && is_char_boundary(s, end) {
+            Some(&s[start..end])
+        } else {
+            None
+        }
     }
 
     fn starts_with<P: Pattern>(&self, mut pat: P) -> bool {

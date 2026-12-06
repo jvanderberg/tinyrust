@@ -67,6 +67,13 @@ impl<T> Option<T> {
         }
     }
 
+    pub fn is_none_or<F: FnOnce(T) -> bool>(self, f: F) -> bool {
+        match self {
+            None => true,
+            Some(x) => f(x),
+        }
+    }
+
     pub fn as_mut(&mut self) -> Option<&mut T> {
         match self {
             Some(x) => Some(x),
@@ -111,6 +118,13 @@ impl<T> Option<T> {
         match self {
             Some(x) => Some(x),
             None => optb,
+        }
+    }
+
+    pub fn or_else<F: FnOnce() -> Option<T>>(self, f: F) -> Option<T> {
+        match self {
+            Some(x) => Some(x),
+            None => f(),
         }
     }
 
@@ -431,5 +445,15 @@ impl<'a, A, I: Iterator<Item = Option<A>>> Iterator for OptionShunt<'a, I> {
 impl<T> From<T> for Option<T> {
     fn from(val: T) -> Option<T> {
         Some(val)
+    }
+}
+
+impl<T, E> Option<Result<T, E>> {
+    pub fn transpose(self) -> Result<Option<T>, E> {
+        match self {
+            Some(Ok(x)) => Ok(Some(x)),
+            Some(Err(e)) => Err(e),
+            None => Ok(None),
+        }
     }
 }
