@@ -5,12 +5,12 @@
 # arm-none-eabi-objdump/readelf), then the driver: --version, a report on a
 # file, the errors, spawn (CLONE_VM|CLONE_VFORK + execve; qemu-user makes
 # it a fork) and the allocator's stress test. Builds it first (build.sh
-# --board). Prints PASS/FAIL per check.
+# --rp2350-linux). Prints PASS/FAIL per check.
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd)
 R=$(dirname "$H")
 REPO=${RP2350_LINUX:-$(dirname "$R")}
-"$R/build.sh" --board >/dev/null
+"$R/build.sh" --rp2350-linux >/dev/null
 . "$H/runner.sh"
 if [[ $TINYRUST_RUNNER == native ]]; then	# on the host: armrun for qemu-arm (runner.sh)
 	run() { N=$REPO TR=$R Q=$NATIVE_WORK/bin/armrun bash -s; }
