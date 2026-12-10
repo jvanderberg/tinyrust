@@ -110,6 +110,13 @@ pub struct Scratch {
     /// Deref), so its storage markers stay.
     borrowed: Vec<bool>,
     locals: Vec<LocalDecl>,
+    var_local: Vec<Option<Local>>,
+    scope_locals: Vec<Local>,
+    scope_marks: Vec<u32>,
+    seen: Vec<bool>,
+    stack: Vec<usize>,
+    map: Vec<u32>,
+    keep: Vec<bool>,
 }
 
 /// A block being built: its terminator, its first and last chunk (NONE if
@@ -177,10 +184,22 @@ impl Scratch {
                 *v = Vec::new();
             }
         }
+        fn small<T>(v: &mut Vec<T>) {
+            if v.capacity() * core::mem::size_of::<T>() > 4 * 1024 {
+                *v = Vec::new();
+            }
+        }
         t(&mut self.chunks);
         t(&mut self.free);
         t(&mut self.borrowed);
         t(&mut self.locals);
+        small(&mut self.var_local);
+        small(&mut self.scope_locals);
+        small(&mut self.scope_marks);
+        small(&mut self.seen);
+        small(&mut self.stack);
+        small(&mut self.map);
+        small(&mut self.keep);
     }
 }
 
@@ -247,6 +266,13 @@ impl<'a> B<'a> {
         sc.borrowed.clear();
         let mut locals = core::mem::take(&mut sc.locals);
         locals.clear();
+        let mut var_local = core::mem::take(&mut sc.var_local);
+        var_local.clear();
+        var_local.resize(t.vars.len(), None);
+        let mut scope_locals = core::mem::take(&mut sc.scope_locals);
+        scope_locals.clear();
+        let mut scope_marks = core::mem::take(&mut sc.scope_marks);
+        scope_marks.clear();
         let body = Body { func: f, file, span, arg_count: 0, locals, blocks: Vec::new(), box_frees: Vec::new() };
         let mut b = B {
             s,
@@ -255,9 +281,9 @@ impl<'a> B<'a> {
             body,
             cur: Bb(0),
             file,
-            var_local: alloc::vec![None; t.vars.len()],
-            scope_locals: Vec::new(),
-            scope_marks: Vec::new(),
+            var_local,
+            scope_locals,
+            scope_marks,
             loops: Vec::new(),
             ext: Vec::new(),
             ext_depth: 0,
@@ -280,8 +306,12 @@ impl<'a> B<'a> {
     pub fn finish(mut self) -> Body {
         // the open block: nothing reaches it unless something jumped there
         let n = self.sc.blks.len();
-        let mut seen = alloc::vec![false; n];
-        let mut stack = alloc::vec![0usize];
+        let mut seen = core::mem::take(&mut self.sc.seen);
+        seen.clear();
+        seen.resize(n, false);
+        let mut stack = core::mem::take(&mut self.sc.stack);
+        stack.clear();
+        stack.push(0);
         seen[0] = true;
         while let Some(i) = stack.pop() {
             for_succs(&self.sc.blks[i].term.kind, |s| {
@@ -292,7 +322,9 @@ impl<'a> B<'a> {
                 }
             });
         }
-        let mut map = alloc::vec![u32::MAX; n];
+        let mut map = core::mem::take(&mut self.sc.map);
+        map.clear();
+        map.resize(n, u32::MAX);
         let mut k = 0;
         for i in 0..n {
             if seen[i] {
@@ -306,7 +338,9 @@ impl<'a> B<'a> {
         // Deref). A temporary that only holds a reference needs none
         // (borrowck's unborrowed_temp_markers_dont_matter checks this).
         let nl = self.body.locals.len();
-        let mut keep = alloc::vec![false; nl];
+        let mut keep = core::mem::take(&mut self.sc.keep);
+        keep.clear();
+        keep.resize(nl, false);
         for (l, d) in self.body.locals.iter().enumerate() {
             keep[l] = d.kind != LocalKind::Temp || self.sc.borrowed.get(l).copied().unwrap_or(false);
         }
@@ -331,10 +365,10 @@ impl<'a> B<'a> {
             let mut stmts = core::mem::take(&mut bk.done);
             let (mut c, _, _) = bk.head;
             if c == NONE {
-                // (small: the shrink is a small block's copy, and the body
-                // then goes on to borrowck and codegen at its exact size)
                 stmts.retain(|s| !marker(s));
-                if stmts.len() < stmts.capacity() {
+                if stmts.is_empty() {
+                    stmts = Vec::new();
+                } else if stmts.capacity() > stmts.len() + 2 {
                     stmts.shrink_to_fit();
                 }
             } else {
@@ -361,6 +395,13 @@ impl<'a> B<'a> {
         self.sc.blks.clear();
         self.sc.chunks.clear();
         self.sc.free.clear();
+        self.sc.var_local = self.var_local;
+        self.sc.scope_locals = self.scope_locals;
+        self.sc.scope_marks = self.scope_marks;
+        self.sc.seen = seen;
+        self.sc.stack = stack;
+        self.sc.map = map;
+        self.sc.keep = keep;
         self.body.blocks = blocks;
         // the locals at their final size; the buffer goes back for the next body
         let exact = self.body.locals.as_slice().to_vec();
