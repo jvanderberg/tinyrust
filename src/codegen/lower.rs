@@ -3011,10 +3011,16 @@ fn lower_body_lir(cx: &mut Cx, body: &Body) -> R<Option<crate::codegen::thumb::a
     };
     let mut reserve = false;
     loop {
-        let regs = lir::allocate(&mut f, reserve, &mut cx.scratch);
+        let alloc_res = lir::allocate_into(&mut f, reserve, &mut cx.scratch);
+        if let Err(e) = alloc_res {
+            cx.scratch.trim();
+            return Err(e);
+        }
+        let regs = core::mem::take(&mut cx.scratch.reg);
+        let res = lir::emit(cx, &f, &regs, reserve);
+        cx.scratch.reg = regs;
         cx.scratch.trim();
-        let regs = regs?;
-        match lir::emit(cx, &f, &regs, reserve) {
+        match res {
             Err(e) if !reserve && e.ends_with(lir::NO_R12) => reserve = true,
             r => return r.map(Some),
         }

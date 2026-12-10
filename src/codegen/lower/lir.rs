@@ -519,6 +519,9 @@ pub struct Scratch {
     /// inactive one, where its next range starts
     nx: Vec<u32>,
     spilled: Vec<usize>,
+    /// allocated physical register per virtual register (reused across rounds/fns)
+    pub reg: Vec<Option<Reg>>,
+    slot_of: Vec<Option<u32>>,
 }
 
 /// Bytes a Vec holds.
@@ -560,6 +563,8 @@ impl Scratch {
             + cap(&self.partner)
             + cap(&self.order)
             + cap(&self.nx)
+            + cap(&self.reg)
+            + cap(&self.slot_of)
     }
 
     /// Let go of the memory of an unusually large function, so that it
@@ -1202,8 +1207,16 @@ fn coalesce(f: &mut Func, s: &mut Scratch, gone: bool) {
 /// Assign a physical register to every virtual one, spilling (and
 /// rewriting `f`) as needed. `reserve_r12`: keep r12 for the encoder
 /// (frames over 4 KiB). The register of each V, indexed by V.0.
+#[cfg(test)]
 pub fn allocate(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<Vec<Option<Reg>>> {
-    let mut slot_of: Vec<Option<u32>> = Vec::new();
+    allocate_into(f, reserve_r12, s)?;
+    Ok(core::mem::take(&mut s.reg))
+}
+
+/// Same as [`allocate`], storing the result in `s.reg` so its buffer is
+/// reused across spill rounds and functions.
+pub fn allocate_into(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<()> {
+    s.slot_of.clear();
     let mut pool = [Reg::R0; 13];
     let mut np = 0;
     for r in POOL {
@@ -1217,7 +1230,9 @@ pub fn allocate(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<Vec<Optio
     let g = dce(f, s) | g;
     let g = fuse_index(f, s) | g;
     coalesce(f, s, g);
-    f.code.shrink_to_fit();
+    if f.code.capacity() > f.code.len() + 256 {
+        f.code.shrink_to_fit();
+    }
     for _round in 0..32 {
         depths(s, &f.code, f.nlab);
         operands(s, &f.code, f.nv as usize);
@@ -1241,7 +1256,9 @@ pub fn allocate(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<Vec<Optio
                 weight[v].saturating_mul(256) / len.max(1)
             };
         }
-        let mut reg: Vec<Option<Reg>> = vec![None; n];
+        let reg = &mut s.reg;
+        reg.clear();
+        reg.resize(n, None);
         for p in 0..NPHYS as usize {
             reg[p] = Some(Reg(p as u8));
         }
@@ -1338,16 +1355,16 @@ pub fn allocate(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<Vec<Optio
                 heap.push(Reverse((2 * (cr[0].1 + 1), cur as u32)));
             };
             if let Some(r) = pick {
-                take(r, &mut act, heap, nx, &mut reg);
+                take(r, &mut act, heap, nx, reg);
                 continue;
             }
             // spill (rare): out of the loop
-            spill_choice(Sp { cur, cr, cend, pool, seg, at, weight, tiny: f.tiny[cur] }, &mut act, inact, nx, &mut reg, spilled, heap)?;
+            spill_choice(Sp { cur, cr, cend, pool, seg, at, weight, tiny: f.tiny[cur] }, &mut act, inact, nx, reg, spilled, heap)?;
         }
         if spilled.is_empty() {
-            return Ok(reg);
+            return Ok(());
         }
-        spill(f, &s.spilled, &s.ndef, &mut slot_of);
+        spill(f, &s.spilled, &s.ndef, &mut s.slot_of);
     }
     Err(err("lir: allocation diverges"))
 }

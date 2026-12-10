@@ -459,11 +459,12 @@ pub fn select(cx: &mut Cx, body: &Body) -> R<Func> {
     let ret_ind = abi.ret == Ret::Indirect;
     let mut addr = addressed(cx, body);
     addr.resize(ltys.len(), false);
+    let nhomes = ltys.len();
     let mut s = Sel {
         cx,
         body,
         f: Func::new(body.file),
-        homes: Vec::new(),
+        homes: Vec::with_capacity(nhomes),
         labs: Vec::new(),
         after: Vec::new(),
         ret: Lab(0),
@@ -480,6 +481,7 @@ pub fn select(cx: &mut Cx, body: &Body) -> R<Func> {
         ztest: zero_tested(body),
         facts: Facts::new(body),
     };
+    let mut ls = Vec::new();
     for i in 0..s.ltys.len() {
         let ty = s.ltys[i];
         if s.elided[i] {
@@ -491,11 +493,11 @@ pub fn select(cx: &mut Cx, body: &Body) -> R<Func> {
             s.homes.push(Some(Home::Mem(Base::R(p))));
             continue;
         }
-        let mut ls = Vec::new();
+        ls.clear();
         if !addr[i] && s.flat(ty, 0, &mut ls)? {
             let leaves = ls
-                .into_iter()
-                .map(|(off, l)| {
+                .iter()
+                .map(|&(off, l)| {
                     let w0 = s.f.v();
                     let w1 = if l.size > 4 { s.f.v() } else { w0 };
                     Leaf { off, l: Ll::of(&l), w: [w0, w1] }
@@ -521,7 +523,7 @@ pub fn select(cx: &mut Cx, body: &Body) -> R<Func> {
     s.labs = (0..body.blocks.len()).map(|_| s.f.lab()).collect();
     s.ret = s.f.lab();
     if ret_ind {
-        if let Some(Home::Mem(Base::R(p))) = s.homes[0].clone() {
+        if let Some(Home::Mem(Base::R(p))) = s.homes[0] {
             s.f.push(I::Copy { rd: p, rs: V(0) });
         }
     }
@@ -539,7 +541,7 @@ pub fn select(cx: &mut Cx, body: &Body) -> R<Func> {
                 // (memcpy takes any alignment, and the stack's words are
                 // the value's bytes in order)
                 let block = nst > 8;
-                let mut words = Vec::new();
+                let mut words = Vec::with_capacity(locs.len());
                 let mut first = None;
                 for (w, loc) in locs.iter().enumerate() {
                     words.push(match *loc {
@@ -579,7 +581,7 @@ pub fn select(cx: &mut Cx, body: &Body) -> R<Func> {
                 continue;
             }
         }
-        let mut words = Vec::new();
+        let mut words = Vec::with_capacity(locs.len());
         for loc in locs {
             words.push(match *loc {
                 WLoc::Reg(r) => V(r as u32),
@@ -612,7 +614,7 @@ pub fn select(cx: &mut Cx, body: &Body) -> R<Func> {
     // the return
     s.f.push(I::Bind(s.ret));
     if ret_ind {
-        if let Some(Home::Mem(Base::R(p))) = s.homes[0].clone() {
+        if let Some(Home::Mem(Base::R(p))) = s.homes[0] {
             s.f.push(I::Copy { rd: V(0), rs: p });
         }
         s.f.push(I::Ret { n: 1 });
