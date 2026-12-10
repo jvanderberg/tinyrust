@@ -967,7 +967,7 @@ pub fn check(cx: &Cx, rep: &mut Report, cfg: &Config) -> DropElab {
     }
     let a = InitAnalysis { cx, mp: &mp, n };
     let res = dataflow::iterate(&a, cx.body, &cx.cfg);
-    super::loans::lap(6, &mut t);
+    super::lap(6, &mut t);
     rep.stats.note_bytes(flow + mp.bytes());
     let mut state = BitSet::new(4 * n);
     let mut ck = Checker { cx, rep, mp: &mp, n, at: (0, 0), uninit_reported: BitSet::new(cx.body.locals.len()) };
@@ -975,7 +975,7 @@ pub fn check(cx: &Cx, rep: &mut Report, cfg: &Config) -> DropElab {
         dataflow::visit_forward(&a, cx.body, &res, bb, &mut state, |idx, s| ck.point(s, bb, idx, &mut out));
     }
     flag_events(&a, &mut out);
-    super::loans::lap(7, &mut t);
+    super::lap(7, &mut t);
     out.paths = mp;
     out
 }

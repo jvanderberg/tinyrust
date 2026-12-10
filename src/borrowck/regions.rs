@@ -993,7 +993,7 @@ pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[
     }
     let dl = drop_live(cx, lrow, drops);
     let mut dreach = BitMatrix::new(dl.ev.len(), nl);
-    super::loans::lap(12, &mut t);
+    super::lap(12, &mut t);
     let g = Graph::new(nr, &c.cons);
     let mut reach = BitMatrix::new(nrows as usize, nl);
     let mut m = BitMatrix::new(nl, points + univ);
@@ -1020,7 +1020,7 @@ pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[
             }
         });
     }
-    super::loans::lap(13, &mut t);
+    super::lap(13, &mut t);
     let mut uv = BitMatrix::new(univ, univ);
     let mut to_static = BitSet::new(nr);
     for &r in &c.to_static {
@@ -1042,7 +1042,7 @@ pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[
     }
     rep.stats.note_bytes(bytes + g.bytes() + nr * 12);
     drop((g, stamp, owner, loan_of));
-    super::loans::lap(8, &mut t);
+    super::lap(8, &mut t);
     // Liveness: a loan holds the points where a local with a region it
     // reaches is live (on entry). Only locals with a region some loan
     // reaches matter here (usually few), plus the destinations of
@@ -1054,7 +1054,7 @@ pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[
             useful.push(l as u32);
         }
     }
-    super::loans::lap(9, &mut t);
+    super::lap(9, &mut t);
     if !useful.is_empty() {
         // One local at a time: its live points, ORed into the rows of
         // the loans whose regions reach it, a word at a time.
@@ -1100,11 +1100,43 @@ pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[
             }
         }
     }
-    super::loans::lap(10, &mut t);
-    let acts = super::loans::activations(&c.loans, lrow, &c.ev);
-    super::loans::lap(11, &mut t);
+    super::lap(10, &mut t);
+    let acts = activations(&c.loans, lrow, &c.ev);
+    super::lap(11, &mut t);
     let issue = c.loans.iter().map(|l| l.point).collect();
     Some(Values { m, points, univ: uv, issue, acts, escapes })
+}
+
+/// The activations of two-phase borrows, (point, loan) by point: the
+/// uses of each one's destination temporary (other than the borrow
+/// itself), from the def/use events of `slot[dest]` (a destination
+/// without one, which has no regions, never activates: permissive).
+fn activations(loans: &[Loan<'_>], slot: &[u32], ev: &liveness::Events) -> Vec<(u32, u32)> {
+    // A destination belongs to the last two-phase borrow into it.
+    let mut of: Vec<(u32, u32)> = Vec::new();
+    for (i, l) in loans.iter().enumerate() {
+        if let (BorrowKind::TwoPhaseMut, Some(Local(t))) = (l.kind, l.dest) {
+            match of.iter_mut().find(|e| e.0 == t) {
+                Some(e) => e.1 = i as u32,
+                None => of.push((t, i as u32)),
+            }
+        }
+    }
+    let mut acts = Vec::new();
+    for &(t, i) in &of {
+        let k = slot[t as usize];
+        if k == u32::MAX {
+            continue;
+        }
+        for &e in ev.of(k as usize) {
+            let p = e >> 1;
+            if e & 1 == 1 && loans[i as usize].point != p {
+                acts.push((p, i));
+            }
+        }
+    }
+    super::sort_pairs(&mut acts);
+    acts
 }
 
 /// For an error on loan `i` at point `from`: the first point, forward

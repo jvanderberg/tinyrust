@@ -283,6 +283,31 @@ pub fn sort_pairs(v: &mut Vec<(u32, u32)>) {
     v.extend(k.iter().map(|&x| ((x >> 32) as u32, x as u32)));
 }
 
+#[cfg(test)]
+std::thread_local! {
+    pub static PHASE_US: core::cell::RefCell<[f64; 16]> = const { core::cell::RefCell::new([0.0; 16]) };
+}
+#[cfg(test)]
+std::thread_local! {
+    /// Allocations per lap; [16] is the count at the last lap.
+    pub static PHASE_ALLOCS: core::cell::RefCell<[usize; 17]> = const { core::cell::RefCell::new([0; 17]) };
+}
+#[cfg(test)]
+pub fn lap(i: usize, t: &mut std::time::Instant) {
+    let e = t.elapsed().as_secs_f64() * 1e6;
+    PHASE_US.with(|p| p.borrow_mut()[i] += e);
+    let a = tests::NALLOC.with(|n| n.get());
+    PHASE_ALLOCS.with(|p| {
+        let mut p = p.borrow_mut();
+        p[i] += a - p[16];
+        p[16] = a;
+    });
+    *t = std::time::Instant::now();
+}
+#[cfg(not(test))]
+#[inline(always)]
+pub fn lap(_: usize, _: &mut ()) {}
+
 pub fn check_body(tcx: &Tcx, body: &Body) -> Vec<Diag> {
     check(tcx, body, &Config::default()).diags
 }
