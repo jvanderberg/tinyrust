@@ -906,6 +906,24 @@ impl Tcx {
             slot = (slot + 1) & mask;
         }
     }
+    /// Read-only lookup for slice-bearing types without allocating a `Vec<TyId>`.
+    pub fn lookup_ref(&self, k: &TyRef<'_>) -> Option<TyId> {
+        if self.ty_table.is_empty() {
+            return None;
+        }
+        let mask = self.ty_table.len() - 1;
+        let mut slot = ty_hash_ref(k) as usize & mask;
+        loop {
+            let e = self.ty_table[slot];
+            if e == 0 {
+                return None;
+            }
+            if ty_eq_ref(&self.tys[e as usize - 1], k) {
+                return Some(TyId(e - 1));
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
     pub fn kind(&self, t: TyId) -> &TyKind {
         &self.tys[t.0 as usize]
     }

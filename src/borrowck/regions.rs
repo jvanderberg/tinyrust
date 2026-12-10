@@ -23,7 +23,7 @@ use super::liveness;
 use super::places::{self, relate, Rty, Src, Variance, NONE, STATIC};
 use super::{Config, Cx, Report, VarianceRef, UNCHECKED_SIG, UNCHECKED_TYPE};
 use crate::ir::{AggKind, Body, BorrowKind, Callee, CastKind, Local, Operand, Place, Proj, Rvalue, StmtKind, TermKind};
-use crate::ty::{Tcx, TyKind};
+use crate::ty::{Tcx, TyId, TyKind};
 
 fn slots_of(tcx: &Tcx, sig_tys: &[crate::ty::TyId]) -> u32 {
     sig_tys.iter().map(|&t| places::nregions(tcx, t)).sum()
@@ -537,7 +537,7 @@ impl<'a> Gen<'_, 'a> {
     }
 
     /// `asc`: the call's AscribeCall, (lts, targs), if any.
-    fn call(&mut self, func: &Callee, args: &[Operand], dest: &Place, asc: Option<(&[u32], &[Vec<u32>])>) {
+    fn call(&mut self, func: &Callee, args: &[Operand], dest: &Place, asc: Option<(&[u32], &[Vec<u32>])>, sc: &mut SolveScratch) {
         let tcx = self.cx.tcx;
         // A generic callee (from a generic body), a trait method (its
         // declaration: `Self` is Param(0)), or an instance: the generic
@@ -581,36 +581,42 @@ impl<'a> Gen<'_, 'a> {
         // stand for its parameter types (and the destination's for its
         // return type).
         let (count, refs, ptys, rty);
-        let inst;
-        let ctys_buf;
         let mut fresh: &[Option<(u32, u32)>] = &[];
         if generic {
-            let mut ctys = Vec::with_capacity(args.len());
+            sc.sig_ctys.clear();
             for o in args {
                 match o {
                     Operand::Copy(p) | Operand::Move(p) => match self.cx.place_ty(p) {
-                        Some(t) => ctys.push(t.r.ty),
+                        Some(t) => sc.sig_ctys.push(t.r.ty),
                         None => return,
                     },
-                    Operand::Const(c) => ctys.push(c.ty),
+                    Operand::Const(c) => sc.sig_ctys.push(c.ty),
                 }
             }
             let Some(dt) = self.cx.place_ty(dest) else {
                 return;
             };
             let cret = dt.r.ty;
-            let Some(s) = places::subst_sig(tcx, sig.count, &sig.refs, &fd.params, fd.ret, &ctys, cret) else {
+            let Some(cnt) = places::subst_sig_into(
+                tcx,
+                sig.count,
+                &sig.refs,
+                &fd.params,
+                fd.ret,
+                &sc.sig_ctys,
+                cret,
+                &mut sc.sig_refs,
+                &mut sc.sig_fresh,
+            ) else {
                 // a generic call whose types borrowck can't line up
                 self.rep.unchecked(UNCHECKED_SIG, self.cx.body.span);
                 return;
             };
-            inst = s;
-            count = inst.count;
-            refs = &inst.refs[..];
-            fresh = &inst.params[..];
+            count = cnt;
+            refs = &sc.sig_refs[..];
+            fresh = &sc.sig_fresh[..];
             rty = cret;
-            ctys_buf = ctys;
-            ptys = &ctys_buf[..];
+            ptys = &sc.sig_ctys[..];
         } else {
             (count, refs, ptys, rty) = (sig.count, &sig.refs[..], &fd.params[..], fd.ret);
         }
@@ -730,8 +736,102 @@ impl<'a> Gen<'_, 'a> {
     }
 }
 
+/// Reusable working memory across `constraints`, `solve`, `scopes`, and
+/// `loans::check`, owned by [`super::VarianceCache`] and trimmed to <= 16 KiB
+/// so large bodies never pin heap on the board.
+#[derive(Default)]
+pub struct SolveScratch {
+    pub sig_ctys: Vec<TyId>,
+    pub sig_refs: Vec<u32>,
+    pub sig_fresh: Vec<Option<(u32, u32)>>,
+    pub g_off: Vec<u32>,
+    pub g_adj: Vec<u32>,
+    pub owner: Vec<u32>,
+    pub loan_of: Vec<u32>,
+    pub stamp: Vec<u32>,
+    pub stack: Vec<u32>,
+    pub reach: BitMatrix,
+    pub m: BitMatrix,
+    pub useful: Vec<u32>,
+    pub live: BitSet,
+    pub dead: BitSet,
+    pub busy: BitSet,
+    pub live_stack: Vec<(u32, u32)>,
+    pub off: Vec<u32>,
+    pub by_local: Vec<u32>,
+    pub marked: BitSet,
+    pub issuing: BitSet,
+    pub dead_done: BitSet,
+    pub unwound: BitSet,
+}
+
+const SOLVE_SCRATCH_MAX: usize = 16 * 1024;
+
+impl SolveScratch {
+    /// Release large solve/scopes buffers before `dataflow::iterate_into` runs
+    /// so peak heap on large bodies is not compounded.
+    pub fn trim_solve(&mut self) {
+        let bytes = self.g_off.capacity() * 4
+            + self.g_adj.capacity() * 4
+            + self.owner.capacity() * 4
+            + self.loan_of.capacity() * 4
+            + self.stamp.capacity() * 4
+            + self.stack.capacity() * 4
+            + self.reach.cap_bytes()
+            + self.m.cap_bytes()
+            + self.useful.capacity() * 4
+            + self.live.cap_bytes()
+            + self.dead.cap_bytes()
+            + self.busy.cap_bytes()
+            + self.live_stack.capacity() * 8;
+        if bytes > 12 * 1024 {
+            self.g_off = Vec::new();
+            self.g_adj = Vec::new();
+            self.owner = Vec::new();
+            self.loan_of = Vec::new();
+            self.stamp = Vec::new();
+            self.stack = Vec::new();
+            self.reach = BitMatrix::default();
+            self.m = BitMatrix::default();
+            self.useful = Vec::new();
+            self.live = BitSet::default();
+            self.dead = BitSet::default();
+            self.busy = BitSet::default();
+            self.live_stack = Vec::new();
+        }
+    }
+
+    pub fn trim(&mut self) {
+        let bytes = self.sig_ctys.capacity() * 4
+            + self.sig_refs.capacity() * 4
+            + self.sig_fresh.capacity() * core::mem::size_of::<Option<(u32, u32)>>()
+            + self.g_off.capacity() * 4
+            + self.g_adj.capacity() * 4
+            + self.owner.capacity() * 4
+            + self.loan_of.capacity() * 4
+            + self.stamp.capacity() * 4
+            + self.stack.capacity() * 4
+            + self.reach.cap_bytes()
+            + self.m.cap_bytes()
+            + self.useful.capacity() * 4
+            + self.live.cap_bytes()
+            + self.dead.cap_bytes()
+            + self.busy.cap_bytes()
+            + self.live_stack.capacity() * 8
+            + self.off.capacity() * 4
+            + self.by_local.capacity() * 4
+            + self.marked.cap_bytes()
+            + self.issuing.cap_bytes()
+            + self.dead_done.cap_bytes()
+            + self.unwound.cap_bytes();
+        if bytes > SOLVE_SCRATCH_MAX {
+            *self = SolveScratch::default();
+        }
+    }
+}
+
 /// Collect the outlives constraints and the loans of a body.
-pub fn constraints<'a>(cx: &mut Cx<'a>, rep: &mut Report) -> Constraints<'a> {
+pub fn constraints<'a>(cx: &mut Cx<'a>, rep: &mut Report, sc: &mut SolveScratch) -> Constraints<'a> {
     let promoted = promotable(cx);
     let mut lrow = vec![NOTHING; cx.local_rty.len()];
     let mut nrows = 0;
@@ -760,7 +860,7 @@ pub fn constraints<'a>(cx: &mut Cx<'a>, rep: &mut Report) -> Constraints<'a> {
             col.point(body, &lrow, bb, idx, point);
         }
         if let TermKind::Call { func, args, dest, .. } = &b.term.kind {
-            g.call(func, args, dest, asc);
+            g.call(func, args, dest, asc, sc);
         }
         let idx = b.stmts.len();
         col.point(body, &lrow, bb, idx, g.cx.cfg.point(bb, idx) as u32);
@@ -820,14 +920,22 @@ struct Graph {
 
 impl Graph {
     fn new(n: usize, cons: &[(u32, u32)]) -> Graph {
-        let mut off = vec![0u32; n + 1];
+        let mut off = Vec::new();
+        let mut adj = Vec::new();
+        Self::build_into(n, cons, &mut off, &mut adj);
+        Graph { off, adj }
+    }
+    fn build_into(n: usize, cons: &[(u32, u32)], off: &mut Vec<u32>, adj: &mut Vec<u32>) {
+        off.clear();
+        off.resize(n + 1, 0);
         for &(a, _) in cons {
             off[a as usize + 1] += 1;
         }
         for i in 0..n {
             off[i + 1] += off[i];
         }
-        let mut adj = vec![0u32; cons.len()];
+        adj.clear();
+        adj.resize(cons.len(), 0);
         for &(a, b) in cons {
             let idx = a as usize;
             adj[off[idx] as usize] = b;
@@ -837,26 +945,22 @@ impl Graph {
             off[i] = off[i - 1];
         }
         off[0] = 0;
-        Graph { off, adj }
     }
     /// Every region reachable from `from` (itself included), once each.
-    fn reach(&self, from: u32, stamp: &mut [u32], mark: u32, stack: &mut Vec<u32>, mut f: impl FnMut(u32)) {
+    fn reach_slice(off: &[u32], adj: &[u32], from: u32, stamp: &mut [u32], mark: u32, stack: &mut Vec<u32>, mut f: impl FnMut(u32)) {
         stack.clear();
         stack.push(from);
         stamp[from as usize] = mark;
         while let Some(r) = stack.pop() {
             f(r);
             let r = r as usize;
-            for &w in &self.adj[self.off[r] as usize..self.off[r + 1] as usize] {
+            for &w in &adj[off[r] as usize..off[r + 1] as usize] {
                 if stamp[w as usize] != mark {
                     stamp[w as usize] = mark;
                     stack.push(w);
                 }
             }
         }
-    }
-    fn bytes(&self) -> usize {
-        (self.off.len() + self.adj.len()) * 4
     }
 }
 
@@ -964,7 +1068,7 @@ fn drop_live(cx: &Cx, lrow: &[u32], drops: &[super::moves::DropSite]) -> DropLiv
     out
 }
 
-pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[super::moves::DropSite]) -> Option<Values> {
+pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[super::moves::DropSite], sc: &mut SolveScratch) -> Option<Values> {
     #[cfg(test)]
     let mut t = std::time::Instant::now();
     #[cfg(not(test))]
@@ -991,9 +1095,9 @@ pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[
         });
     }
     if nl == 0 {
-        let g = Graph::new(nr, &c.cons);
-        let mut stamp = vec![0u32; nr];
-        let mut stack = Vec::new();
+        Graph::build_into(nr, &c.cons, &mut sc.g_off, &mut sc.g_adj);
+        sc.stamp.clear();
+        sc.stamp.resize(nr, 0);
         let mut uv = BitMatrix::new(univ, univ);
         let mut to_static = BitSet::default();
         let has_to_static = !c.to_static.is_empty();
@@ -1007,7 +1111,7 @@ pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[
         }
         let mut escapes = BitSet::new(univ);
         for u in 1..univ {
-            g.reach(u as u32, &mut stamp, u as u32, &mut stack, |r| {
+            Graph::reach_slice(&sc.g_off, &sc.g_adj, u as u32, &mut sc.stamp, u as u32, &mut sc.stack, |r| {
                 if (r as usize) < univ {
                     uv.insert(u, r as usize);
                 }
@@ -1026,7 +1130,8 @@ pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[
         });
     }
     // What each region is: a local's (its owner), a loan's, or neither.
-    let mut owner = vec![NOTHING; nr];
+    sc.owner.clear();
+    sc.owner.resize(nr, NOTHING);
     let lrow = &c.lrow;
     let nrows = c.nrows as u32;
     for (l, r) in cx.local_rty.iter().enumerate() {
@@ -1037,25 +1142,29 @@ pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[
             let n = places::nregions(cx.tcx, r.ty);
             for k in base + r.off..base + r.off + n {
                 if k as usize >= univ {
-                    owner[k as usize] = l as u32;
+                    sc.owner[k as usize] = l as u32;
                 }
             }
         }
     }
-    let mut loan_of = vec![NOTHING; nr];
+    sc.loan_of.clear();
+    sc.loan_of.resize(nr, NOTHING);
     for (i, l) in c.loans.iter().enumerate() {
-        loan_of[l.region as usize] = i as u32;
+        sc.loan_of[l.region as usize] = i as u32;
     }
     let dl = drop_live(cx, lrow, drops);
-    let mut dreach = BitMatrix::new(dl.ev.len(), nl);
+    let mut dreach = if dl.ev.is_empty() { BitMatrix::default() } else { BitMatrix::new(dl.ev.len(), nl) };
     super::lap(12, &mut t);
-    let g = Graph::new(nr, &c.cons);
-    let mut reach = BitMatrix::new(nrows as usize, nl);
-    let mut m = BitMatrix::new(nl, points + univ);
-    let mut stamp = vec![0u32; nr];
-    let mut stack = Vec::new();
+    Graph::build_into(nr, &c.cons, &mut sc.g_off, &mut sc.g_adj);
+    sc.reach.reset(nrows as usize, nl);
+    let mut m = core::mem::take(&mut sc.m);
+    m.reset(nl, points + univ);
+    sc.stamp.clear();
+    sc.stamp.resize(nr, 0);
+    let (g_off, g_adj, owner, loan_of, reach, stamp, stack) =
+        (&sc.g_off, &sc.g_adj, &sc.owner, &sc.loan_of, &mut sc.reach, &mut sc.stamp, &mut sc.stack);
     for (i, l) in c.loans.iter().enumerate() {
-        g.reach(l.region, &mut stamp, i as u32 + 1, &mut stack, |r| {
+        Graph::reach_slice(g_off, g_adj, l.region, stamp, i as u32 + 1, stack, |r| {
             let ru = r as usize;
             if ru < univ {
                 m.insert_range(i, 0, points);
@@ -1093,7 +1202,7 @@ pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[
         escapes = BitSet::new(univ);
         for u in 1..univ {
             let mark = (nl + 1 + u) as u32;
-            g.reach(u as u32, &mut stamp, mark, &mut stack, |r| {
+            Graph::reach_slice(g_off, g_adj, u as u32, stamp, mark, stack, |r| {
                 if (r as usize) < univ {
                     uv.insert(u, r as usize);
                 }
@@ -1103,40 +1212,40 @@ pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[
             });
         }
     }
-    rep.stats.note_bytes(bytes + g.bytes() + nr * 12);
-    drop((g, stamp, owner, loan_of));
+    let g_bytes = (sc.g_off.len() + sc.g_adj.len()) * 4;
+    rep.stats.note_bytes(bytes + g_bytes + nr * 12);
     super::lap(8, &mut t);
     // Liveness: a loan holds the points where a local with a region it
     // reaches is live (on entry). Only locals with a region some loan
     // reaches matter here (usually few), plus the destinations of
     // two-phase borrows, whose first uses are the activations.
     let body = cx.body;
-    let mut useful: Vec<u32> = Vec::new();
+    sc.useful.clear();
     for l in 0..lrow.len() {
-        if lrow[l] != NOTHING && reach.row(lrow[l] as usize).iter().any(|&w| w != 0) {
-            useful.push(l as u32);
+        if lrow[l] != NOTHING && sc.reach.row(lrow[l] as usize).iter().any(|&w| w != 0) {
+            sc.useful.push(l as u32);
         }
     }
     super::lap(9, &mut t);
-    if !useful.is_empty() || !dl.ev.is_empty() {
+    if !sc.useful.is_empty() || !dl.ev.is_empty() {
         // One local at a time: its live points, ORed into the rows of
         // the loans whose regions reach it, a word at a time.
-        let mut live = BitSet::new(points);
-        let mut dead = BitSet::new(points);
-        let mut busy = BitSet::new(body.blocks.len());
-        let mut stack = Vec::new();
-        if !useful.is_empty() {
-            rep.stats.note_bytes(bytes + c.ev.bytes() + live.bytes() * 2);
-            for &l in &useful {
+        sc.live.reset(points);
+        sc.dead.reset(points);
+        sc.busy.reset(body.blocks.len());
+        sc.live_stack.clear();
+        if !sc.useful.is_empty() {
+            rep.stats.note_bytes(bytes + c.ev.bytes() + sc.live.bytes() * 2);
+            for &l in &sc.useful {
                 let row = lrow[l as usize] as usize;
-                live.clear();
-                liveness::walk(body, &cx.cfg, c.ev.of(row), &mut live, &mut dead, &mut busy, &mut stack);
-                for (w, &bits) in reach.row(row).iter().enumerate() {
+                sc.live.clear();
+                liveness::walk(body, &cx.cfg, c.ev.of(row), &mut sc.live, &mut sc.dead, &mut sc.busy, &mut sc.live_stack);
+                for (w, &bits) in sc.reach.row(row).iter().enumerate() {
                     let mut b = bits;
                     while b != 0 {
                         let i = w * 32 + b.trailing_zeros() as usize;
                         b &= b - 1;
-                        m.union_row_prefix(i, live.raw());
+                        m.union_row_prefix(i, sc.live.raw());
                     }
                 }
             }
@@ -1147,14 +1256,14 @@ pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[
             if dreach.row(k).iter().all(|&w| w == 0) {
                 continue;
             }
-            live.clear();
-            liveness::walk(body, &cx.cfg, ev, &mut live, &mut dead, &mut busy, &mut stack);
+            sc.live.clear();
+            liveness::walk(body, &cx.cfg, ev, &mut sc.live, &mut sc.dead, &mut sc.busy, &mut sc.live_stack);
             for (w, &bits) in dreach.row(k).iter().enumerate() {
                 let mut b = bits;
                 while b != 0 {
                     let i = w * 32 + b.trailing_zeros() as usize;
                     b &= b - 1;
-                    m.union_row_prefix(i, live.raw());
+                    m.union_row_prefix(i, sc.live.raw());
                 }
             }
         }
@@ -1369,7 +1478,7 @@ pub struct Scopes {
     pub univ: BitSet,
 }
 
-pub fn scopes(cx: &Cx, v: &Values, nloans: usize) -> Scopes {
+pub fn scopes(cx: &Cx, v: &Values, nloans: usize, sc: &mut SolveScratch) -> Scopes {
     let body = cx.body;
     let cfg = &cx.cfg;
     let mut exits = Vec::new();
@@ -1378,8 +1487,9 @@ pub fn scopes(cx: &Cx, v: &Values, nloans: usize) -> Scopes {
     // A block is entered at its start (from a predecessor) or, for the
     // borrow's own block, just after the borrow: so a stamp per block, and
     // within a block a word scan for the first point outside the region.
-    let mut stamp = vec![0u32; body.blocks.len()];
-    let mut stack: Vec<u32> = Vec::new();
+    sc.stamp.clear();
+    sc.stamp.resize(body.blocks.len(), 0);
+    let (stamp, stack) = (&mut sc.stamp, &mut sc.stack);
     for i in 0..nloans {
         if cx.ret_univ.iter().any(|&u| v.outlives_univ(i, u)) {
             to_ret.insert(i);
@@ -1405,11 +1515,11 @@ pub fn scopes(cx: &Cx, v: &Values, nloans: usize) -> Scopes {
             None => {}
         };
         // From the point after the borrow (a statement, so in its block).
-        enter(b0, issue + 1, end(b0), &mut stack, &mut stamp);
+        enter(b0, issue + 1, end(b0), stack, stamp);
         while let Some(b) = stack.pop() {
             let b = b as usize;
             let hi = if b == b0 { issue + 1 } else { end(b) };
-            enter(b, cfg.point(b, 0), hi, &mut stack, &mut stamp);
+            enter(b, cfg.point(b, 0), hi, stack, stamp);
         }
     }
     super::sort_pairs(&mut exits);

@@ -26,13 +26,13 @@ struct Loans<'a, 'c> {
     /// Two-phase activations: (point, loan), sorted by point.
     acts: &'a [(u32, u32)],
     /// The loans of each local's places: `by_local[off[l]..off[l + 1]]`.
-    off: Vec<u32>,
-    by_local: Vec<u32>,
+    off: &'a [u32],
+    by_local: &'a [u32],
     /// The points with an exit or an activation (the rest skip the
     /// searches for them).
-    marked: BitSet,
+    marked: &'a BitSet,
     /// The blocks that issue a loan.
-    issuing: BitSet,
+    issuing: &'a BitSet,
     /// The drops (for the label of an error a drop causes).
     drops: &'a [super::moves::DropSite],
     /// Whether any loan holds every point (`Scopes::univ`).
@@ -156,13 +156,13 @@ struct Checker<'a, 'c> {
     /// Loans reported as outliving their local: one error per loan
     /// (rustc's `access_place_error_reported` keyed by the root local and
     /// the borrow's span).
-    dead_done: BitSet,
+    dead_done: &'a mut BitSet,
     /// Loans that hold every point (`Scopes::univ`), of a local, in scope
     /// at a point that may unwind, with the first such point: rustc's
     /// unwind edge reaches `Resume`, where the local is gone (E0597 even
     /// with no return reachable: `panic!()` or `loop {}` after the borrow).
     unwinds: Vec<(u32, Sp)>,
-    unwound: BitSet,
+    unwound: &'a mut BitSet,
     /// Capture loans: their reference is an operand of a closure
     /// aggregate (E0373 when one must outlive the function).
     capture: BitSet,
@@ -338,7 +338,7 @@ impl Checker<'_, '_> {
             return;
         }
         let temp = cx.body.local(l.place.local).kind == LocalKind::Temp;
-        if self.capture.contains(i) && !temp {
+        if !self.capture.is_empty() && self.capture.contains(i) && !temp {
             // rustc's report_escaping_closure_capture: the closure is
             // returned or passed where it must outlive the function, or
             // still live where the borrowed local dies ("may outlive the
@@ -536,8 +536,7 @@ impl Checker<'_, '_> {
 /// user's `let r = &x;` captured by value is an ordinary loan, E0597 or
 /// E0515 as rustc's). Empty for a body with no closure.
 fn captures(body: &Body, loans: &[Loan<'_>]) -> BitSet {
-    let mut out = BitSet::new(loans.len());
-    let mut into = BitSet::new(body.locals.len());
+    let mut into = BitSet::default();
     let mut any = false;
     for b in &body.blocks {
         for st in &b.stmts {
@@ -545,19 +544,24 @@ fn captures(body: &Body, loans: &[Loan<'_>]) -> BitSet {
                 for o in ops {
                     if let Operand::Move(p) = o {
                         if p.proj.is_empty() && body.local(p.local).kind == LocalKind::Temp {
+                            if !any {
+                                into.reset(body.locals.len());
+                                any = true;
+                            }
                             into.insert(p.local.0 as usize);
-                            any = true;
                         }
                     }
                 }
             }
         }
     }
-    if any {
-        for (i, l) in loans.iter().enumerate() {
-            if l.dest.is_some_and(|d| into.contains(d.0 as usize)) {
-                out.insert(i);
-            }
+    if !any {
+        return BitSet::default();
+    }
+    let mut out = BitSet::new(loans.len());
+    for (i, l) in loans.iter().enumerate() {
+        if l.dest.is_some_and(|d| into.contains(d.0 as usize)) {
+            out.insert(i);
         }
     }
     out
@@ -581,70 +585,97 @@ fn msg(code: &str) -> &'static str {
     }
 }
 
-pub fn check(mut cx: Cx, rep: &mut Report, cfg: &Config, drops: &[super::moves::DropSite], flow_sc: &mut dataflow::FlowScratch) {
+pub fn check(
+    mut cx: Cx,
+    rep: &mut Report,
+    cfg: &Config,
+    drops: &[super::moves::DropSite],
+    flow_sc: &mut dataflow::FlowScratch,
+    sc: &mut regions::SolveScratch,
+) {
     #[cfg(test)]
     let mut t = std::time::Instant::now();
     #[cfg(not(test))]
     let mut t = ();
-    let c = regions::constraints(&mut cx, rep);
+    let c = regions::constraints(&mut cx, rep, sc);
     super::lap(0, &mut t);
     rep.stats.loans = c.loans.len() as u32;
     rep.stats.constraints = c.cons.len() as u32;
     rep.stats.regions = cx.nregions;
     rep.stats.universal = cx.univ;
     rep.stats.hold(c.cons.len() * 8 + c.loans.len() * core::mem::size_of::<Loan<'_>>());
-    let Some(mut vals) = regions::solve(&cx, &c, cfg, rep, drops) else {
+    let Some(mut vals) = regions::solve(&cx, &c, cfg, rep, drops, sc) else {
+        sc.trim();
         return;
     };
     super::lap(1, &mut t);
     regions::check_universal(&cx, &vals, rep);
     if c.loans.is_empty() {
+        sc.trim();
         return;
     }
     let n = c.loans.len();
     let acts = core::mem::take(&mut vals.acts);
-    let scopes = regions::scopes(&cx, &vals, n);
-    drop(vals);
+    let scopes = regions::scopes(&cx, &vals, n, sc);
+    sc.m = vals.m;
+    sc.trim_solve();
     super::lap(2, &mut t);
     rep.stats.hold(scopes.exits.len() * 8 + scopes.to_ret.bytes() + scopes.univ.bytes());
     let flow = dataflow::flow_bytes(cx.body.blocks.len(), 2 * n);
     if flow > cfg.max_flow_bytes {
         rep.warn(cx.body.span, "function too large for borrow checking; accepted unchecked");
+        sc.trim();
         return;
     }
     rep.stats.note_bytes(flow);
     super::lap(3, &mut t);
     let nlocals = cx.body.locals.len();
-    let mut off = alloc::vec![0u32; nlocals + 1];
+    sc.off.clear();
+    sc.off.resize(nlocals + 1, 0);
     for l in &c.loans {
-        off[l.place.local.0 as usize + 1] += 1;
+        sc.off[l.place.local.0 as usize + 1] += 1;
     }
     for i in 0..nlocals {
-        off[i + 1] += off[i];
+        sc.off[i + 1] += sc.off[i];
     }
-    let mut by_local = alloc::vec![0u32; n];
+    sc.by_local.clear();
+    sc.by_local.resize(n, 0);
     for (i, l) in c.loans.iter().enumerate() {
         let x = l.place.local.0 as usize;
-        by_local[off[x] as usize] = i as u32;
-        off[x] += 1;
+        sc.by_local[sc.off[x] as usize] = i as u32;
+        sc.off[x] += 1;
     }
     for i in (1..=nlocals).rev() {
-        off[i] = off[i - 1];
+        sc.off[i] = sc.off[i - 1];
     }
-    off[0] = 0;
-    let mut marked = BitSet::new(cx.cfg.points());
+    sc.off[0] = 0;
+    sc.marked.reset(cx.cfg.points());
     for &(p, _) in scopes.exits.iter().chain(acts.iter()) {
-        marked.insert(p as usize);
+        sc.marked.insert(p as usize);
     }
-    let mut issuing = BitSet::new(cx.body.blocks.len());
+    sc.issuing.reset(cx.body.blocks.len());
     for l in &c.loans {
-        issuing.insert(cx.cfg.locate(l.point as usize).0);
+        sc.issuing.insert(cx.cfg.locate(l.point as usize).0);
     }
-    let la = Loans { cx: &cx, c: &c, loans: &c.loans, scopes: &scopes, acts: &acts, off, by_local, marked, issuing, drops, any_univ: !scopes.univ.is_empty() };
+    sc.dead_done.reset(n);
+    sc.unwound.reset(n);
+    let la = Loans {
+        cx: &cx,
+        c: &c,
+        loans: &c.loans,
+        scopes: &scopes,
+        acts: &acts,
+        off: &sc.off,
+        by_local: &sc.by_local,
+        marked: &sc.marked,
+        issuing: &sc.issuing,
+        drops,
+        any_univ: !scopes.univ.is_empty(),
+    };
     dataflow::iterate_into(&la, cx.body, &cx.cfg, flow_sc);
     super::lap(4, &mut t);
     let capture = captures(cx.body, &c.loans);
-    let mut ck = Checker { la: &la, rep, at: 0, reported: Vec::new(), dead_done: BitSet::new(n), unwinds: Vec::new(), unwound: BitSet::new(n), capture };
+    let mut ck = Checker { la: &la, rep, at: 0, reported: Vec::new(), dead_done: &mut sc.dead_done, unwinds: Vec::new(), unwound: &mut sc.unwound, capture };
     for bb in 0..cx.body.blocks.len() {
         // No loan in scope on entry and none issued: nothing to report.
         if la.quiet(bb) && flow_sc.at.row(bb).iter().all(|&w| w == 0) {
@@ -661,5 +692,8 @@ pub fn check(mut cx: Cx, rep: &mut Report, cfg: &Config, drops: &[super::moves::
         let root = Place::local(c.loans[i as usize].place.local);
         ck.dead(i as usize, sp, &root);
     }
+    drop(ck);
+    drop(la);
+    sc.trim();
     super::lap(5, &mut t);
 }

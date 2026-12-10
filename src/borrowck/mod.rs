@@ -238,6 +238,7 @@ pub struct VarianceCache {
     var: places::AdtVariance,
     len: usize,
     flow: dataflow::FlowScratch,
+    solve: regions::SolveScratch,
 }
 
 impl VarianceCache {
@@ -331,7 +332,7 @@ pub fn check_and_elaborate_cached(tcx: &mut Tcx, body: &mut Body, cache: &mut Va
         cache.var = places::AdtVariance::compute(tcx);
         cache.len = tcx.adt_regions.len();
     }
-    let mut out = check_with(tcx, body, &Config::default(), Some(&cache.var), &mut cache.flow);
+    let mut out = check_with(tcx, body, &Config::default(), Some(&cache.var), &mut cache.flow, &mut cache.solve);
     if !out.diags.iter().any(|d| d.level == Level::Error) {
         if let Some(sp) = elab::elaborate(tcx, body, &out.drops) {
             let mut rep = Report::new(body.file);
@@ -360,10 +361,18 @@ pub fn elaborate(tcx: &mut Tcx, body: &mut Body) {
 /// Check one body.
 pub fn check(tcx: &Tcx, body: &Body, cfg: &Config) -> Outcome {
     let mut flow = dataflow::FlowScratch::default();
-    check_with(tcx, body, cfg, None, &mut flow)
+    let mut solve = regions::SolveScratch::default();
+    check_with(tcx, body, cfg, None, &mut flow, &mut solve)
 }
 
-fn check_with(tcx: &Tcx, body: &Body, cfg: &Config, var: Option<&places::AdtVariance>, flow: &mut dataflow::FlowScratch) -> Outcome {
+fn check_with(
+    tcx: &Tcx,
+    body: &Body,
+    cfg: &Config,
+    var: Option<&places::AdtVariance>,
+    flow: &mut dataflow::FlowScratch,
+    solve: &mut regions::SolveScratch,
+) -> Outcome {
     let mut rep = Report::new(body.file);
     let vr = match var {
         Some(v) => VarianceRef::Borrowed(v),
@@ -375,6 +384,6 @@ fn check_with(tcx: &Tcx, body: &Body, cfg: &Config, var: Option<&places::AdtVari
     rep.stats.locals = body.locals.len() as u32;
     rep.stats.hold(cx.cfg.bytes() + cx.local_rty.len() * core::mem::size_of::<Rty>() + cx.pool.len() * 4);
     let drops = moves::check(&cx, &mut rep, cfg, flow);
-    loans::check(cx, &mut rep, cfg, &drops.drops, flow);
+    loans::check(cx, &mut rep, cfg, &drops.drops, flow, solve);
     Outcome { diags: rep.diags, drops, stats: rep.stats }
 }
