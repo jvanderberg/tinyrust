@@ -1467,17 +1467,27 @@ impl Sema {
     }
 
     /// `base`, or `base.N` if `base` is taken.
+    ///
+    /// `syms_used` stores `1` for taken suffixed names and `next_n >= 2` on
+    /// `base`'s own symbol so repeated collisions probe in O(1) instead of
+    /// restarting from 2 every time.
     pub fn unique_symbol(&mut self, base: &str) -> String {
-        let mut name = String::from(base);
-        let mut n = 2u64;
+        let base_sym = self.sy.intern(base.as_bytes()).index() as u32;
+        let prev = self.syms_used.get(base_sym);
+        if prev.is_none() && self.tcx.fns.lib_find(base).is_none() {
+            self.syms_used.insert(base_sym, 2);
+            return String::from(base);
+        }
+        let mut n = prev.unwrap_or(2).max(2) as u64;
         loop {
+            let name = cat(&[base, ".", &num(n)]);
             let s = self.sy.intern(name.as_bytes()).index() as u32;
             // (a library's symbols are taken too)
             if self.syms_used.get(s).is_none() && self.tcx.fns.lib_find(&name).is_none() {
                 self.syms_used.insert(s, 1);
+                self.syms_used.insert(base_sym, (n + 1) as u32);
                 return name;
             }
-            name = cat(&[base, ".", &num(n)]);
             n += 1;
         }
     }
