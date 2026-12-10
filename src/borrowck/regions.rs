@@ -21,7 +21,7 @@ use super::bitset::{words, BitMatrix, BitSet};
 use super::dataflow::{self, Cfg};
 use super::liveness;
 use super::places::{self, relate, Rty, Src, Variance, NONE, STATIC};
-use super::{Config, Cx, Report, UNCHECKED_SIG, UNCHECKED_TYPE};
+use super::{Config, Cx, Report, VarianceRef, UNCHECKED_SIG, UNCHECKED_TYPE};
 use crate::ir::{AggKind, Body, BorrowKind, Callee, CastKind, Local, Operand, Place, Proj, Rvalue, StmtKind, TermKind};
 use crate::ty::{Tcx, TyKind};
 
@@ -31,6 +31,10 @@ fn slots_of(tcx: &Tcx, sig_tys: &[crate::ty::TyId]) -> u32 {
 
 /// Give every local's references their regions.
 pub fn renumber<'a>(tcx: &'a Tcx, body: &'a Body, use_sigs: bool, rep: &mut Report) -> Cx<'a> {
+    renumber_with(tcx, body, use_sigs, rep, VarianceRef::Owned(places::AdtVariance::compute(tcx)))
+}
+
+pub fn renumber_with<'a>(tcx: &'a Tcx, body: &'a Body, use_sigs: bool, rep: &mut Report, adt_var: VarianceRef<'a>) -> Cx<'a> {
     let mut cx = Cx {
         tcx,
         body,
@@ -44,7 +48,7 @@ pub fn renumber<'a>(tcx: &'a Tcx, body: &'a Body, use_sigs: bool, rep: &mut Repo
         nregions: 1,
         local_moves: BitSet::new(body.locals.len()),
         copy_params: tcx.fns.get(body.func.0 as usize).map_or(0, |f| f.copy_params),
-        adt_var: places::AdtVariance::compute(tcx),
+        adt_var,
     };
     for (i, l) in body.locals.iter().enumerate() {
         if !tcx.is_copy_in(l.ty, cx.copy_params) {
@@ -264,7 +268,7 @@ impl<'a> Gen<'_, 'a> {
             return;
         };
         let cons = &mut self.out.cons;
-        relate(self.cx.tcx, &self.cx.pool, &self.cx.adt_var, a, b, v, &mut |x, y| cons.push((x, y)));
+        relate(self.cx.tcx, &self.cx.pool, self.cx.adt_var.as_ref(), a, b, v, &mut |x, y| cons.push((x, y)));
     }
     fn pty(&mut self, p: &Place) -> Option<Rty> {
         let cx = &mut *self.cx;

@@ -572,6 +572,7 @@ impl Var {
 /// variances; type arguments count as covariant (Option, Box and Vec are;
 /// user generics come with M5). A lifetime only in fn pointer types has no
 /// slot, so it stays bivariant: unconstrained, the permissive side.
+#[derive(Default)]
 pub struct AdtVariance(Vec<Vec<Var>>);
 
 impl AdtVariance {

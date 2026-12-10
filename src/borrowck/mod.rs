@@ -212,7 +212,41 @@ pub struct Cx<'a> {
     /// The body's `FnDef::copy_params`: which `Param`s are Copy.
     pub copy_params: u64,
     /// The variances of the ADTs' lifetime parameters.
-    pub adt_var: places::AdtVariance,
+    pub adt_var: VarianceRef<'a>,
+}
+
+/// Borrowed or owned `AdtVariance` table for a body check.
+pub enum VarianceRef<'a> {
+    Owned(places::AdtVariance),
+    Borrowed(&'a places::AdtVariance),
+}
+
+impl VarianceRef<'_> {
+    #[inline]
+    pub fn as_ref(&self) -> &places::AdtVariance {
+        match self {
+            VarianceRef::Owned(v) => v,
+            VarianceRef::Borrowed(v) => v,
+        }
+    }
+}
+
+/// Crate-wide `AdtVariance` cache shared across bodies in a compile;
+/// recomputes only if new `adt_regions` entries are appended.
+#[derive(Default)]
+pub struct VarianceCache {
+    var: places::AdtVariance,
+    len: usize,
+}
+
+impl VarianceCache {
+    pub fn get(&mut self, tcx: &Tcx) -> &places::AdtVariance {
+        if self.len != tcx.adt_regions.len() {
+            self.var = places::AdtVariance::compute(tcx);
+            self.len = tcx.adt_regions.len();
+        }
+        &self.var
+    }
 }
 
 impl<'a> Cx<'a> {
@@ -255,9 +289,16 @@ pub fn check_body(tcx: &Tcx, body: &Body) -> Vec<Diag> {
 
 /// Check `body` and, if it has no errors, elaborate its drops (plan 5.4)
 /// from the same init analysis: afterwards each `Drop` finds its place
-/// initialized. The driver's sink runs this on every body it checks.
+/// initialized.
 pub fn check_and_elaborate(tcx: &mut Tcx, body: &mut Body) -> Vec<Diag> {
-    let mut out = check(tcx, body, &Config::default());
+    let mut cache = VarianceCache::default();
+    check_and_elaborate_cached(tcx, body, &mut cache)
+}
+
+/// Like [`check_and_elaborate`], reusing a crate-wide [`VarianceCache`]
+/// across streamed bodies so `AdtVariance::compute` isn't re-run per body.
+pub fn check_and_elaborate_cached(tcx: &mut Tcx, body: &mut Body, cache: &mut VarianceCache) -> Vec<Diag> {
+    let mut out = check_with(tcx, body, &Config::default(), Some(cache.get(tcx)));
     if !out.diags.iter().any(|d| d.level == Level::Error) {
         if let Some(sp) = elab::elaborate(tcx, body, &out.drops) {
             let mut rep = Report::new(body.file);
@@ -273,7 +314,8 @@ pub fn check_and_elaborate(tcx: &mut Tcx, body: &mut Body) -> Vec<Diag> {
 pub fn elaborate(tcx: &mut Tcx, body: &mut Body) {
     let drops = {
         let mut rep = Report::new(body.file);
-        let cx = regions::renumber(tcx, body, true, &mut rep);
+        // `moves::check` never consults `adt_var`: skip `AdtVariance::compute`.
+        let cx = regions::renumber_with(tcx, body, true, &mut rep, VarianceRef::Owned(places::AdtVariance::default()));
         moves::check(&cx, &mut rep, &Config::default())
     };
     // (Unchecked: a missing box_free can't be reported here; sema
@@ -283,8 +325,16 @@ pub fn elaborate(tcx: &mut Tcx, body: &mut Body) {
 
 /// Check one body.
 pub fn check(tcx: &Tcx, body: &Body, cfg: &Config) -> Outcome {
+    check_with(tcx, body, cfg, None)
+}
+
+fn check_with(tcx: &Tcx, body: &Body, cfg: &Config, var: Option<&places::AdtVariance>) -> Outcome {
     let mut rep = Report::new(body.file);
-    let cx = regions::renumber(tcx, body, cfg.use_sig_regions, &mut rep);
+    let vr = match var {
+        Some(v) => VarianceRef::Borrowed(v),
+        None => VarianceRef::Owned(places::AdtVariance::compute(tcx)),
+    };
+    let cx = regions::renumber_with(tcx, body, cfg.use_sig_regions, &mut rep, vr);
     rep.stats.blocks = body.blocks.len() as u32;
     rep.stats.points = cx.cfg.points() as u32;
     rep.stats.locals = body.locals.len() as u32;

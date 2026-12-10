@@ -616,6 +616,7 @@ fn front_end(sys: &mut dyn Sys, opts: &Options, input: &str, src: Vec<u8>, codeg
         out: opts.output.unwrap_or(input),
         blob: Vec::new(),
         bc_diags: Vec::new(),
+        bc_var: crate::borrowck::VarianceCache::default(),
         bc_errors: 0,
         failed: false,
         bc_us: 0,
@@ -728,6 +729,7 @@ struct Front<'a> {
     blob: Vec<u8>,
     /// Borrowck's diagnostics, printed after analysis's.
     bc_diags: Vec<crate::diag::Diag>,
+    bc_var: crate::borrowck::VarianceCache,
     bc_errors: usize,
     failed: bool,
     bc_us: u64,
@@ -767,7 +769,7 @@ impl Front<'_> {
     fn borrowck(&mut self, tcx: &mut crate::ty::Tcx, body: &mut crate::ir::Body) {
         use crate::diag::Level;
         let t0 = self.sys.now_us();
-        let mut diags = crate::borrowck::check_and_elaborate(tcx, body);
+        let mut diags = crate::borrowck::check_and_elaborate_cached(tcx, body, &mut self.bc_var);
         self.bc_us += self.sys.now_us() - t0;
         // the `unchecked:` notes are `-W unchecked`'s: warnings with it,
         // dropped without it
