@@ -65,6 +65,7 @@ use alloc::vec::Vec;
 
 use crate::codegen::elf::{Bind, Obj, Sec};
 use crate::codegen::layout::{Class, Layouts, NicheEnc};
+#[cfg(all(feature = "v0", not(feature = "small")))]
 use crate::codegen::regalloc::{for_each_succ, stmt_events, term_events, Ev};
 #[cfg(all(feature = "v0", not(feature = "small")))]
 use crate::codegen::thumb::asm::{Asm, Label};
@@ -197,6 +198,8 @@ struct Cx<'t> {
     locs: Vec<((u32, u32, u32), Sym)>,
     /// the LIR allocator's working memory, reused from body to body
     scratch: lir::Scratch,
+    /// the instruction selector's working memory, reused from body to body
+    isel: isel::Scratch,
     /// the arrays of constants in .rodata ([`Cx::blob`]), by their bytes
     blobs: Vec<(Vec<u8>, Sym)>,
 }
@@ -2688,6 +2691,7 @@ impl<'c, 't> Fx<'c, 't> {
 }
 
 /// How many times each local appears in the body (any place, any role).
+#[cfg(all(feature = "v0", not(feature = "small")))]
 fn use_counts(body: &Body) -> Vec<u32> {
     let mut u = alloc::vec![0u32; body.locals.len()];
     let mut f = |l: Local, _: Ev| u[l.0 as usize] += 1;
@@ -2720,16 +2724,17 @@ fn forward_checked(body: &mut Body, uses: &[u32]) -> Vec<bool> {
 
 /// One forwarding rewrite (see [`forward_checked`]), for a block: the
 /// checked tuple t, the target block B and the place z.
+#[cfg(all(feature = "v0", not(feature = "small")))]
 #[derive(Clone)]
-pub(crate) struct Fwd {
-    pub t: Local,
-    pub target: usize,
-    pub z: Place,
+struct Fwd {
+    target: usize,
+    z: Place,
 }
 
 /// The forwarding rewrites without making them: each block's, if any.
 /// (The rewrites are independent: each takes the first statement of a
 /// block with one predecessor and renames the last of another.)
+#[cfg(all(feature = "v0", not(feature = "small")))]
 fn forward_plan(body: &Body, uses: &[u32]) -> Vec<Option<Fwd>> {
     let nb = body.blocks.len();
     let mut preds = alloc::vec![0u32; nb];
@@ -2765,7 +2770,7 @@ fn forward_plan(body: &Body, uses: &[u32]) -> Vec<Option<Fwd>> {
             }
             _ => continue,
         };
-        plan[i] = Some(Fwd { t, target: ti, z });
+        plan[i] = Some(Fwd { target: ti, z });
     }
     plan
 }
@@ -2773,8 +2778,16 @@ fn forward_plan(body: &Body, uses: &[u32]) -> Vec<Option<Fwd>> {
 /// The locals of fused compares and checks, which no code touches: the
 /// bool of `t = a < b` read only by the `switchInt` or `assert` after it
 /// (an integer compare), and the `(T, bool)` of a forwarded check.
+#[cfg(all(feature = "v0", not(feature = "small")))]
 fn elided(cx: &mut Cx, body: &Body, uses: &[u32], fwd: &[bool]) -> R<Vec<bool>> {
-    let mut e = alloc::vec![false; body.locals.len()];
+    let mut e = Vec::new();
+    elided_into(cx, body, uses, fwd, body.locals.len(), &mut e)?;
+    Ok(e)
+}
+
+fn elided_into(cx: &mut Cx, body: &Body, uses: &[u32], fwd: &[bool], nlocals: usize, e: &mut Vec<bool>) -> R<()> {
+    e.clear();
+    e.resize(nlocals, false);
     for b in &body.blocks {
         // a call result nothing reads
         if let TermKind::Call { dest, .. } = &b.term.kind {
@@ -2822,7 +2835,7 @@ fn elided(cx: &mut Cx, body: &Body, uses: &[u32], fwd: &[bool]) -> R<Vec<bool>> 
             e[p.local.0 as usize] = true;
         }
     }
-    Ok(e)
+    Ok(())
 }
 
 /// Every operand of the body (not a direct callee).
@@ -2866,8 +2879,8 @@ pub(crate) fn hoistable(c: &Const) -> bool {
 /// defined at entry like an argument, so the allocator can keep it in a
 /// register for as long as it is needed: one movw/movt pair instead of
 /// one per use.
-fn hoist_plan(cx: &mut Cx, body: &Body) -> Vec<(Const, u32)> {
-    let mut seen: Vec<(Const, u32)> = Vec::new();
+fn hoist_plan_into(cx: &mut Cx, body: &Body, seen: &mut Vec<(Const, u32)>) {
+    seen.clear();
     operands(body, &mut |o| {
         if let Operand::Const(c) = o {
             if hoistable(c) {
@@ -2879,7 +2892,6 @@ fn hoist_plan(cx: &mut Cx, body: &Body) -> Vec<(Const, u32)> {
         }
     });
     seen.retain(|(c, n)| *n >= 2 && cx.l(c.ty).size == 4);
-    seen
 }
 
 /// Lower one body to code (lowering v0).
@@ -3062,6 +3074,7 @@ pub struct Session {
     files: Vec<Option<Sym>>,
     locs: Vec<((u32, u32, u32), Sym)>,
     scratch: lir::Scratch,
+    isel: isel::Scratch,
     blobs: Vec<(Vec<u8>, Sym)>,
     defined: Vec<bool>,
     stats: Stats,
@@ -3080,6 +3093,7 @@ impl Session {
             files: Vec::new(),
             locs: Vec::new(),
             scratch: lir::Scratch::default(),
+            isel: isel::Scratch::default(),
             blobs: Vec::new(),
             defined: Vec::new(),
             stats: Stats::default(),
@@ -3106,6 +3120,7 @@ impl Session {
             files: core::mem::take(&mut self.files),
             locs: core::mem::take(&mut self.locs),
             scratch: core::mem::take(&mut self.scratch),
+            isel: core::mem::take(&mut self.isel),
             blobs: core::mem::take(&mut self.blobs),
         }
     }
@@ -3119,6 +3134,7 @@ impl Session {
         self.files = cx.files;
         self.locs = cx.locs;
         self.scratch = cx.scratch;
+        self.isel = cx.isel;
         self.blobs = cx.blobs;
     }
 
