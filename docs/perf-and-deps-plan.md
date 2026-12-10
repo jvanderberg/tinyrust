@@ -128,22 +128,22 @@ Every change in this plan must respect:
 
 ---
 
-## Verified Results (Before → Wave 1 → Wave 2+3 → Wave 4)
+## Verified Results (Before → Wave 1 → Wave 2+3 → Wave 4 → Wave 5)
 
-| Metric | Original Baseline | After Wave 1 | After Wave 2+3 | After Wave 4 | Total Delta |
-|---|---:|---:|---:|---:|---:|
-| Host `-Oz` LTO self-host (`src/selfhost.rs`) total | 2,911 ms | 1,839 ms | 1,540 ms | **1,461 ms** | **-49.8% (1.99×)** |
-| — `analysis` | 1,722 ms | 902 ms | 651 ms | **651 ms** | **-62.2% (2.65×)** |
-| — `borrowck` | 424 ms | 193 ms | 189 ms | **190 ms** | **-55.2% (2.23×)** |
-| — `codegen` | 765 ms | 744 ms | 700 ms | **620 ms** | **-19.0% (1.23×)** |
-| 40-run mixed `codeviz` CPU samples (1 kHz Mach) | 2,700 | 1,660 | 1,333 | **1,264** | **-53.2% (2.14×)** |
-| 40-run mixed `codeviz` heap allocations | 12,781,958 | 7,718,285 | 4,130,395 | **3,868,895** | **-69.7% (-8.91M)** |
-| 40-run mixed `codeviz` heap bytes | 658.8 MB | 591.4 MB | 484.8 MB | **458.5 MB** | **-30.4% (-200.3 MB)** |
-| RP2350 `bench-compile.sh` (`std_iter_closures.rs`) | — | 163.22M insns | 135.47M insns | **127.28M insns** | **-22.0% (-35.94M vs W1)** |
-| RP2350 `.text` (`build.sh --rp2350-linux`, budget 768 KiB) | 691,992 B (675 KiB) | 692,188 B (675 KiB) | 697,916 B (681 KiB) | **700,932 B (684 KiB)** | +8.9 KiB (84 KiB headroom) |
-| RP2350 `memcheck` (`std_btree`, budget 2,560 KiB) | 2,408 KiB | 2,408 KiB | 2,436 KiB | **2,360 KiB** | **-48 KiB (200 KiB headroom)** |
-| `harness/gate.sh full` (all 12 suites) | — | 12/12 PASS (733 s) | 12/12 PASS (623 s) | **12/12 PASS (612 s)** | **-121 s (-16.5% vs W1)** |
-| `harness/bootstrap.sh` (3-stage self-hosting) | — | `stage1.o == stage2.o` | `stage1.o == stage2.o` | **`stage1.o == stage2.o`** | byte-for-byte identical |
+| Metric | Original Baseline | After Wave 1 | After Wave 2+3 | After Wave 4 | After Wave 5 | Total Delta |
+|---|---:|---:|---:|---:|---:|---:|
+| Host `-Oz` LTO self-host (`src/selfhost.rs`) total | 2,911 ms | 1,839 ms | 1,540 ms | 1,461 ms | **1,419 ms** | **-51.3% (2.05×)** |
+| — `analysis` | 1,722 ms | 902 ms | 651 ms | 651 ms | **623 ms** | **-63.8% (2.76×)** |
+| — `borrowck` | 424 ms | 193 ms | 189 ms | 190 ms | **190 ms** | **-55.2% (2.23×)** |
+| — `codegen` | 765 ms | 744 ms | 700 ms | 620 ms | **606 ms** | **-20.8% (1.26×)** |
+| 40-run mixed `codeviz` CPU samples (1 kHz Mach) | 2,700 | 1,660 | 1,333 | 1,264 | **1,237** | **-54.2% (2.18×)** |
+| 40-run mixed `codeviz` heap allocations | 12,781,958 | 7,718,285 | 4,130,395 | 3,868,895 | **2,965,932** | **-76.8% (-9.82M)** |
+| 40-run mixed `codeviz` heap bytes | 658.8 MB | 591.4 MB | 484.8 MB | 458.5 MB | **429.4 MB** | **-34.8% (-229.4 MB)** |
+| RP2350 `bench-compile.sh` (`std_iter_closures.rs`) | — | 163.22M insns | 135.47M insns | 127.28M insns | **122.67M insns** | **-24.8% (-40.55M vs W1)** |
+| RP2350 `.text` (`build.sh --rp2350-linux`, budget 768 KiB) | 691,992 B (675 KiB) | 692,188 B (675 KiB) | 697,916 B (681 KiB) | 700,932 B (684 KiB) | **701,636 B (685 KiB)** | +9.6 KiB (83 KiB headroom) |
+| RP2350 `memcheck` (`std_btree`, budget 2,560 KiB) | 2,408 KiB | 2,408 KiB | 2,436 KiB | 2,360 KiB | **2,372 KiB** | **-36 KiB (188 KiB headroom)** |
+| `harness/gate.sh full` (all 12 suites) | — | 12/12 PASS (733 s) | 12/12 PASS (623 s) | 12/12 PASS (612 s) | **12/12 PASS (619 s)** | **-114 s (-15.6% vs W1)** |
+| `harness/bootstrap.sh` (3-stage self-hosting) | — | `stage1.o == stage2.o` | `stage1.o == stage2.o` | `stage1.o == stage2.o` | **`stage1.o == stage2.o`** | byte-for-byte identical |
 
 ### Wave 2 & Wave 3 Follow-Up Optimizations (Commits `a59b8a57`..`2e25fce1`)
 - [x] **W2.1 `sized_self` short-circuit + zero-alloc `unsized_tail` + `subst` fast paths** (`a59b8a57`): eliminated `Sema::sized_self` (11.6% CPU) and ~4.5M `TyId::to_vec`/`subst_all` allocs.
@@ -159,11 +159,17 @@ Every change in this plan must respect:
 - [x] **W4.3 `isel::Scratch` reuse + fused `Facts::build_with_counts` + drop redundant `konst`** (`e8d65e0c`): deleted redundant `konst: Vec<Option<Const>>`, replaced `fdest: Vec<Option<Place>>` with `Vec<u32>` block indices (zero `Place` clones), fused `use_counts`/`preds`/`Facts` into one IR pass, and reused all 23 `isel` scratch vectors via a 24 KiB-capped `isel::Scratch` (cutting `std_btree` peak RAM by `-76 KiB` and `-Oz` self-host `codegen` by `-80 ms`).
 - [x] **W4.4 `borrowck` per-body CSR/call/`BitSet` clone elimination** (`048018ba`): lazily reused a scratch `BitSet` in `moves::Checker::operands_in_order`, switched `Cfg::new`, `Graph::new`, and `loans::check` to in-place CSR construction, eliminated `fd.params.clone()` and `dest.clone()` in `regions::call` via `subst_sig`, and shared liveness scratch buffers across both loops in `regions::solve`.
 
-### Remaining Top Hotspots (Potential Wave 5 Candidates)
-- `<TyId as [_]::to_vec>::to_vec`: **1.14M allocs** (`5.84 MB`, `2.0%` self CPU) — cloning `&[TyId]` slices in sema/ty.
-- `ir::build::B::{finish, seal, new_block}`: **85.3 MB** (`139k` allocs) — pooling `ir::build::B` scratch buffers across bodies.
-- `Rmeta::read_in_into`: **17.45 MB** (`78.7k` allocs) — remaining callers passing fresh `Vec::new()`.
-- `lir::allocate_into`: **13.0% self / 22.1% incl CPU** (8.47M insns on `std_iter_closures.rs`).
+### Wave 5 Follow-Up Optimizations (Commits `6e6d3f13`..`49fc9b1c`)
+- [x] **W5.1 Eliminate hot `TyId`/`TyKind` clones + stack-allocate `needs_drop` frames** (`6e6d3f13`): checked readiness before cloning `instance_of` in `Sema::instantiate_ready` (fixing O(N²) `Vec<TyId>` clones), removed 14 pointless `&xs.clone()` calls in `traits::{match_ty, ov}`, avoided unconditional `tcx.kind(ty).clone()` across `dyn_bounds`/`fn_sig`/`*_builtin`/`callee`/`place_ty`/`Cx::field_ty`/`Infer::resolve`, mutated `Tcx::subst` multi-arg slices in place, and replaced `Vec<(Vec<TyId>, usize)>` in `Tcx::needs_drop_in` with a fixed `[(&[TyId], usize); 65]` stack array — cutting `TyId::to_vec` allocs from `1.14M → 485k` (-57.6%) and `-Oz` self-host `analysis` by `-28 ms`.
+- [x] **W5.2 Reuse `Rmeta::read_in_into` scratch buffers across `stdlib` and `stdmeta`** (`ca51a441`): added `Win::into_buf`, `Rmeta::fn_record_into`, and `SemaRecords::read_into`; reused 4 KiB-capped buffers in `group`, `StdStrs::find` (plus zero-alloc `eq_at`), `StdData::load`, `StdFns::{load, by_hash}`, and `StdInfos` — eliminating `Rmeta::read_in_into` (`17.45 MB / 78.7k allocs`) from the top memory hotspots and cutting `std_iter_closures.rs` `rmeta-tables` instructions by `-12.4%` (`20.44M → 17.90M`).
+- [x] **W5.3 Speed up `lir::allocate_into` hot loops** (`6bbbd3a7`): monomorphized `I::targets`/`targets_mut`, skipped `s.dep` when no backward branch exists, skipped sparse global liveness for single-block acyclic functions (`nb == 1 && succ.is_empty()`), fast-pathed 1-segment heap pops, and added a monotonic `[usize; 16]` cursor `pcur` for O(1) physical-register interference checks.
+- [x] **W5.4 Pool `ir::build::B` scratch vectors + skip small-block `shrink_to_fit` reallocs** (`49fc9b1c`): reused `var_local`/`scope_locals`/`scope_marks`/`seen`/`stack`/`map`/`keep` (4 KiB trim cap each) in `ir::build::Scratch` and avoided `shrink_to_fit()` reallocs when `stmts.capacity() <= stmts.len() + 2`, cutting `B::finish` from `38.1 MB / 78k allocs` to `25.2 MB / 19.3k allocs`.
+
+### Remaining Top Hotspots (Potential Wave 6 Candidates)
+- `lir::allocate_into`: **13.4% self / 20.6% incl CPU** (`8.45M` insns on `std_iter_closures.rs`).
+- `<TyId as [_]::to_vec>::to_vec`: **484.6k allocs** (`2.92 MB`) — remaining `TyId` slice clones in `sema` / `typeck`.
+- `borrowck::loans::check` + `check_and_elaborate_cached`: **238k allocs / 17.1 MB / 11.5% incl CPU** — pooling `borrowck` `BitSet`/`BitMatrix`/`Cfg` buffers across bodies.
+- `ir::build::B::{seal, new_block}` + `RawVec<Stmt>::grow_one`: **69.1 MB** (`69k` allocs).
 
 ### Per-Hotspot & Dependency Edge Verification (`codeviz`)
 - `Sema::unique_symbol`: CPU incl `295 → 11` (-96.3%), self mem `67.2 MB (2.01M allocs) → 0.0 MB (0 allocs)`
