@@ -35,13 +35,15 @@ impl Sema {
         }
         let fd = self.tcx.func(f);
         let (name, span, file, kind, diverges) = (fd.name, fd.span, fd.file, fd.kind, fd.diverges);
-        let (params, ret) = (fd.params.clone(), fd.ret);
+        let (mut params, ret) = (fd.params.clone(), fd.ret);
         // the generic's lifetimes: borrowck substitutes them itself, from
         // `instance_of`
         let regions = fd.regions.clone();
         let base = cat(&[&fd.symbol, ".inst"]);
         let symbol = self.unique_symbol(&base);
-        let params: Vec<TyId> = params.iter().map(|&p| self.tcx.subst(p, &args)).collect();
+        for p in &mut params {
+            *p = self.tcx.subst(*p, &args);
+        }
         let ret = self.tcx.subst(ret, &args);
         self.tcx.fns.push(FnDef {
             name,

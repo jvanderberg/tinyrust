@@ -26,31 +26,48 @@ pub const STATIC: u32 = 0;
 pub const NONE: u32 = u32::MAX;
 
 pub fn nregions(tcx: &Tcx, t: TyId) -> u32 {
-    nregions_in(tcx, t, &[])
+    match tcx.kind(t) {
+        TyKind::Ref(_, x) => 1 + nregions(tcx, *x),
+        TyKind::RawPtr(_, x) | TyKind::Array(x, _) | TyKind::Slice(x) => nregions(tcx, *x),
+        TyKind::Tuple(ts) => ts.iter().map(|&x| nregions(tcx, x)).sum(),
+        TyKind::Adt(a, ts) => lifetimes(tcx, *a) + ts.iter().map(|&x| nregions(tcx, x)).sum::<u32>(),
+        // 3.4.8: the object lifetime only (its arguments give none)
+        TyKind::Dyn(..) => 1,
+        TyKind::Closure(c, ts) => {
+            let Some(d) = tcx.closures.get(c.0 as usize) else { return 0 };
+            let mut frames: [&[TyId]; 16] = [&[]; 16];
+            frames[0] = ts.as_slice();
+            d.upvars.iter().map(|u| nregions_in(tcx, u.ty, &mut frames, 1)).sum()
+        }
+        _ => 0,
+    }
 }
 
-/// `nregions` of `t` where `Param(n)` stands for `frames.last()[n]`, a
+/// `nregions` of `t` where `Param(n)` stands for `frames[nframes - 1][n]`, a
 /// type of the frames before it (a closure's upvar types are in its
 /// parent's generics, given by the closure type's arguments): exact
 /// without interning the substituted types. A closure's slots are its
 /// upvar types', in order, as a tuple's.
-fn nregions_in(tcx: &Tcx, t: TyId, frames: &[&[TyId]]) -> u32 {
+fn nregions_in<'a>(tcx: &'a Tcx, t: TyId, frames: &mut [&'a [TyId]; 16], nframes: usize) -> u32 {
     match tcx.kind(t) {
-        TyKind::Ref(_, x) => 1 + nregions_in(tcx, *x, frames),
-        TyKind::RawPtr(_, x) | TyKind::Array(x, _) | TyKind::Slice(x) => nregions_in(tcx, *x, frames),
-        TyKind::Tuple(ts) => ts.iter().map(|&x| nregions_in(tcx, x, frames)).sum(),
-        TyKind::Adt(a, ts) => lifetimes(tcx, *a) + ts.iter().map(|&x| nregions_in(tcx, x, frames)).sum::<u32>(),
-        // 3.4.8: the object lifetime only (its arguments give none)
+        TyKind::Ref(_, x) => 1 + nregions_in(tcx, *x, frames, nframes),
+        TyKind::RawPtr(_, x) | TyKind::Array(x, _) | TyKind::Slice(x) => nregions_in(tcx, *x, frames, nframes),
+        TyKind::Tuple(ts) => ts.iter().map(|&x| nregions_in(tcx, x, frames, nframes)).sum(),
+        TyKind::Adt(a, ts) => lifetimes(tcx, *a) + ts.iter().map(|&x| nregions_in(tcx, x, frames, nframes)).sum::<u32>(),
         TyKind::Dyn(..) => 1,
-        TyKind::Param(n) => match frames.split_last() {
-            Some((top, rest)) => top.get(*n as usize).map_or(0, |&x| nregions_in(tcx, x, rest)),
-            None => 0,
-        },
+        TyKind::Param(n) => {
+            if nframes == 0 {
+                return 0;
+            }
+            frames[nframes - 1].get(*n as usize).map_or(0, |&x| nregions_in(tcx, x, frames, nframes - 1))
+        }
         TyKind::Closure(c, ts) => {
             let Some(d) = tcx.closures.get(c.0 as usize) else { return 0 };
-            let mut fs: Vec<&[TyId]> = frames.to_vec();
-            fs.push(ts);
-            d.upvars.iter().map(|u| nregions_in(tcx, u.ty, &fs)).sum()
+            if nframes >= frames.len() {
+                return 0;
+            }
+            frames[nframes] = ts.as_slice();
+            d.upvars.iter().map(|u| nregions_in(tcx, u.ty, frames, nframes + 1)).sum()
         }
         _ => 0,
     }

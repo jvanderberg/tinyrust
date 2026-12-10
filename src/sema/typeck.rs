@@ -4550,23 +4550,27 @@ impl<'a> Ck<'a> {
     }
 
     fn select_pending(&mut self) {
+        if self.obligs.is_empty() {
+            return;
+        }
         let mut list: Vec<(TyId, u32, Vec<TyId>)> = self.obligs.iter().map(|o| (o.1, o.2, o.3.clone())).collect();
         let mut tried = alloc::vec![false; list.len()];
         loop {
             let mut progress = false;
             let mut k = 0;
             while k < list.len() {
-                let (t, tr, args) = list[k].clone();
                 if tried[k] {
                     k += 1;
                     continue;
                 }
+                let (t, tr) = (list[k].0, list[k].1);
                 let st = self.sh(t);
                 if is_var(st) {
                     // `{integer}: Tr` with Tr's one impl that may apply for
                     // an integer type (rustc's: `let y = 7; y.twice()`, impl
                     // for i64 only, makes y an i64); then as any other
                     if self.inf.var_kind(st).is_some_and(|v| matches!(v, VarKind::Int | VarKind::Float)) {
+                        let args = list[k].2.clone();
                         let hits = self.impls_for(tr, st, &args);
                         if let [i] = self.unifying(hits, t, &args)[..] {
                             let iv = self.impl_at(i, t, &args).0;
@@ -4584,6 +4588,7 @@ impl<'a> Ck<'a> {
                     continue;
                 }
                 tried[k] = true;
+                let args = core::mem::take(&mut list[k].2);
                 k += 1;
                 // an array's IntoIterator is its equivalent's (G3a): `[{integer}; 3]`
                 // as `Vec<{integer}>`

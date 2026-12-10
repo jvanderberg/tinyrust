@@ -113,8 +113,15 @@ impl<'a> Rd<'a> {
         }
     }
 
-    #[inline(never)]
+    #[inline]
     pub fn i(&mut self) -> R<i64> {
+        let p = self.pos;
+        if let Some(&x) = self.b.get(p) {
+            if x < 0x80 {
+                self.pos = p + 1;
+                return Ok((x >> 1) as i64 ^ -((x & 1) as i64));
+            }
+        }
         let v = self.u()?;
         Ok((v >> 1) as i64 ^ -((v & 1) as i64))
     }

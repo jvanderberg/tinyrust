@@ -1426,14 +1426,16 @@ impl Sema {
     /// `#[track_caller]` fn's location).
     /// The source signature of `f` (its params and result) under `args`.
     pub fn sig_of(&mut self, f: FnId, args: &[TyId]) -> (Vec<TyId>, TyId) {
-        let (ps, mut r) = (self.src_params(f).to_vec(), self.tcx.func(f).ret);
+        let (mut ps, mut r) = (self.src_params(f).to_vec(), self.tcx.func(f).ret);
         if let TyKind::Param(k @ traits::OPAQUE..traits::ALIAS) = *self.tcx.kind(r) {
             r = self.reveal(f, (k - traits::OPAQUE) as usize);
         }
         if args.is_empty() {
             return (ps, r);
         }
-        let ps = ps.iter().map(|&p| self.tcx.subst(p, args)).collect();
+        for p in &mut ps {
+            *p = self.tcx.subst(*p, args);
+        }
         (ps, self.tcx.subst(r, args))
     }
 

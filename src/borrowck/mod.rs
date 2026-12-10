@@ -277,6 +277,9 @@ impl<'a> Cx<'a> {
 /// Sort (u32, u32) pairs in order, through the shared u64 heapsort (one
 /// sort instantiation in the board binary instead of a pdqsort per type).
 pub fn sort_pairs(v: &mut Vec<(u32, u32)>) {
+    if v.len() <= 1 {
+        return;
+    }
     let mut k: Vec<u64> = v.iter().map(|&(a, b)| (a as u64) << 32 | b as u64).collect();
     crate::util::sort_u64(&mut k);
     v.clear();
