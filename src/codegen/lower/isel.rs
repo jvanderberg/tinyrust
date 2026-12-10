@@ -422,8 +422,9 @@ fn is_agg(cx: &Cx, t: TyId) -> bool {
     matches!(cx.tcx.kind(t), TyKind::Adt(..) | TyKind::Tuple(_) | TyKind::Array(..) | TyKind::Closure(..))
 }
 
-/// Select instructions for one body.
-pub fn select(cx: &mut Cx, body: &Body) -> R<Func> {
+/// Select instructions for one body, reusing `f`'s allocations.
+pub fn select_into(cx: &mut Cx, body: &Body, mut f: Func) -> R<Func> {
+    f.reset(body.file);
     // the forwarding rewrites and the hoisted constants, as overlays on
     // the body (it is not copied): the use counts are what they would
     // be after both
@@ -463,7 +464,7 @@ pub fn select(cx: &mut Cx, body: &Body) -> R<Func> {
     let mut s = Sel {
         cx,
         body,
-        f: Func::new(body.file),
+        f,
         homes: Vec::with_capacity(nhomes),
         labs: Vec::new(),
         after: Vec::new(),

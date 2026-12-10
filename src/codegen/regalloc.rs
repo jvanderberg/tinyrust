@@ -7,8 +7,6 @@
 //! LIR, [`crate::codegen::lower`]'s default, allocates its own virtual
 //! registers.)
 
-use alloc::vec;
-use alloc::vec::Vec;
 
 use crate::ir::*;
 
@@ -103,16 +101,35 @@ pub fn term_events(t: &Terminator, f: &mut dyn FnMut(Local, Ev)) {
     }
 }
 
-pub fn successors(t: &Terminator) -> Vec<Bb> {
+/// Visit every successor basic block of terminator `t` without allocating.
+#[inline]
+pub fn for_each_succ(t: &Terminator, mut f: impl FnMut(Bb)) {
     match &t.kind {
-        TermKind::Goto(b) | TermKind::Drop { target: b, .. } | TermKind::Assert { target: b, .. } => vec![*b],
-        TermKind::FalseEdge { real, .. } => vec![*real],
+        TermKind::Goto(b) | TermKind::Drop { target: b, .. } | TermKind::Assert { target: b, .. } => f(*b),
+        TermKind::FalseEdge { real, .. } => f(*real),
         TermKind::SwitchInt { targets, otherwise, .. } => {
-            let mut v: Vec<Bb> = targets.iter().map(|&(_, b)| b).collect();
-            v.push(*otherwise);
-            v
+            for &(_, b) in targets {
+                f(b);
+            }
+            f(*otherwise);
         }
-        TermKind::Call { target, .. } => target.iter().copied().collect(),
-        TermKind::Return | TermKind::Unreachable => Vec::new(),
+        TermKind::Call { target, .. } => {
+            if let Some(b) = *target {
+                f(b);
+            }
+        }
+        TermKind::Return | TermKind::Unreachable => {}
+    }
+}
+
+/// Whether `target` is a successor basic block of terminator `t`.
+#[inline]
+pub fn has_succ(t: &Terminator, target: Bb) -> bool {
+    match &t.kind {
+        TermKind::Goto(b) | TermKind::Drop { target: b, .. } | TermKind::Assert { target: b, .. } => *b == target,
+        TermKind::FalseEdge { real, .. } => *real == target,
+        TermKind::SwitchInt { targets, otherwise, .. } => *otherwise == target || targets.iter().any(|&(_, b)| b == target),
+        TermKind::Call { target: b, .. } => *b == Some(target),
+        TermKind::Return | TermKind::Unreachable => false,
     }
 }

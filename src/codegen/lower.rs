@@ -65,7 +65,7 @@ use alloc::vec::Vec;
 
 use crate::codegen::elf::{Bind, Obj, Sec};
 use crate::codegen::layout::{Class, Layouts, NicheEnc};
-use crate::codegen::regalloc::{stmt_events, successors, term_events, Ev};
+use crate::codegen::regalloc::{for_each_succ, stmt_events, term_events, Ev};
 #[cfg(all(feature = "v0", not(feature = "small")))]
 use crate::codegen::thumb::asm::{Asm, Label};
 #[cfg(all(feature = "v0", not(feature = "small")))]
@@ -2734,11 +2734,11 @@ fn forward_plan(body: &Body, uses: &[u32]) -> Vec<Option<Fwd>> {
     let nb = body.blocks.len();
     let mut preds = alloc::vec![0u32; nb];
     for b in &body.blocks {
-        for s in successors(&b.term) {
+        for_each_succ(&b.term, |s| {
             if let Some(p) = preds.get_mut(s.0 as usize) {
                 *p += 1;
             }
-        }
+        });
     }
     let mut plan = alloc::vec![None; nb];
     for i in 0..nb {
@@ -3004,7 +3004,8 @@ fn lower_body(_: &mut Cx, _: &Body) -> R<crate::codegen::thumb::asm::Code> {
 }
 
 fn lower_body_lir(cx: &mut Cx, body: &Body) -> R<Option<crate::codegen::thumb::asm::Code>> {
-    let mut f = match isel::select(cx, body) {
+    let f = core::mem::take(&mut cx.scratch.func);
+    let mut f = match isel::select_into(cx, body, f) {
         Ok(f) => f,
         Err(e) if isel::unsupported(&e) => return Ok(None),
         Err(e) => return Err(e),
@@ -3013,16 +3014,25 @@ fn lower_body_lir(cx: &mut Cx, body: &Body) -> R<Option<crate::codegen::thumb::a
     loop {
         let alloc_res = lir::allocate_into(&mut f, reserve, &mut cx.scratch);
         if let Err(e) = alloc_res {
+            f.trim();
+            cx.scratch.func = f;
             cx.scratch.trim();
             return Err(e);
         }
         let regs = core::mem::take(&mut cx.scratch.reg);
         let res = lir::emit(cx, &f, &regs, reserve);
         cx.scratch.reg = regs;
-        cx.scratch.trim();
         match res {
-            Err(e) if !reserve && e.ends_with(lir::NO_R12) => reserve = true,
-            r => return r.map(Some),
+            Err(e) if !reserve && e.ends_with(lir::NO_R12) => {
+                cx.scratch.trim();
+                reserve = true;
+            }
+            r => {
+                f.trim();
+                cx.scratch.func = f;
+                cx.scratch.trim();
+                return r.map(Some);
+            }
         }
     }
 }

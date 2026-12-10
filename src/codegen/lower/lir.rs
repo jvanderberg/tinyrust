@@ -458,9 +458,35 @@ pub struct Func {
     pub tiny: Vec<bool>,
 }
 
+impl Default for Func {
+    fn default() -> Self {
+        Func::new(FileId(0))
+    }
+}
+
 impl Func {
     pub fn new(file: FileId) -> Func {
         Func { code: Vec::new(), nv: NPHYS, nlab: 0, slots: Vec::new(), out: 0, file, tiny: Vec::new() }
+    }
+    pub fn reset(&mut self, file: FileId) {
+        self.code.clear();
+        self.nv = NPHYS;
+        self.nlab = 0;
+        self.slots.clear();
+        self.out = 0;
+        self.file = file;
+        self.tiny.clear();
+    }
+    pub fn trim(&mut self) {
+        if self.code.capacity() > 512 {
+            self.code = Vec::new();
+        }
+        if self.slots.capacity() > 64 {
+            self.slots = Vec::new();
+        }
+        if self.tiny.capacity() > 512 {
+            self.tiny = Vec::new();
+        }
     }
     pub fn v(&mut self) -> V {
         self.nv += 1;
@@ -559,6 +585,8 @@ pub struct Scratch {
     /// allocated physical register per virtual register (reused across rounds/fns)
     pub reg: Vec<Option<Reg>>,
     slot_of: Vec<Option<u32>>,
+    /// reusable Func buffers across lowered bodies (capped in `Func::trim`)
+    pub func: Func,
 }
 
 /// Bytes a Vec holds.

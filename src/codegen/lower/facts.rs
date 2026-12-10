@@ -24,7 +24,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::codegen::regalloc::{stmt_events, successors, term_events, Ev};
+use crate::codegen::regalloc::{for_each_succ, has_succ, stmt_events, term_events, Ev};
 use crate::ir::*;
 
 const NONE: u32 = u32::MAX;
@@ -104,10 +104,10 @@ impl<'a> Facts<'a> {
             }
             // a call's result: (block, CALL)
             term_events(&b.term, &mut |l, e| note(&mut def, l, e, (bi as u32, CALL)));
-            for t in successors(&b.term) {
+            for_each_succ(&b.term, |t| {
                 let p = &mut pred[t.0 as usize];
                 *p = if *p == NONE { bi as u32 } else { MANY };
-            }
+            });
         }
         // the entry is entered from outside as well: NONE stays NONE
         if let Some(p) = pred.first_mut().filter(|p| **p != NONE) {
@@ -256,7 +256,7 @@ impl<'a> Facts<'a> {
         let Some((d, t)) = sw else { return MANY };
         let mut only = MANY;
         for (i, pb) in self.body.blocks.iter().enumerate() {
-            if !successors(&pb.term).contains(&Bb(b as u32)) {
+            if !has_succ(&pb.term, Bb(b as u32)) {
                 continue;
             }
             let other = matches!(pb.term.kind, TermKind::Goto(_))
