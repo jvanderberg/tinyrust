@@ -450,7 +450,7 @@ impl Sema {
         }
         // std's own instances (in libstd.a): a user crate calls them
         e.n(self.instances.len());
-        for (g, args, f) in &self.instances {
+        for (g, args, f) in self.instances.iter() {
             e.u(g.0 as u64);
             e.tys(args);
             e.u(f.0 as u64);
@@ -921,11 +921,7 @@ impl Sema {
         let n = d.n();
         for _ in 0..n {
             let (g, args, f) = (FnId(d.u()), d.tys(), FnId(d.u()));
-            // sorted by (generic, args), as `instance` searches it (the
-            // args' type ids are the crate's now, so in another order)
-            if let Err(k) = self.instances.binary_search_by(|x| (x.0, &x.1).cmp(&(g, &args))) {
-                self.instances.insert(k, (g, args, f));
-            }
+            self.instances.insert(g, args, f);
         }
         // G14: the consts, at the writer's ids (the crate has none yet)
         let n = d.n();

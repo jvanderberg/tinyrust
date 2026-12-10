@@ -724,6 +724,74 @@ impl core::ops::IndexMut<usize> for Impls {
     }
 }
 
+/// O(1) hash-indexed table of generic function instances `(generic, args) -> inst`.
+/// Uses an append-only entry Vec + intrusive power-of-2 bucket chains so lookups
+/// and inserts avoid both O(N^2) `Vec::insert` shifts and `BTreeMap` code bloat.
+#[derive(Default)]
+pub struct InstanceMap {
+    entries: Vec<(FnId, Vec<TyId>, FnId)>,
+    buckets: Vec<u32>,
+    next: Vec<u32>,
+}
+
+impl InstanceMap {
+    #[inline]
+    fn hash(f: FnId, args: &[TyId]) -> u32 {
+        let mut h = 0x811c_9dc5u32 ^ f.0;
+        h = h.wrapping_mul(0x0100_0193);
+        for &a in args {
+            h ^= a.0;
+            h = h.wrapping_mul(0x0100_0193);
+        }
+        h ^ (h >> 16)
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn iter(&self) -> core::slice::Iter<'_, (FnId, Vec<TyId>, FnId)> {
+        self.entries.iter()
+    }
+
+    pub fn get(&self, f: FnId, args: &[TyId]) -> Option<FnId> {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let m = self.buckets.len() - 1;
+        let mut cur = self.buckets[(Self::hash(f, args) as usize) & m];
+        while cur != u32::MAX {
+            let e = &self.entries[cur as usize];
+            if e.0 == f && e.1.as_slice() == args {
+                return Some(e.2);
+            }
+            cur = self.next[cur as usize];
+        }
+        None
+    }
+
+    pub fn insert(&mut self, f: FnId, args: Vec<TyId>, inst: FnId) {
+        if self.get(f, &args).is_some() {
+            return;
+        }
+        if (self.entries.len() + 1) * 4 > self.buckets.len() * 3 {
+            let new_len = (self.buckets.len() * 2).max(32);
+            self.buckets = alloc::vec![u32::MAX; new_len];
+            let m = new_len - 1;
+            for (idx, e) in self.entries.iter().enumerate() {
+                let b = (Self::hash(e.0, &e.1) as usize) & m;
+                self.next[idx] = self.buckets[b];
+                self.buckets[b] = idx as u32;
+            }
+        }
+        let idx = self.entries.len() as u32;
+        let b = (Self::hash(f, &args) as usize) & (self.buckets.len() - 1);
+        self.next.push(self.buckets[b]);
+        self.buckets[b] = idx;
+        self.entries.push((f, args, inst));
+    }
+}
+
 pub struct FnInfo {
     pub src: FnSrc,
     /// The body's span in `file` (User only).
@@ -977,8 +1045,7 @@ pub struct Sema {
     pub synth: Vec<FnId>,
     pub synth_done: usize,
     /// Instances made, by (generic fn, type arguments).
-    /// (sorted by (generic, arguments): binary search, no BTreeMap)
-    pub instances: Vec<(FnId, Vec<TyId>, FnId)>,
+    pub instances: InstanceMap,
     /// The IR of each generic fn, borrow-checked, kept (encoded) to
     /// instantiate.
     pub generic_store: crate::meta::BodyStore,

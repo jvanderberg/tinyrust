@@ -30,8 +30,8 @@ impl Sema {
     /// The instance of generic fn `f` at concrete `args` (made and queued
     /// the first time it is asked for).
     pub fn instance(&mut self, f: FnId, args: Vec<TyId>) -> FnId {
-        if let Ok(k) = self.instances.binary_search_by(|x| (x.0, &x.1).cmp(&(f, &args))) {
-            return self.instances[k].2;
+        if let Some(inst) = self.instances.get(f, &args) {
+            return inst;
         }
         let fd = self.tcx.func(f);
         let (name, span, file, kind, diverges) = (fd.name, fd.span, fd.file, fd.kind, fd.diverges);
@@ -71,8 +71,7 @@ impl Sema {
         };
         self.fninfo.push(info);
         let i = FnId(self.tcx.fns.len() as u32 - 1);
-        let at = self.instances.binary_search_by(|x| (x.0, &x.1).cmp(&(f, &args))).unwrap_or_else(|k| k);
-        self.instances.insert(at, (f, args, i));
+        self.instances.insert(f, args, i);
         let depth = self.inst_depth + 1;
         if depth > MAX_DEPTH {
             if !self.inst_overflow {
