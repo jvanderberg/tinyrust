@@ -166,6 +166,10 @@ impl<'f> Win<'f> {
         Win { buf, pos: 0, base: 0, end, src: None }
     }
 
+    pub fn into_buf(self) -> Vec<u8> {
+        self.buf
+    }
+
     pub fn over(src: &'f dyn Fill, end: u32) -> Win<'f> {
         Win { buf: Vec::new(), pos: 0, base: 0, end, src: Some(src) }
     }

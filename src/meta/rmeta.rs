@@ -846,16 +846,27 @@ impl<P: Pread> Rmeta<P> {
     }
 
     /// The record of the writer's fn `i` (decode with [`decode_fn`]).
+    #[cfg_attr(feature = "small", allow(dead_code))]
     pub fn fn_record(&mut self, i: u32) -> R<Vec<u8>> {
-        self.record(self.fn_ix, i, self.nfns, Sec::Fns)
+        let mut buf = Vec::new();
+        self.fn_record_into(i, &mut buf)?;
+        Ok(buf)
+    }
+
+    /// Like [`fn_record`], reading into `buf` to reuse its allocation.
+    pub fn fn_record_into(&mut self, i: u32, buf: &mut Vec<u8>) -> R<()> {
+        self.record_into(self.fn_ix, i, self.nfns, Sec::Fns, buf)
     }
 
     /// The record of the writer's ADT `i` (decode with [`decode_adt`]).
+    #[cfg_attr(feature = "small", allow(dead_code))]
     pub fn adt_record(&mut self, i: u32) -> R<Vec<u8>> {
-        self.record(self.adt_ix, i, self.nadts, Sec::Adts)
+        let mut buf = Vec::new();
+        self.record_into(self.adt_ix, i, self.nadts, Sec::Adts, &mut buf)?;
+        Ok(buf)
     }
 
-    fn record(&mut self, ix: u64, i: u32, n: u32, s: Sec) -> R<Vec<u8>> {
+    fn record_into(&mut self, ix: u64, i: u32, n: u32, s: Sec, buf: &mut Vec<u8>) -> R<()> {
         if i >= n {
             return Err(bad(Error::OutOfRange));
         }
@@ -865,7 +876,7 @@ impl<P: Pread> Rmeta<P> {
         if a > b || a < so || b > so + sl {
             return Err(bad(Error::NotRmeta));
         }
-        self.read(a as u64, b - a)
+        self.read_in_into(s, a - so, b - a, buf)
     }
 
     /// The blob of the writer's fn `f`, if it has one (two words of the

@@ -27,18 +27,33 @@ pub struct StdInfos {
     recs: crate::meta::stdlib::SemaRecords,
     m: alloc::rc::Rc<Remap>,
     failed: core::cell::Cell<bool>,
+    buf: core::cell::RefCell<Vec<u8>>,
 }
 
 impl StdInfos {
     pub fn new(recs: crate::meta::stdlib::SemaRecords, m: alloc::rc::Rc<Remap>) -> StdInfos {
-        StdInfos { recs, m, failed: core::cell::Cell::new(false) }
+        StdInfos { recs, m, failed: core::cell::Cell::new(false), buf: core::cell::RefCell::new(Vec::new()) }
+    }
+
+    fn read_buf(&self, off: u32, len: u32) -> Vec<u8> {
+        let mut rec = core::mem::take(&mut *self.buf.borrow_mut());
+        if self.recs.read_into(off, len, &mut rec).is_err() {
+            rec.clear();
+        }
+        rec
+    }
+
+    fn put_buf(&self, rec: Vec<u8>) {
+        if rec.capacity() <= 4096 {
+            *self.buf.borrow_mut() = rec;
+        }
     }
 }
 
 impl LazyScopes for StdInfos {
     fn load(&self, off: u32, len: u32, k: u32) -> Names {
         // the group's scopes: each a head, then its names with the length first
-        let rec = self.recs.read(off, len).unwrap_or_default();
+        let rec = self.read_buf(off, len);
         let n = rec.len() as u32;
         let mut d = De { rd: Win::of(rec), m: &self.m, err: None };
         for _ in 0..k {
@@ -54,6 +69,7 @@ impl LazyScopes for StdInfos {
         if d.err.is_some() || n != len || at.checked_add(l) != Some(d.rd.at()) || d.rd.at() > n {
             self.failed.set(true);
         }
+        self.put_buf(d.rd.into_buf());
         names
     }
     fn failed(&self) -> bool {
@@ -64,7 +80,7 @@ impl LazyScopes for StdInfos {
 impl LazyImpls for StdInfos {
     fn load(&self, off: u32, len: u32, k: u32) -> ImplInfo {
         // the group's impls: each a head, then its rest with the length first
-        let rec = self.recs.read(off, len).unwrap_or_default();
+        let rec = self.read_buf(off, len);
         let n = rec.len() as u32;
         let mut d = De { rd: Win::of(rec), m: &self.m, err: None };
         for _ in 0..k {
@@ -82,6 +98,7 @@ impl LazyImpls for StdInfos {
         if d.err.is_some() || n != len || at.checked_add(l) != Some(d.rd.at()) || d.rd.at() > n {
             self.failed.set(true);
         }
+        self.put_buf(d.rd.into_buf());
         ImplInfo { tr, trait_args, self_ty, generics, copy_params, unsized_ok, bounds, methods, file, sp: Sp::default() }
     }
     fn failed(&self) -> bool {
@@ -92,7 +109,7 @@ impl LazyImpls for StdInfos {
 impl LazyInfos for StdInfos {
     fn load(&self, off: u32, len: u32, k: u32) -> FnInfo {
         // the group's records, each with its length first: past k of them
-        let rec = self.recs.read(off, len).unwrap_or_default();
+        let rec = self.read_buf(off, len);
         let n = rec.len() as u32;
         let mut d = De { rd: Win::of(rec), m: &self.m, err: None };
         for _ in 0..k {
@@ -106,6 +123,7 @@ impl LazyInfos for StdInfos {
             // the placeholder: sema reports the failure (`Infos::load_failed`)
             self.failed.set(true);
         }
+        self.put_buf(d.rd.into_buf());
         f
     }
     fn failed(&self) -> bool {
