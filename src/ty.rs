@@ -25,6 +25,14 @@ use crate::syntax::intern::Sym;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TyId(pub u32);
+
+/// High bit set on inference variables during semantic analysis.
+pub const VAR_BIT: u32 = 1 << 31;
+
+#[inline]
+pub fn is_var(t: TyId) -> bool {
+    t.0 & VAR_BIT != 0
+}
 /// A struct or enum: an index into `Tcx::adts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct AdtId(pub u32);
@@ -843,14 +851,25 @@ impl Tcx {
         if args.is_empty() {
             return t;
         }
-        let k = self.kind(t).clone();
-        let k = match k {
+        // Fast path: primitives, Param, single-child types, and empty-arg
+        // nominal types avoid cloning `TyKind` and skip `intern` when unchanged.
+        match *self.kind(t) {
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Str | TyKind::Never => return t,
             TyKind::Param(n) => return args[n as usize],
-            TyKind::Tuple(ts) => TyKind::Tuple(self.subst_all(&ts, args)),
-            TyKind::Ref(m, x) => TyKind::Ref(m, self.subst(x, args)),
-            TyKind::RawPtr(m, x) => TyKind::RawPtr(m, self.subst(x, args)),
+            TyKind::Ref(m, x) => {
+                let x2 = self.subst(x, args);
+                return if x2 == x { t } else { self.intern(TyKind::Ref(m, x2)) };
+            }
+            TyKind::RawPtr(m, x) => {
+                let x2 = self.subst(x, args);
+                return if x2 == x { t } else { self.intern(TyKind::RawPtr(m, x2)) };
+            }
+            TyKind::Slice(x) => {
+                let x2 = self.subst(x, args);
+                return if x2 == x { t } else { self.intern(TyKind::Slice(x2)) };
+            }
             TyKind::Array(x, n) => {
-                let n = match (n.checked_sub(LENP).and_then(|i| args.get(i as usize)).filter(|c| (c.0 as usize) < self.tys.len()).map(|&c| self.kind(c)), n) {
+                let n2 = match (n.checked_sub(LENP).and_then(|i| args.get(i as usize)).filter(|c| (c.0 as usize) < self.tys.len()).map(|&c| self.kind(c)), n) {
                     // a const parameter's carrier, `[_; n]` (n a marker
                     // in a generic caller), or a parameter of its own; a
                     // typeck variable (its array not yet known) keeps n
@@ -861,9 +880,23 @@ impl Tcx {
                         n
                     }
                 };
-                TyKind::Array(self.subst(x, args), n)
+                let x2 = self.subst(x, args);
+                return if x2 == x && n2 == n { t } else { self.intern(TyKind::Array(x2, n2)) };
             }
-            TyKind::Slice(x) => TyKind::Slice(self.subst(x, args)),
+            TyKind::Adt(_, ref ts)
+            | TyKind::Tuple(ref ts)
+            | TyKind::Dyn(_, ref ts)
+            | TyKind::FnDef(_, ref ts)
+            | TyKind::Closure(_, ref ts)
+                if ts.is_empty() =>
+            {
+                return t;
+            }
+            _ => {}
+        }
+        let k = self.kind(t).clone();
+        let k = match k {
+            TyKind::Tuple(ts) => TyKind::Tuple(self.subst_all(&ts, args)),
             TyKind::Adt(a, ts) => TyKind::Adt(a, self.subst_all(&ts, args)),
             // (G208: a generic dyn impl's `dyn It<Item = T>`)
             TyKind::Dyn(tr, ts) => TyKind::Dyn(tr, self.subst_all(&ts, args)),
@@ -890,7 +923,7 @@ impl Tcx {
     /// `struct Path { inner: OsStr }`, and `&Path` a fat pointer). None for
     /// an inference variable.
     pub fn unsized_tail(&mut self, t: TyId) -> Option<TyId> {
-        if crate::sema::infer::is_var(t) {
+        if is_var(t) {
             return None;
         }
         match *self.kind(t) {
@@ -901,7 +934,12 @@ impl Tcx {
                     return None;
                 }
                 let TyKind::Adt(_, xs) = self.kind(t) else { return None };
-                let f = self.subst(f, &xs.clone());
+                let f = if xs.is_empty() {
+                    f
+                } else {
+                    let xs = xs.clone();
+                    self.subst(f, &xs)
+                };
                 self.unsized_tail(f)
             }
             _ => None,

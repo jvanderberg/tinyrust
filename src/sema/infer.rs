@@ -11,11 +11,7 @@ use alloc::vec::Vec;
 
 use crate::ty::{Tcx, TyId, TyKind, LENP, LENV};
 
-pub const VAR_BIT: u32 = 1 << 31;
-
-pub fn is_var(t: TyId) -> bool {
-    t.0 & VAR_BIT != 0
-}
+pub use crate::ty::{is_var, VAR_BIT};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VarKind {

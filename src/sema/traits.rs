@@ -447,9 +447,14 @@ impl Sema {
             }
         }
         // `#[derive(Hash)]`: its arguments Hash (derive's bounds)
-        if let TyKind::Adt(a, xs) = self.tcx.kind(ty).clone() {
-            if Some(tr) == self.hash_lang[0] && self.adtinfo[a.0 as usize].derive_hash && xs.iter().all(|&x| self.select_depth(x, tr, &[], env, copy, depth + 1).is_some()) {
-                return Some(Sel::Builtin);
+        if Some(tr) == self.hash_lang[0] {
+            if let TyKind::Adt(a, xs) = self.tcx.kind(ty) {
+                if self.adtinfo[a.0 as usize].derive_hash {
+                    let xs = xs.clone();
+                    if xs.iter().all(|&x| self.select_depth(x, tr, &[], env, copy, depth + 1).is_some()) {
+                        return Some(Sel::Builtin);
+                    }
+                }
             }
         }
         if Some(tr) == self.clone_trait && self.clone_builtin(ty, env, copy, depth) {
