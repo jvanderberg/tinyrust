@@ -397,7 +397,7 @@ impl Sema {
         let (Some(sp), file) = (info.body, info.file) else { return };
         let ed = self.opts.edition;
         let d0 = self.diags.len();
-        let e = crate::syntax::parse_body(&self.srcs[file.0 as usize], sp, file, ed, ast, &mut self.sy, &mut self.diags);
+        let e = crate::syntax::parse_body_cfg(&self.srcs[file.0 as usize], sp, file, ed, ast, &mut self.sy, &mut self.diags, Some(super::target_cfg()));
         // G77: its parameters' patterns, into the body's Ast
         let mut pats = Vec::new();
         for (_, i, psp) in self.param_pats.iter().filter(|x| x.0 == f).copied().collect::<Vec<_>>() {

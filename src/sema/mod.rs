@@ -1457,7 +1457,7 @@ impl Sema {
                         },
                     };
                     let f = FileId(self.srcs.len() as u32);
-                    let (pf, src) = crate::syntax::parse_items(src, f, self.opts.edition, ast, &mut self.sy, &mut self.diags);
+                    let (pf, src) = crate::syntax::parse_items_cfg(src, f, self.opts.edition, ast, &mut self.sy, &mut self.diags, Some(target_cfg()));
                     self.tcx.files.push(crate::ty::SourceFile::new(p.clone(), &src));
                     self.srcs.push(src);
                     self.mod_files.push((it, pf.items, f));
@@ -1880,7 +1880,7 @@ impl Sema {
         use crate::syntax::ast::Ast;
         let file = FileId(self.srcs.len() as u32);
         let mut hdr = Ast::new();
-        let (pf, src) = crate::syntax::parse_items(src, file, self.opts.edition, &mut hdr, &mut self.sy, &mut self.diags);
+        let (pf, src) = crate::syntax::parse_items_cfg(src, file, self.opts.edition, &mut hdr, &mut self.sy, &mut self.diags, Some(target_cfg()));
         self.tcx.files.push(crate::ty::SourceFile::new(String::from(name), &src));
         self.srcs.push(src);
         if crate::syntax::has_errors(&self.diags) {
@@ -1916,7 +1916,7 @@ impl Sema {
                 break;
             }
             let f = FileId(self.srcs.len() as u32);
-            let (spf, src) = crate::syntax::parse_items(text.to_vec(), f, self.opts.edition, &mut hdr, &mut self.sy, &mut self.diags);
+            let (spf, src) = crate::syntax::parse_items_cfg(text.to_vec(), f, self.opts.edition, &mut hdr, &mut self.sy, &mut self.diags, Some(target_cfg()));
             self.tcx.files.push(crate::ty::SourceFile::new(cat(&["std/", n, ".rs"]), &src));
             self.srcs.push(src);
             self.std_src.push((n, spf.items, f));
@@ -1948,4 +1948,16 @@ impl Sema {
         }
         self.errors == 0
     }
+}
+
+fn target_cfg_word(w: &[u8]) -> bool {
+    crate::target::current().cfg_word(w) || crate::target::extra_cfg_word(w)
+}
+
+fn target_cfg_value(n: &[u8], v: &[u8]) -> bool {
+    crate::target::current().cfg_value(n, v) || crate::target::extra_cfg_value(n, v)
+}
+
+pub(crate) fn target_cfg() -> crate::syntax::CfgEval {
+    crate::syntax::CfgEval { word: target_cfg_word, value: target_cfg_value }
 }

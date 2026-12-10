@@ -113,7 +113,7 @@ impl Sema {
         };
         let mut ast = Ast::new();
         let src = core::mem::take(&mut self.srcs[file.0 as usize]);
-        let e = crate::syntax::parse_body(&src, body, file, self.opts.edition, &mut ast, &mut self.sy, &mut self.diags);
+        let e = crate::syntax::parse_body_cfg(&src, body, file, self.opts.edition, &mut ast, &mut self.sy, &mut self.diags, Some(super::target_cfg()));
         self.srcs[file.0 as usize] = src;
         let v = self.eval_in(&ast, e, scope, self_ty, file, ty);
         if self.const_defer == 2 {

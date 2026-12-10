@@ -124,16 +124,14 @@ impl Parser {
         match self.ast[m] {
             Meta::Word(p) => match self.path_word(p) {
                 Some(b"debug_assertions") => true,
-                Some(w) => crate::target::current().cfg_word(w) || crate::target::extra_cfg_word(w),
+                Some(w) => self.cfg.is_some_and(|c| (c.word)(w)),
                 None => false,
             },
             Meta::NameValue(p, v) => {
                 let sp = self.ast[v].sp;
                 let t = self.lx.text(sp.lo, sp.hi);
                 match (self.path_word(p), t) {
-                    (Some(n), [b'"', v @ .., b'"']) => {
-                        crate::target::current().cfg_value(n, v) || crate::target::extra_cfg_value(n, v)
-                    }
+                    (Some(n), [b'"', v @ .., b'"']) => self.cfg.is_some_and(|c| (c.value)(n, v)),
                     _ => false,
                 }
             }
