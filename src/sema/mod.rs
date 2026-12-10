@@ -86,6 +86,11 @@ impl Options {
 pub trait BodySink {
     /// `sy`: the names, for printing.
     fn body(&mut self, tcx: &mut Tcx, sy: &Interner, body: Body);
+    /// Like [`body`](BodySink::body), borrowing a reusable `Body` so callers
+    /// that immediately stream/encode it avoid reallocating its buffers.
+    fn body_ref(&mut self, tcx: &mut Tcx, sy: &Interner, body: &mut Body) {
+        self.body(tcx, sy, body.clone());
+    }
     /// Called once, when analysis reports its first error (bodies with no
     /// errors of their own still come, to be checked).
     fn failed(&mut self) {}
@@ -1052,6 +1057,8 @@ pub struct Sema {
     /// std, imported from `std.rmeta` (its generic bodies on demand), if
     /// not collected from embedded source.
     pub std_lib: Option<crate::meta::StdLib>,
+    /// Reusable buffers for `instantiate_ready` (dropped with `Sema` before codegen).
+    pub body_scratch: crate::meta::BodyScratch,
     /// Instances whose bodies are still to be built, with their depth.
     pub inst_queue: Vec<(FnId, u32)>,
     /// The depth of the instance being built (0: none).
@@ -1192,6 +1199,7 @@ impl Sema {
             instances: Default::default(),
             generic_store: crate::meta::BodyStore::new(),
             std_lib: None,
+            body_scratch: Default::default(),
             inst_queue: Vec::new(),
             inst_depth: 0,
             inst_overflow: false,
@@ -2002,19 +2010,23 @@ impl Sema {
         self.tables_scratch = tables;
     }
 
-    pub fn push_body(&mut self, mut body: Body) {
+    pub fn prepare_body(&mut self, body: &mut Body) {
         if !self.lazy.is_empty() {
-            self.need_refs(&mut body);
+            self.need_refs(body);
         }
         // (G199: not a body whose selections overflowed, E0275)
         #[cfg(debug_assertions)]
         if !self.sel_overflow {
-            if let Err(m) = crate::ir::validate::validate(&self.tcx, &body) {
+            if let Err(m) = crate::ir::validate::validate(&self.tcx, body) {
                 let sym = self.tcx.func(body.func).symbol.clone();
-                let text = crate::ir::print::print_body(&self.tcx, &self.sy, &body);
+                let text = crate::ir::print::print_body(&self.tcx, &self.sy, body);
                 panic!("tinyrust: invalid IR for {}: {}\n{}", sym, m, text);
             }
         }
+    }
+
+    pub fn push_body(&mut self, mut body: Body) {
+        self.prepare_body(&mut body);
         self.bodies.push(body);
     }
 

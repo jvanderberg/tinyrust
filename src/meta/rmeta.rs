@@ -863,8 +863,14 @@ impl<P: Pread> Rmeta<P> {
     /// The blob of the writer's fn `f`, if it has one (two words of the
     /// trailer's body offsets, then the blob).
     pub fn body_blob(&mut self, f: u32) -> R<Option<Vec<u8>>> {
+        let mut buf = Vec::new();
+        if self.body_blob_into(f, &mut buf)? { Ok(Some(buf)) } else { Ok(None) }
+    }
+
+    /// Like [`body_blob`], reading directly into `buf` to reuse its capacity.
+    pub fn body_blob_into(&mut self, f: u32, buf: &mut Vec<u8>) -> R<bool> {
         if f >= self.nfns {
-            return Ok(None);
+            return Ok(false);
         }
         // both offsets in one read (one pread on the board)
         let mut w = [0u8; 8];
@@ -872,12 +878,14 @@ impl<P: Pread> Rmeta<P> {
         let a = u32::from_le_bytes([w[0], w[1], w[2], w[3]]);
         let b = u32::from_le_bytes([w[4], w[5], w[6], w[7]]);
         if a == b {
-            return Ok(None);
+            return Ok(false);
         }
         if a > b || b > self.secs[0].0 {
             return Err(bad(Error::NotRmeta));
         }
-        self.read(a as u64, b - a).map(Some)
+        buf.resize((b - a) as usize, 0);
+        self.p.pread(a as u64, buf)?;
+        Ok(true)
     }
 
     /// Read every table into `tcx` and `sy`: the strings interned, the

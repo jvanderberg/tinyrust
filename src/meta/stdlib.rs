@@ -20,7 +20,7 @@ use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 
 use super::rmeta::{data_at, decode_fn, group_prefix, FnSum, Owned, Pread, Rmeta, StrIndex, DATA_GROUP, STD, STR_GROUP};
-use super::{decode_body, Error, Remap, R};
+use super::{decode_body, decode_body_into_scratch, BodyScratch, Error, Remap, R};
 use crate::ir::Body;
 use crate::syntax::intern::Interner;
 use crate::ty::{DataDef, FnDef, FnId, FnKind, Tcx, TyId};
@@ -263,5 +263,19 @@ impl StdLib {
             Some(b) => decode_body(&b, &self.remap).map(Some),
             None => Ok(None),
         }
+    }
+
+    /// Like [`body`], decoding directly into `sc` to reuse both the raw blob
+    /// buffer and the `Body` / `Vec<Stmt>` allocations.
+    pub fn body_into(&mut self, f: FnId, sc: &mut BodyScratch) -> R<bool> {
+        let Some(i) = self.std_fn(f) else { return Ok(false) };
+        if !self.rm.borrow_mut().body_blob_into(i, &mut sc.blob)? {
+            return Ok(false);
+        }
+        let blob = core::mem::take(&mut sc.blob);
+        let r = decode_body_into_scratch(&blob, &self.remap, sc);
+        sc.blob = blob;
+        r?;
+        Ok(true)
     }
 }

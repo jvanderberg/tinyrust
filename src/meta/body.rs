@@ -417,26 +417,76 @@ impl Enc<'_> {
     }
 }
 
+/// Reusable buffers for streaming [`decode_body_into_scratch`] calls
+/// (monomorphization and codegen), keeping per-block `Vec<Stmt>` allocations
+/// across functions while capping retained capacity for RP2350 peak RAM.
+pub struct BodyScratch {
+    pub body: Body,
+    pub stmt_pool: Vec<Vec<Stmt>>,
+    pub blob: Vec<u8>,
+}
+
+impl Default for BodyScratch {
+    fn default() -> Self {
+        BodyScratch {
+            body: Body {
+                func: crate::ty::FnId(0),
+                file: crate::diag::FileId(0),
+                span: Sp { lo: 0, hi: 0 },
+                arg_count: 0,
+                locals: Vec::new(),
+                blocks: Vec::new(),
+                box_frees: Vec::new(),
+            },
+            stmt_pool: Vec::new(),
+            blob: Vec::new(),
+        }
+    }
+}
+
+impl BodyScratch {
+    /// Release oversized buffers after a huge function so one outlier never
+    /// pins peak memory on the board.
+    pub fn trim(&mut self) {
+        if self.body.locals.capacity() > 256 {
+            self.body.locals = Vec::new();
+        }
+        if self.body.blocks.capacity() > 128 {
+            self.body.blocks = Vec::new();
+        }
+        if self.body.box_frees.capacity() > 32 {
+            self.body.box_frees = Vec::new();
+        }
+        if self.blob.capacity() > 4096 {
+            self.blob = Vec::new();
+        }
+        if self.stmt_pool.len() > 64 {
+            self.stmt_pool.truncate(64);
+        }
+    }
+}
+
 /// Read a body written by [`encode_body`], its ids through `m`. The whole
 /// of `blob` must be the one body.
 pub fn decode_body(blob: &[u8], m: &Remap) -> R<Body> {
-    let mut out = Body {
-        func: crate::ty::FnId(0),
-        file: crate::diag::FileId(0),
-        span: Sp { lo: 0, hi: 0 },
-        arg_count: 0,
-        locals: Vec::new(),
-        blocks: Vec::new(),
-        box_frees: Vec::new(),
-    };
-    decode_body_into(blob, m, &mut out)?;
-    Ok(out)
+    let mut sc = BodyScratch::default();
+    decode_body_into_scratch(blob, m, &mut sc)?;
+    Ok(sc.body)
 }
 
-/// Read a body written by [`encode_body`] into `out`, reusing its `locals`,
-/// `blocks` (and per-block `stmts`), and `box_frees` buffers. The whole of
-/// `blob` must be the one body.
-pub fn decode_body_into(blob: &[u8], m: &Remap, out: &mut Body) -> R<()> {
+/// Read a body written by [`encode_body`] into `sc.body`, recycling cleared
+/// `Vec<Stmt>` allocations through `sc.stmt_pool` so small functions do not
+/// drop blocks needed by subsequent larger functions.
+pub fn decode_body_into_scratch(blob: &[u8], m: &Remap, sc: &mut BodyScratch) -> R<()> {
+    let out = &mut sc.body;
+    let pool = &mut sc.stmt_pool;
+    for bl in out.blocks.drain(..) {
+        let mut stmts = bl.stmts;
+        if pool.len() < 64 && stmts.capacity() > 0 && stmts.capacity() <= 64 {
+            stmts.clear();
+            pool.push(stmts);
+        }
+    }
     let mut d = Dec { r: Rd::new(blob), m, lo: 0 };
     out.func = m.func(d.r.u32()?)?;
     out.file = m.file(d.r.u32()?)?;
@@ -456,15 +506,12 @@ pub fn decode_body_into(blob: &[u8], m: &Remap, out: &mut Body) -> R<()> {
         }
         out.locals.push(LocalDecl { ty, kind: KINDS[(f & 3) as usize], mutable: f & 4 != 0, name, span });
     }
-    let old_blocks = out.blocks.len();
-    if nb > old_blocks {
-        out.blocks.reserve(nb - old_blocks);
-    }
-    for bi in 0..nb {
+    out.blocks.reserve(nb);
+    for _ in 0..nb {
         let ns = d.r.count()?;
-        let mut stmts = if bi < old_blocks {
-            let mut v = core::mem::take(&mut out.blocks[bi].stmts);
-            v.clear();
+        let mut stmts = if ns == 0 {
+            Vec::new()
+        } else if let Some(mut v) = pool.pop() {
             v.reserve(ns);
             v
         } else {
@@ -475,15 +522,8 @@ pub fn decode_body_into(blob: &[u8], m: &Remap, out: &mut Body) -> R<()> {
             stmts.push(Stmt { kind, span: d.span()? });
         }
         let kind = d.term()?;
-        let term = Terminator { kind, span: d.span()? };
-        if bi < old_blocks {
-            out.blocks[bi].stmts = stmts;
-            out.blocks[bi].term = term;
-        } else {
-            out.blocks.push(Block { stmts, term });
-        }
+        out.blocks.push(Block { stmts, term: Terminator { kind, span: d.span()? } });
     }
-    out.blocks.truncate(nb);
     let nf = d.r.count()?;
     out.box_frees.clear();
     out.box_frees.reserve(nf);

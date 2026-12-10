@@ -212,14 +212,14 @@ impl<T> Paged64<T> {
 
 impl<T> core::ops::Index<usize> for Paged64<T> {
     type Output = T;
-    #[inline(always)]
+    #[inline]
     fn index(&self, i: usize) -> &T {
         &self.pages[i >> 6][i & 63]
     }
 }
 
 impl<T> core::ops::IndexMut<usize> for Paged64<T> {
-    #[inline(always)]
+    #[inline]
     fn index_mut(&mut self, i: usize) -> &mut T {
         &mut self.pages[i >> 6][i & 63]
     }

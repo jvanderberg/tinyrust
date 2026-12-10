@@ -231,6 +231,7 @@ impl Sema {
     /// Builds the queued instances whose generic bodies are stored, and
     /// those they ask for, handing each to `sink`.
     pub fn instantiate_ready(&mut self, sink: &mut dyn BodySink) {
+        let mut sc = core::mem::take(&mut self.body_scratch);
         let mut i = 0;
         while i < self.inst_queue.len() && self.errors == 0 {
             let (f, depth) = self.inst_queue[i];
@@ -244,7 +245,7 @@ impl Sema {
             }
             self.inst_queue.swap_remove(i);
             self.inst_depth = depth;
-            let body = self.instantiate(g, f, &args);
+            let ok = self.instantiate_into(g, f, &args, &mut sc);
             self.inst_depth = 0;
             if self.inst_wait {
                 // (a constant call's body to check first)
@@ -253,12 +254,25 @@ impl Sema {
                 i += 1;
                 continue;
             }
-            let Some(body) = body else { continue };
+            if !ok {
+                continue;
+            }
             self.instances_built += 1;
-            self.push_body(body);
+            self.prepare_body(&mut sc.body);
             self.flush(sink);
+            if self.tcx.func(sc.body.func).generics > 0 {
+                sink.generic_body(&mut self.tcx, &self.sy, &mut sc.body);
+                if let Err(er) = self.generic_store.insert(sc.body.func, &sc.body) {
+                    self.store_error(sc.body.func, er);
+                }
+            } else {
+                sink.body_ref(&mut self.tcx, &self.sy, &mut sc.body);
+            }
+            sc.trim();
             i = 0;
         }
+        sc.trim();
+        self.body_scratch = sc;
     }
 
     /// Generic `g`'s stored body (std's from std.rmeta, in the crate's ids).
@@ -269,17 +283,25 @@ impl Sema {
         }
     }
 
-    /// A copy of generic `g`'s stored body for instance `f` at `args`.
-    fn instantiate(&mut self, g: FnId, f: FnId, args: &[TyId]) -> Option<Body> {
-        let got = self.stored_body(g);
-        let mut b = match got {
-            Ok(Some(b)) => b,
-            Ok(None) => return None,
+    /// Like [`stored_body`], decoding directly into `sc` to reuse its buffers.
+    fn stored_body_into(&mut self, g: FnId, sc: &mut crate::meta::BodyScratch) -> crate::meta::R<bool> {
+        match self.std_lib.as_mut() {
+            Some(l) if !self.generic_store.contains(g) => l.body_into(g, sc),
+            _ => self.generic_store.get_into(g, sc),
+        }
+    }
+
+    /// Instantiate generic `g`'s stored body for instance `f` at `args` into `sc.body`.
+    fn instantiate_into(&mut self, g: FnId, f: FnId, args: &[TyId], sc: &mut crate::meta::BodyScratch) -> bool {
+        match self.stored_body_into(g, sc) {
+            Ok(true) => {}
+            Ok(false) => return false,
             Err(er) => {
                 self.store_error(g, er);
-                return None;
+                return false;
             }
-        };
+        }
+        let b = &mut sc.body;
         b.func = f;
         let tcx = &mut self.tcx;
         for l in b.locals.iter_mut() {
@@ -344,14 +366,14 @@ impl Sema {
             false
         });
         if self.inst_wait {
-            return None;
+            return false;
         }
         if fold || calls.len() < n {
             for _ in 0..4 {
-                if !fold_branches(&mut self.tcx, &mut b) {
+                if !fold_branches(&mut self.tcx, b) {
                     break;
                 }
-                let Some(map) = drop_dead_blocks(&mut b) else { break };
+                let Some(map) = drop_dead_blocks(b) else { break };
                 calls.retain_mut(|c| {
                     c.0 = map[c.0] as usize;
                     c.0 != u32::MAX as usize
@@ -360,7 +382,7 @@ impl Sema {
         }
         for (bi, h, targs) in calls {
             if let FnSrc::FnCall(k, _) = self.fninfo[h.0 as usize].src {
-                self.fn_call(&mut b, bi, k, targs);
+                self.fn_call(b, bi, k, targs);
                 continue;
             }
             // `Clone::clone` of a Copy type: a copy, not a call
@@ -400,14 +422,14 @@ impl Sema {
         for bi in 0..b.blocks.len() {
             let TermKind::Drop { place, target } = &b.blocks[bi].term.kind else { continue };
             let (place, target) = (place.clone(), *target);
-            let t = place_ty(&mut self.tcx, &b, &place);
+            let t = place_ty(&mut self.tcx, b, &place);
             if crate::ir::build::drop_glue(self, t).is_none() {
                 b.blocks[bi].term.kind = TermKind::Goto(target);
             }
         }
         // generic fn addresses (their arguments substituted above)
         let (file, sp) = (b.file, b.span);
-        each_operand(&mut b, &mut |o| {
+        each_operand(b, &mut |o| {
             if let Operand::Const(c) = o {
                 if let ConstKind::Vtable(t, d) = c.kind {
                     let t = self.tcx.subst(t, args);
@@ -424,7 +446,7 @@ impl Sema {
                 }
             }
         });
-        Some(b)
+        true
     }
 }
 
