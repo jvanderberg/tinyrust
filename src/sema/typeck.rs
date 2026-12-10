@@ -378,73 +378,6 @@ pub fn is_place(ast: &Ast, e: ExprId) -> bool {
 }
 
 impl Sema {
-    /// Pass 2 for one function: parse, check, build IR.
-    pub fn check_fn(&mut self, f: FnId, ast: &mut Ast) {
-        // G35: a fn returning `impl Tr` is checked once, maybe for a caller
-        if let Some(o) = self.opaques.iter_mut().find(|o| o.0 == f) {
-            if o.2 != 0 {
-                return;
-            }
-            o.2 = 1;
-        }
-        let cur = self.cur_fn.replace(f);
-        self.check_fn_in(f, ast);
-        self.cur_fn = cur;
-    }
-
-    fn check_fn_in(&mut self, f: FnId, ast: &mut Ast) {
-        let info = &self.fninfo[f.0 as usize];
-        let (Some(sp), file) = (info.body, info.file) else { return };
-        let ed = self.opts.edition;
-        let d0 = self.diags.len();
-        let e = crate::syntax::parse_body_cfg(&self.srcs[file.0 as usize], sp, file, ed, ast, &mut self.sy, &mut self.diags, Some(super::target_cfg()));
-        // G77: its parameters' patterns, into the body's Ast
-        let mut pats = Vec::new();
-        for (_, i, psp) in self.param_pats.iter().filter(|x| x.0 == f).copied().collect::<Vec<_>>() {
-            if let Some(p) = crate::syntax::parse_pat(&self.srcs[file.0 as usize], psp, file, ed, ast, &mut self.sy, &mut self.diags) {
-                pats.push((i, p));
-            }
-        }
-        // this body's parse errors (earlier bodies' errors don't stop it)
-        if crate::syntax::has_errors(&self.diags[d0..]) {
-            self.errors += 1;
-            return;
-        }
-        self.probe(crate::sema::Phase::BodyParsed(f));
-        // the tables and inference variables of the last body, reused
-        let mut tables = core::mem::take(&mut self.tables_scratch);
-        let errors0 = self.errors;
-        {
-            let mut ck = Ck::new(self, ast, &mut tables, f);
-            ck.t.param_pats = pats;
-            ck.check_body(f, e);
-            let mut inf = core::mem::take(&mut ck.inf);
-            inf.trim();
-            ck.s.infer_scratch = inf;
-        }
-        self.probe(crate::sema::Phase::BodyChecked(f));
-        if self.errors == errors0 {
-            let body = crate::ir::build::build_fn(self, ast, &tables, f, e);
-            if self.opaques.iter().any(|o| o.0 == f) {
-                self.hidden_regions(f);
-            }
-            // (G215: the closures' obligations before the body goes in: a
-            // `.clone()` of a closure that isn't Clone built a call to no
-            // impl)
-            if !self.closure_obligs.is_empty() {
-                self.check_closure_obligs(f);
-            }
-            if self.errors == errors0 {
-                self.push_body(body);
-            }
-            // (G199: or building its IR: its last expression)
-            self.overflow_err(file, ast.exprs.last().map_or(sp, |x| x.sp));
-        }
-        self.closure_obligs.clear();
-        tables.trim();
-        self.tables_scratch = tables;
-    }
-
     /// `t: tr<args>` doesn't hold: E0277.
     pub fn unmet_bound(&mut self, file: FileId, sp: Sp, t: TyId, tr: u32, args: &[TyId]) {
         if self.overflow_err(file, sp) {
@@ -475,7 +408,7 @@ impl Sema {
     /// The obligations about the closures of `f`'s body, once its IR (and
     /// so their kinds and captures) is built: a closure of kind K under a
     /// bound of kind B needs K <= B (E0525).
-    fn check_closure_obligs(&mut self, f: FnId) {
+    pub(super) fn check_closure_obligs(&mut self, f: FnId) {
         let bounds = self.fninfo[f.0 as usize].bounds.clone();
         let env = self.bound_closure(&bounds);
         let copy = self.tcx.func(f).copy_params;
@@ -494,22 +427,6 @@ impl Sema {
             }
             self.unmet_bound(file, sp, t, tr, &args);
         }
-    }
-
-    pub fn push_body(&mut self, mut body: crate::ir::Body) {
-        if !self.lazy.is_empty() {
-            self.need_refs(&mut body);
-        }
-        // (G199: not a body whose selections overflowed, E0275)
-        #[cfg(debug_assertions)]
-        if !self.sel_overflow {
-            if let Err(m) = crate::ir::validate::validate(&self.tcx, &body) {
-                let sym = self.tcx.func(body.func).symbol.clone();
-                let text = crate::ir::print::print_body(&self.tcx, &self.sy, &body);
-                panic!("tinyrust: invalid IR for {}: {}\n{}", sym, m, text);
-            }
-        }
-        self.bodies.push(body);
     }
 }
 
@@ -626,7 +543,7 @@ impl<'a> Ck<'a> {
 
     // ------------------------------------------------------------ the body
 
-    fn check_body(&mut self, f: FnId, body: ExprId) {
+    pub(super) fn check_body(&mut self, f: FnId, body: ExprId) {
         let params = self.s.src_params(f).to_vec();
         let infos = self.s.fninfo[f.0 as usize].params.clone();
         for (i, p) in infos.iter().enumerate() {
@@ -5151,7 +5068,7 @@ impl<'a> Ck<'a> {
             0 => {
                 let k = [&b"len"[..], b"is_empty", b"as_bytes"].iter().position(|&n| n == self.s.sy.get(s1.name));
                 if let (Some(TyKind::Str), Some(k)) = (self.kind_of(ty), k) {
-                    let f = crate::ir::build::str_fn(self.s, k as u8);
+                    let f = self.s.str_builtin_fn(k as u8);
                     self.t.res[e.index()] = Res::Fn(f);
                     return Some(self.mk(TyKind::FnDef(f, Vec::new())));
                 }

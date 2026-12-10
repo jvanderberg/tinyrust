@@ -1868,6 +1868,93 @@ impl Sema {
         self.std_src.iter().any(|x| x.2 == file)
     }
 
+    /// Pass 2 for one function: parse, check, build IR.
+    pub fn check_fn(&mut self, f: FnId, ast: &mut crate::syntax::ast::Ast) {
+        // G35: a fn returning `impl Tr` is checked once, maybe for a caller
+        if let Some(o) = self.opaques.iter_mut().find(|o| o.0 == f) {
+            if o.2 != 0 {
+                return;
+            }
+            o.2 = 1;
+        }
+        let cur = self.cur_fn.replace(f);
+        self.check_fn_in(f, ast);
+        self.cur_fn = cur;
+    }
+
+    fn check_fn_in(&mut self, f: FnId, ast: &mut crate::syntax::ast::Ast) {
+        let info = &self.fninfo[f.0 as usize];
+        let (Some(sp), file) = (info.body, info.file) else { return };
+        let ed = self.opts.edition;
+        let d0 = self.diags.len();
+        let e = crate::syntax::parse_body_cfg(&self.srcs[file.0 as usize], sp, file, ed, ast, &mut self.sy, &mut self.diags, Some(target_cfg()));
+        // G77: its parameters' patterns, into the body's Ast
+        let mut pats = Vec::new();
+        for (_, i, psp) in self.param_pats.iter().filter(|x| x.0 == f).copied().collect::<Vec<_>>() {
+            if let Some(p) = crate::syntax::parse_pat(&self.srcs[file.0 as usize], psp, file, ed, ast, &mut self.sy, &mut self.diags) {
+                pats.push((i, p));
+            }
+        }
+        // this body's parse errors (earlier bodies' errors don't stop it)
+        if crate::syntax::has_errors(&self.diags[d0..]) {
+            self.errors += 1;
+            return;
+        }
+        self.probe(Phase::BodyParsed(f));
+        // the tables and inference variables of the last body, reused
+        let mut tables = core::mem::take(&mut self.tables_scratch);
+        let errors0 = self.errors;
+        {
+            let mut ck = typeck::Ck::new(self, ast, &mut tables, f);
+            ck.t.param_pats = pats;
+            ck.check_body(f, e);
+            let mut inf = core::mem::take(&mut ck.inf);
+            inf.trim();
+            ck.s.infer_scratch = inf;
+        }
+        self.probe(Phase::BodyChecked(f));
+        if self.errors == errors0 {
+            let body = crate::ir::build::build_fn(self, ast, &tables, f, e);
+            if self.opaques.iter().any(|o| o.0 == f) {
+                self.hidden_regions(f);
+            }
+            // (G215: the closures' obligations before the body goes in: a
+            // `.clone()` of a closure that isn't Clone built a call to no
+            // impl)
+            if !self.closure_obligs.is_empty() {
+                self.check_closure_obligs(f);
+            }
+            if self.errors == errors0 {
+                self.push_body(body);
+            }
+            // (G199: or building its IR: its last expression)
+            self.overflow_err(file, ast.exprs.last().map_or(sp, |x| x.sp));
+        }
+        self.closure_obligs.clear();
+        tables.trim();
+        self.tables_scratch = tables;
+    }
+
+    pub fn push_body(&mut self, mut body: Body) {
+        if !self.lazy.is_empty() {
+            self.need_refs(&mut body);
+        }
+        // (G199: not a body whose selections overflowed, E0275)
+        #[cfg(debug_assertions)]
+        if !self.sel_overflow {
+            if let Err(m) = crate::ir::validate::validate(&self.tcx, &body) {
+                let sym = self.tcx.func(body.func).symbol.clone();
+                let text = crate::ir::print::print_body(&self.tcx, &self.sy, &body);
+                panic!("tinyrust: invalid IR for {}: {}\n{}", sym, m, text);
+            }
+        }
+        self.bodies.push(body);
+    }
+
+    pub(super) fn str_builtin_fn(&mut self, k: u8) -> FnId {
+        crate::ir::build::str_fn(self, k)
+    }
+
     /// `flush`, then the instances that can be built now.
     pub fn flush_all(&mut self, sink: &mut dyn BodySink) {
         self.flush(sink);
