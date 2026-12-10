@@ -9,20 +9,22 @@ use alloc::vec::Vec;
 /// `(a, b)`).
 pub fn sort_u64(v: &mut [u64]) {
     fn down(v: &mut [u64], mut i: usize, n: usize) {
+        let x = v[i];
         loop {
             let mut c = 2 * i + 1;
             if c >= n {
-                return;
+                break;
             }
             if c + 1 < n && v[c + 1] > v[c] {
                 c += 1;
             }
-            if v[i] >= v[c] {
-                return;
+            if x >= v[c] {
+                break;
             }
-            v.swap(i, c);
+            v[i] = v[c];
             i = c;
         }
+        v[i] = x;
     }
     let n = v.len();
     for i in (0..n / 2).rev() {
@@ -49,7 +51,7 @@ const EMPTY: u32 = u32::MAX;
 
 impl IdMap {
     /// The slot holding `key`, or the empty one where it goes (`t` not empty).
-    #[inline(never)]
+    #[inline]
     fn slot(&self, key: u32) -> usize {
         let m = self.t.len() - 1;
         let mut i = (key.wrapping_mul(0x9e37_79b1) >> (32 - self.t.len().trailing_zeros())) as usize;
