@@ -504,15 +504,21 @@ impl I {
         !matches!(self, I::B(_) | I::Table { .. } | I::Ret { .. } | I::Udf | I::Call { noret: true, .. })
     }
 
-    fn targets(&self, f: &mut dyn FnMut(Lab)) {
+    #[inline]
+    fn targets<F: FnMut(Lab)>(&self, mut f: F) {
         match self {
             I::B(l) | I::Bc(_, l) | I::Cbz { l, .. } => f(*l),
-            I::Table { ls, .. } => ls.iter().for_each(|&l| f(l)),
+            I::Table { ls, .. } => {
+                for &l in ls {
+                    f(l);
+                }
+            }
             _ => {}
         }
     }
 
-    fn targets_mut(&mut self, f: &mut dyn FnMut(&mut Lab)) {
+    #[inline]
+    fn targets_mut<F: FnMut(&mut Lab)>(&mut self, mut f: F) {
         match self {
             I::B(l) | I::Bc(_, l) | I::Cbz { l, .. } => f(l),
             I::Table { ls, .. } => {
@@ -752,7 +758,7 @@ const BIG: usize = 64 * 1024;
 /// Each instruction's registers into `s.ops`, and on the way each
 /// register's uses weighted by loop depth (`s.weight`, from
 /// [`depths`]) and its copy partner (`s.partner`).
-fn operands(s: &mut Scratch, code: &[I], n: usize) {
+fn operands(s: &mut Scratch, code: &[I], n: usize, has_loop: bool) {
     s.ops.clear();
     s.ops_at.clear();
     let mut buf = [0u32; 12];
@@ -772,9 +778,9 @@ fn operands(s: &mut Scratch, code: &[I], n: usize) {
     s.partner.clear();
     s.partner.resize(n, None);
     let (ops, weight, ndef, partner) = (&mut s.ops, &mut s.weight, &mut s.ndef, &mut s.partner);
-    for (ins, &d) in code.iter().zip(s.dep.iter()) {
+    for (idx, ins) in code.iter().enumerate() {
         s.ops_at.push(ops.len() as u32);
-        let w = 1u64 << (3 * d.min(5));
+        let w = if has_loop { 1u64 << (3 * s.dep[idx].min(5)) } else { 1 };
         let nr = ins.regs_buf(&mut buf);
         for &op in &buf[..nr] {
             ops.push(op);
@@ -827,7 +833,7 @@ fn cfg(s: &mut Scratch, code: &[I], nlab: u32) {
         s.succ_at.push(from as u32);
         let last = &code[s.blocks[bi].1 as usize - 1];
         let (succ, lab_block) = (&mut s.succ, &s.lab_block);
-        last.targets(&mut |l| {
+        last.targets(|l| {
             let b = lab_block[l.0 as usize];
             if b != NONE && !succ[from..].contains(&b) {
                 succ.push(b);
@@ -850,21 +856,23 @@ fn cfg(s: &mut Scratch, code: &[I], nlab: u32) {
 fn ranges(s: &mut Scratch, nv: u32) -> bool {
     let n = nv as usize;
     let nb = s.blocks.len();
-    // the global registers: seen in two blocks, or read in a block before
-    // it defines them (so maybe live into it)
-    s.gidx.clear();
-    s.gidx.resize(n, NONE);
-    s.seen.clear();
-    s.seen.resize(n, NONE);
-    s.defd.clear();
-    s.defd.resize(n, NONE);
-    s.gv.clear();
-    for bi in 0..nb {
-        let (f, t) = s.blocks[bi];
-        let b = bi as u32;
-        let (gidx, gv, seen, defd) = (&mut s.gidx, &mut s.gv, &mut s.seen, &mut s.defd);
-        for &o in &s.ops[s.ops_at[f as usize] as usize..s.ops_at[t as usize] as usize] {
-            {
+    let single_acyclic = nb == 1 && s.succ.is_empty();
+    let mut has_live_out = false;
+    if !single_acyclic {
+        // the global registers: seen in two blocks, or read in a block before
+        // it defines them (so maybe live into it)
+        s.gidx.clear();
+        s.gidx.resize(n, NONE);
+        s.seen.clear();
+        s.seen.resize(n, NONE);
+        s.defd.clear();
+        s.defd.resize(n, NONE);
+        s.gv.clear();
+        for bi in 0..nb {
+            let (f, t) = s.blocks[bi];
+            let b = bi as u32;
+            let (gidx, gv, seen, defd) = (&mut s.gidx, &mut s.gv, &mut s.seen, &mut s.defd);
+            for &o in &s.ops[s.ops_at[f as usize] as usize..s.ops_at[t as usize] as usize] {
                 let (v, def) = ((o >> 1) as usize, o & 1 != 0);
                 let global = (seen[v] != NONE && seen[v] != b) || (!def && defd[v] != b);
                 if seen[v] == NONE {
@@ -879,77 +887,80 @@ fn ranges(s: &mut Scratch, nv: u32) -> bool {
                 }
             }
         }
-    }
-    // liveness, sparse: each global register is live into the blocks it
-    // is read in before any definition there, and from each block it is
-    // live into, back through predecessors that don't define it. The
-    // work is what is live, not blocks times registers (a dense bitset
-    // per block grows as the square of a function: a generated 400k-line
-    // body took a minute and hundreds of MiB)
-    let ng = s.gv.len();
-    for x in [&mut s.seen, &mut s.defd] {
-        x.clear();
-        x.resize(ng, NONE);
-    }
-    s.pairs.clear();
-    for bi in 0..nb {
-        let (f, t) = s.blocks[bi];
-        let b = bi as u32;
-        for &o in &s.ops[s.ops_at[f as usize] as usize..s.ops_at[t as usize] as usize] {
-            let g = s.gidx[(o >> 1) as usize];
-            if g == NONE {
-                continue;
+        // liveness, sparse: each global register is live into the blocks it
+        // is read in before any definition there, and from each block it is
+        // live into, back through predecessors that don't define it. The
+        // work is what is live, not blocks times registers (a dense bitset
+        // per block grows as the square of a function: a generated 400k-line
+        // body took a minute and hundreds of MiB)
+        let ng = s.gv.len();
+        if ng > 0 {
+            for x in [&mut s.seen, &mut s.defd] {
+                x.clear();
+                x.resize(ng, NONE);
             }
-            let (g, key) = (g as usize, (g as u64) << 32 | 2 * b as u64);
-            if o & 1 != 0 {
-                if s.defd[g] != b {
-                    s.defd[g] = b;
-                    s.pairs.push(key);
-                }
-            } else if s.defd[g] != b && s.seen[g] != b {
-                s.seen[g] = b;
-                s.pairs.push(key + 1);
-            }
-        }
-    }
-    csr(&s.pairs, ng, &mut s.du_at, &mut s.du);
-    s.pairs.clear();
-    for bi in 0..nb {
-        for &x in &s.succ[s.succ_at[bi] as usize..s.succ_at[bi + 1] as usize] {
-            s.pairs.push((x as u64) << 32 | bi as u64);
-        }
-    }
-    csr(&s.pairs, nb, &mut s.pred_at, &mut s.pred);
-    s.mark.clear();
-    s.mark.resize(3 * nb, NONE);
-    s.pairs.clear();
-    for g in 0..ng {
-        let gg = g as u32;
-        s.wl.clear();
-        for &x in &s.du[s.du_at[g] as usize..s.du_at[g + 1] as usize] {
-            // a definition marks its block; a use is live into it
-            let b = x / 2;
-            s.mark[3 * b as usize + 2 - 2 * (x as usize & 1)] = gg;
-            if x & 1 != 0 {
-                s.wl.push(b);
-            }
-        }
-        let m = &mut s.mark;
-        while let Some(b) = s.wl.pop() {
-            for &p in &s.pred[s.pred_at[b as usize] as usize..s.pred_at[b as usize + 1] as usize] {
-                let q = 3 * p as usize;
-                if m[q + 1] != gg {
-                    m[q + 1] = gg;
-                    s.pairs.push((p as u64) << 32 | s.gv[g] as u64);
-                }
-                if m[q + 2] != gg && m[q] != gg {
-                    m[q] = gg;
-                    s.wl.push(p);
+            s.pairs.clear();
+            for bi in 0..nb {
+                let (f, t) = s.blocks[bi];
+                let b = bi as u32;
+                for &o in &s.ops[s.ops_at[f as usize] as usize..s.ops_at[t as usize] as usize] {
+                    let g = s.gidx[(o >> 1) as usize];
+                    if g == NONE {
+                        continue;
+                    }
+                    let (g, key) = (g as usize, (g as u64) << 32 | 2 * b as u64);
+                    if o & 1 != 0 {
+                        if s.defd[g] != b {
+                            s.defd[g] = b;
+                            s.pairs.push(key);
+                        }
+                    } else if s.defd[g] != b && s.seen[g] != b {
+                        s.seen[g] = b;
+                        s.pairs.push(key + 1);
+                    }
                 }
             }
+            csr(&s.pairs, ng, &mut s.du_at, &mut s.du);
+            s.pairs.clear();
+            for bi in 0..nb {
+                for &x in &s.succ[s.succ_at[bi] as usize..s.succ_at[bi + 1] as usize] {
+                    s.pairs.push((x as u64) << 32 | bi as u64);
+                }
+            }
+            csr(&s.pairs, nb, &mut s.pred_at, &mut s.pred);
+            s.mark.clear();
+            s.mark.resize(3 * nb, NONE);
+            s.pairs.clear();
+            for g in 0..ng {
+                let gg = g as u32;
+                s.wl.clear();
+                for &x in &s.du[s.du_at[g] as usize..s.du_at[g + 1] as usize] {
+                    // a definition marks its block; a use is live into it
+                    let b = x / 2;
+                    s.mark[3 * b as usize + 2 - 2 * (x as usize & 1)] = gg;
+                    if x & 1 != 0 {
+                        s.wl.push(b);
+                    }
+                }
+                let m = &mut s.mark;
+                while let Some(b) = s.wl.pop() {
+                    for &p in &s.pred[s.pred_at[b as usize] as usize..s.pred_at[b as usize + 1] as usize] {
+                        let q = 3 * p as usize;
+                        if m[q + 1] != gg {
+                            m[q + 1] = gg;
+                            s.pairs.push((p as u64) << 32 | s.gv[g] as u64);
+                        }
+                        if m[q + 2] != gg && m[q] != gg {
+                            m[q] = gg;
+                            s.wl.push(p);
+                        }
+                    }
+                }
+            }
+            csr(&s.pairs, nb, &mut s.lo_at, &mut s.lo);
+            has_live_out = !s.lo.is_empty();
         }
     }
-    csr(&s.pairs, nb, &mut s.lo_at, &mut s.lo);
     // a big function: let go of what liveness is done with before the
     // ranges are made (they are this step's peak)
     let big = s.bytes() > BIG;
@@ -983,8 +994,10 @@ fn ranges(s: &mut Scratch, nv: u32) -> bool {
         let (f, t) = s.blocks[bi];
         let (bf, bt) = (2 * f, 2 * t - 1);
         // live out: the whole block, cut at a definition below
-        for &v in &s.lo[s.lo_at[bi] as usize..s.lo_at[bi + 1] as usize] {
-            add(raw, head, cnt, v as usize, bf, bt);
+        if has_live_out {
+            for &v in &s.lo[s.lo_at[bi] as usize..s.lo_at[bi + 1] as usize] {
+                add(raw, head, cnt, v as usize, bf, bt);
+            }
         }
         for i in (f..t).rev() {
             let p = 2 * i;
@@ -1084,8 +1097,9 @@ fn meet(a: &[(u32, u32)], b: &[(u32, u32)]) -> bool {
 }
 
 /// Loop depth of each instruction, approximated from back edges in the
-/// linear order (a branch to an earlier label).
-fn depths(s: &mut Scratch, code: &[I], nlab: u32) {
+/// linear order (a branch to an earlier label). Returns whether any back
+/// edge exists (if false, `s.dep` is skipped and every depth is 0).
+fn depths(s: &mut Scratch, code: &[I], nlab: u32) -> bool {
     s.lab_at.clear();
     s.lab_at.resize(nlab as usize, NONE);
     for (i, ins) in code.iter().enumerate() {
@@ -1093,24 +1107,33 @@ fn depths(s: &mut Scratch, code: &[I], nlab: u32) {
             s.lab_at[l.0 as usize] = i as u32;
         }
     }
-    s.dd.clear();
-    s.dd.resize(code.len() + 1, 0);
+    let mut has_loop = false;
     let (at, d) = (&s.lab_at, &mut s.dd);
     for (i, ins) in code.iter().enumerate() {
-        ins.targets(&mut |l| {
+        ins.targets(|l| {
             let t = at[l.0 as usize];
             if t != NONE && t as usize <= i {
+                if !has_loop {
+                    d.clear();
+                    d.resize(code.len() + 1, 0);
+                    has_loop = true;
+                }
                 d[t as usize] += 1;
                 d[i + 1] -= 1;
             }
         });
     }
+    if !has_loop {
+        return false;
+    }
     s.dep.clear();
+    s.dep.reserve(code.len());
     let mut c = 0;
     for x in s.dd.iter().take(code.len()) {
         c += x;
         s.dep.push(c.max(0) as u32);
     }
+    true
 }
 
 // ----------------------------------------------------------------------
@@ -1158,7 +1181,7 @@ fn tidy(f: &mut Func, s: &mut Scratch) -> bool {
     refs.clear();
     refs.resize(nl, 0);
     for ins in f.code.iter_mut() {
-        ins.targets_mut(&mut |l| {
+        ins.targets_mut(|l| {
             let mut k = 0;
             while fwd[l.0 as usize] != NONE && k < 8 {
                 *l = Lab(fwd[l.0 as usize]);
@@ -1404,8 +1427,8 @@ pub fn allocate_into(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<()> 
         f.code.shrink_to_fit();
     }
     for _round in 0..32 {
-        depths(s, &f.code, f.nlab);
-        operands(s, &f.code, f.nv as usize);
+        let has_loop = depths(s, &f.code, f.nlab);
+        operands(s, &f.code, f.nv as usize, has_loop);
         cfg(s, &f.code, f.nlab);
         let big = ranges(s, f.nv);
         s.after_ranges(big);
@@ -1450,6 +1473,7 @@ pub fn allocate_into(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<()> 
         // next range starts (2 * start + 1), so that at one position the
         // registers are let go of before they are taken again.
         let mut act = [usize::MAX; 16];
+        let mut pcur = [0usize; 16];
         for x in inact.iter_mut() {
             x.clear();
         }
@@ -1469,7 +1493,11 @@ pub fn allocate_into(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<()> 
                 let r = r.0 as usize;
                 let was = act[r] == a;
                 let ra = rs(a);
-                let i = ra.partition_point(|x| x.1 < pos);
+                let i = if ra.len() == 1 {
+                    usize::from(ra[0].1 < pos)
+                } else {
+                    ra.partition_point(|x| x.1 < pos)
+                };
                 if i == ra.len() {
                     // ended
                     if was {
@@ -1500,9 +1528,21 @@ pub fn allocate_into(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<()> 
             let meets = |a: usize, nx: &[u32]| nx[a] <= cend && meet(rs(a), cr);
             // r is free for cur when no range of its own meets cur, no
             // active interval holds it, and no inactive one meets cur
-            let free = |r: Reg, act: &[usize; 16], inact: &[Vec<usize>; 16], nx: &[u32]| {
+            let mut free = |r: Reg, act: &[usize; 16], inact: &[Vec<usize>; 16], nx: &[u32]| {
                 let k = r.0 as usize;
-                act[k] == usize::MAX && !meet(rs(k), cr) && !inact[k].iter().any(|&a| meets(a, nx))
+                if act[k] != usize::MAX {
+                    return false;
+                }
+                let rk = rs(k);
+                let mut p = pcur[k];
+                while p < rk.len() && rk[p].1 < pos {
+                    p += 1;
+                }
+                pcur[k] = p;
+                if p < rk.len() && rk[p].0 <= cend && (cr.len() == 1 || meet(&rk[p..], cr)) {
+                    return false;
+                }
+                !inact[k].iter().any(|&a| meets(a, nx))
             };
             let hint = match partner[cur] {
                 Some(p) if p.0 < NPHYS => Some(Reg(p.0 as u8)),
