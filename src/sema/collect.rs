@@ -2397,10 +2397,11 @@ impl Sema {
         let clash = derived
             || {
                 let mine: Vec<TyId> = core::iter::once(self_ty).chain(targs.iter().copied()).collect();
-                (0..self.impls.len()).any(|i| {
-                    if self.impls.tr(i) != tr {
-                        return false;
-                    }
+                let mut found = false;
+                let mut cur = self.impls.first_for(tr);
+                while cur != u32::MAX {
+                    let i = cur as usize;
+                    cur = self.impls.next_for(i);
                     let o = &self.impls[i];
                     let theirs: Vec<TyId> = core::iter::once(o.self_ty).chain(o.trait_args.iter().copied()).collect();
                     let n = theirs.len().min(mine.len());
@@ -2408,8 +2409,12 @@ impl Sema {
                     // (G133: `impl Tr for dyn X` beside a blanket over a
                     // bare parameter, Sized in rustc: no overlap)
                     let sized_split = matches!((self.kind(o.self_ty), self.kind(self_ty)), (TyKind::Dyn(..), TyKind::Param(_)) | (TyKind::Param(_), TyKind::Dyn(..)));
-                    o.tr == tr && !sized_split && super::traits::overlap(&self.tcx, &theirs, &mine[..n], og, k) && !self.excludes(&theirs, og, &ob, &mine[..n], k, &ibounds, std)
-                })
+                    if o.tr == tr && !sized_split && super::traits::overlap(&self.tcx, &theirs, &mine[..n], og, k) && !self.excludes(&theirs, og, &ob, &mine[..n], k, &ibounds, std) {
+                        found = true;
+                        break;
+                    }
+                }
+                found
             };
         if clash {
             let m = cat(&["conflicting implementations of trait `", &tname, "` for type `", &self.ty_str(self_ty), "`"]);

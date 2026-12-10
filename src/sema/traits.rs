@@ -397,22 +397,55 @@ impl Sema {
         // (G133: at a dyn, an impl for exactly it first, before a blanket;
         // by the head first: a library impl decodes only if it matches)
         let exact = if matches!(self.tcx.kind(ty), TyKind::Dyn(..)) {
-            (0..self.impls.len()).find(|&i| self.impls.tr(i) == tr && self.impls.self_ty(i) == ty)
+            let mut found = None;
+            let mut c = self.impls.first_for(tr);
+            while c != u32::MAX {
+                let i = c as usize;
+                if self.impls.self_ty(i) == ty {
+                    found = Some(i);
+                    break;
+                }
+                c = self.impls.next_for(i);
+            }
+            found
         } else {
             None
         };
-        for i in exact.into_iter().chain(0..self.impls.len()) {
-            if self.impls.tr(i) != tr || self.sized_self(i, ty) {
+        let mut try_exact = exact;
+        let mut cur = self.impls.first_for(tr);
+        loop {
+            let i = if let Some(ex) = try_exact.take() {
+                ex
+            } else if cur != u32::MAX {
+                let i = cur as usize;
+                cur = self.impls.next_for(i);
+                if exact == Some(i) {
+                    continue;
+                }
+                i
+            } else {
+                break;
+            };
+            if self.sized_self(i, ty) {
                 continue;
             }
             let n = self.impls.generics(i) as usize;
-            let mut binds = alloc::vec![None; n];
-            if !match_ty(&self.tcx, self.impls.self_ty(i), ty, &mut binds) {
+            let mut stack_binds = [None; 8];
+            let mut heap_binds = Vec::new();
+            let binds: &mut [Option<TyId>] = if n <= 8 {
+                &mut stack_binds[..n]
+            } else {
+                heap_binds.resize(n, None);
+                &mut heap_binds
+            };
+            if !match_ty(&self.tcx, self.impls.self_ty(i), ty, binds) {
                 continue;
             }
-            let ta = self.impls[i].trait_args.clone();
-            if !match_all(&self.tcx, &ta[..args.len().min(ta.len())], args, &mut binds) {
-                continue;
+            {
+                let ta = &self.impls[i].trait_args;
+                if !match_all(&self.tcx, &ta[..args.len().min(ta.len())], args, binds) {
+                    continue;
+                }
             }
             let bounds = self.impls[i].bounds.clone();
             // (G181: the bounds bind_projections proved, not selected again:
@@ -421,9 +454,9 @@ impl Sema {
             if binds.iter().any(|b| b.is_none()) {
                 // a parameter only an associated type binds (`impl<T: Deref>
                 // .. for W<T>`'s Target): its bound's projection
-                proved = self.bind_projections(&bounds, &mut binds, env, copy, depth);
+                proved = self.bind_projections(&bounds, binds, env, copy, depth);
             }
-            let Some(iargs) = binds.into_iter().collect::<Option<Vec<TyId>>>() else { continue };
+            let Some(iargs) = binds.iter().copied().collect::<Option<Vec<TyId>>>() else { continue };
             let icopy = self.impls[i].copy_params;
             let mut ok = true;
             for (bi, b) in bounds.into_iter().enumerate() {
@@ -559,15 +592,20 @@ impl Sema {
                 }
                 let mut ys = alloc::vec![bt];
                 ys.extend_from_slice(&ba);
-                let fits = |s: &mut Self, k: usize| {
-                    if s.impls.tr(k) != b.tr {
-                        return false;
+                let mut any_fits = false;
+                let mut c = self.impls.first_for(b.tr);
+                while c != u32::MAX {
+                    let k = c as usize;
+                    c = self.impls.next_for(k);
+                    let im = &self.impls[k];
+                    let mut xs = alloc::vec![im.self_ty];
+                    xs.extend_from_slice(&im.trait_args[..ba.len().min(im.trait_args.len())]);
+                    if im.tr == b.tr && overlap(&self.tcx, &xs, &ys[..xs.len()], im.generics, 0) {
+                        any_fits = true;
+                        break;
                     }
-                    let mut xs = alloc::vec![s.impls[k].self_ty];
-                    xs.extend_from_slice(&s.impls[k].trait_args[..ba.len().min(s.impls[k].trait_args.len())]);
-                    s.impls[k].tr == b.tr && overlap(&s.tcx, &xs, &ys[..xs.len()], s.impls[k].generics, 0)
-                };
-                if !(0..self.impls.len()).any(|k| fits(self, k)) {
+                }
+                if !any_fits {
                     return true;
                 }
                 continue;
@@ -749,19 +787,33 @@ impl Sema {
     /// where it's used, `T: Clone` in `fn own<T: Clone>`).
     pub fn project_header(&mut self, ty: TyId, tr: u32, pre: &[TyId], pos: usize) -> Option<TyId> {
         let mut hit = None;
-        for i in 0..self.impls.len() {
-            if self.impls.tr(i) != tr || self.sized_self(i, ty) {
+        let mut cur = self.impls.first_for(tr);
+        while cur != u32::MAX {
+            let i = cur as usize;
+            cur = self.impls.next_for(i);
+            if self.sized_self(i, ty) {
                 continue;
             }
-            let mut binds = alloc::vec![None; self.impls.generics(i) as usize];
-            let ta = self.impls[i].trait_args.clone();
-            if !match_ty(&self.tcx, self.impls.self_ty(i), ty, &mut binds) || !match_all(&self.tcx, &ta[..pre.len().min(ta.len())], pre, &mut binds) {
+            let n = self.impls.generics(i) as usize;
+            let mut stack_binds = [None; 8];
+            let mut heap_binds = Vec::new();
+            let binds: &mut [Option<TyId>] = if n <= 8 {
+                &mut stack_binds[..n]
+            } else {
+                heap_binds.resize(n, None);
+                &mut heap_binds
+            };
+            if !match_ty(&self.tcx, self.impls.self_ty(i), ty, binds) {
+                continue;
+            }
+            let ta = &self.impls[i].trait_args;
+            if !match_all(&self.tcx, &ta[..pre.len().min(ta.len())], pre, binds) {
                 continue;
             }
             if hit.is_some() {
                 return None;
             }
-            hit = Some((*ta.get(pos)?, binds.into_iter().collect::<Option<Vec<TyId>>>()?));
+            hit = Some((*ta.get(pos)?, binds.iter().copied().collect::<Option<Vec<TyId>>>()?));
         }
         let (a, iargs) = hit?;
         Some(self.tcx.subst(a, &iargs))

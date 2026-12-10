@@ -2185,12 +2185,16 @@ impl<'a> Ck<'a> {
     /// The impls of `tr` that may apply to `t`, by Self and by the trait
     /// arguments `args` (a prefix; none: any).
     fn impls_for(&mut self, tr: u32, t: TyId, args: &[TyId]) -> Vec<usize> {
-        let mut v: Vec<usize> = (0..self.s.impls.len())
-            .filter(|&i| {
-                // (the head first: a library impl decodes only if it may apply)
-                self.s.impls.tr(i) == tr && self.may_match(self.s.impls.self_ty(i), t) && self.s.impls[i].trait_args.iter().zip(args.iter()).all(|(&p, &a)| self.may_match(p, a))
-            })
-            .collect();
+        let mut v: Vec<usize> = Vec::new();
+        let mut cur = self.s.impls.first_for(tr);
+        while cur != u32::MAX {
+            let i = cur as usize;
+            cur = self.s.impls.next_for(i);
+            // (the head first: a library impl decodes only if it may apply)
+            if self.may_match(self.s.impls.self_ty(i), t) && self.s.impls[i].trait_args.iter().zip(args.iter()).all(|(&p, &a)| self.may_match(p, a)) {
+                v.push(i);
+            }
+        }
         // (not one whose bounds fail for a known `t`: a blanket impl
         // beside a type's own, or beside a parameter's bound)
         if !self.inf.has_vars(&self.s.tcx, t) {
@@ -2213,8 +2217,16 @@ impl<'a> Ck<'a> {
     /// know every compiler-known impl, derive(Hash)'s, of an ADT's bound).
     fn blanket_fails(&self, i: usize, t: TyId) -> bool {
         let st = self.s.impls.self_ty(i);
-        let mut binds = alloc::vec![None; self.s.impls.generics(i) as usize];
-        if !self.may_bind(st, t, &mut binds) {
+        let n = self.s.impls.generics(i) as usize;
+        let mut stack_binds = [None; 8];
+        let mut heap_binds = Vec::new();
+        let binds: &mut [Option<TyId>] = if n <= 8 {
+            &mut stack_binds[..n]
+        } else {
+            heap_binds.resize(n, None);
+            &mut heap_binds
+        };
+        if !self.may_bind(st, t, binds) {
             return false;
         }
         // (G220: any self type, `impl<I: Marker> It for Box<I>` at
@@ -2238,16 +2250,30 @@ impl<'a> Ck<'a> {
         if tr == super::traits::COPY || s.compiler_known(tr) || self.env.iter().any(|e| e.tr == tr) {
             return true;
         }
-        (0..s.impls.len()).any(|j| {
-            if s.impls.tr(j) != tr {
-                return false;
+        let mut cur = s.impls.first_for(tr);
+        while cur != u32::MAX {
+            let j = cur as usize;
+            cur = s.impls.next_for(j);
+            let n = s.impls.generics(j) as usize;
+            let mut stack_binds = [None; 8];
+            let mut heap_binds = Vec::new();
+            let binds: &mut [Option<TyId>] = if n <= 8 {
+                &mut stack_binds[..n]
+            } else {
+                heap_binds.resize(n, None);
+                &mut heap_binds
+            };
+            if self.may_bind(s.impls.self_ty(j), t, binds)
+                && (depth == 0
+                    || s.impls[j].bounds.iter().all(|b| match *s.tcx.kind(b.ty) {
+                        TyKind::Param(q) => binds.get(q as usize).copied().flatten().is_none_or(|bt| self.may_hold(b.tr, bt, depth - 1)),
+                        _ => true,
+                    }))
+            {
+                return true;
             }
-            let mut binds = alloc::vec![None; s.impls.generics(j) as usize];
-            self.may_bind(s.impls.self_ty(j), t, &mut binds) && (depth == 0 || s.impls[j].bounds.iter().all(|b| match *s.tcx.kind(b.ty) {
-                TyKind::Param(q) => binds.get(q as usize).copied().flatten().is_none_or(|bt| self.may_hold(b.tr, bt, depth - 1)),
-                _ => true,
-            }))
-        })
+        }
+        false
     }
 
     /// may_match, binding the impl parameters of `pat` (below
@@ -2986,7 +3012,18 @@ impl<'a> Ck<'a> {
 
     /// Whether some impl of `tr`, or a bound, may be for `t`.
     fn has_impl_of(&self, tr: u32, t: TyId) -> bool {
-        self.env.iter().any(|b| b.ty == t && b.tr == tr) || (0..self.s.impls.len()).any(|i| self.s.impls.tr(i) == tr && self.may_match(self.s.impls.self_ty(i), t))
+        if self.env.iter().any(|b| b.ty == t && b.tr == tr) {
+            return true;
+        }
+        let mut cur = self.s.impls.first_for(tr);
+        while cur != u32::MAX {
+            let i = cur as usize;
+            cur = self.s.impls.next_for(i);
+            if self.may_match(self.s.impls.self_ty(i), t) {
+                return true;
+            }
+        }
+        false
     }
 
     /// `e` (a place) is used mutably, and so are the places it is made of
@@ -4904,8 +4941,11 @@ impl<'a> Ck<'a> {
             // `impl<I: Tr> Tr for &mut I` at `&mut [T]`)
             let known_st = (!self.inf.has_vars(&self.s.tcx, st)).then(|| self.inf.resolve(&mut self.s.tcx, st, st));
             let mut hit = false;
-            for k in 0..self.s.impls.len() {
-                if self.s.impls.tr(k) != tr || !self.may_match(self.s.impls.self_ty(k), st) {
+            let mut cur = self.s.impls.first_for(tr);
+            while cur != u32::MAX {
+                let k = cur as usize;
+                cur = self.s.impls.next_for(k);
+                if !self.may_match(self.s.impls.self_ty(k), st) {
                     continue;
                 }
                 // (or an inferred one's: G121, a trait's `as_ref` beside
