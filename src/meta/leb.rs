@@ -158,6 +158,7 @@ pub trait Fill {
 /// plus where it is and skipping.
 pub struct Win<'f> {
     buf: Vec<u8>,
+    len: usize,
     pos: usize,
     /// the section offset of `buf[0]`, and the section's length
     base: u32,
@@ -169,8 +170,8 @@ const WIN: usize = 4096;
 
 impl<'f> Win<'f> {
     pub fn of(buf: Vec<u8>) -> Win<'static> {
-        let end = buf.len() as u32;
-        Win { buf, pos: 0, base: 0, end, src: None }
+        let len = buf.len();
+        Win { buf, len, pos: 0, base: 0, end: len as u32, src: None }
     }
 
     pub fn into_buf(self) -> Vec<u8> {
@@ -178,7 +179,7 @@ impl<'f> Win<'f> {
     }
 
     pub fn over(src: &'f dyn Fill, end: u32) -> Win<'f> {
-        Win { buf: Vec::new(), pos: 0, base: 0, end, src: Some(src) }
+        Win { buf: Vec::new(), len: 0, pos: 0, base: 0, end, src: Some(src) }
     }
 
     /// The section offset read next.
@@ -190,11 +191,12 @@ impl<'f> Win<'f> {
     #[inline(never)]
     fn need(&mut self, n: usize) -> R<()> {
         // (not when the window holds the rest of the section)
-        let short = self.pos + n > self.buf.len() && self.base as usize + self.buf.len() < self.end as usize;
+        let short = self.pos + n > self.len && self.base as usize + self.len < self.end as usize;
         if let (Some(s), true) = (self.src, short) {
             let at = self.at().min(self.end);
             let want = (n.max(WIN) as u32).min(self.end - at);
             s.fill_into(at, want, &mut self.buf)?;
+            self.len = self.buf.len();
             (self.base, self.pos) = (at, 0);
         }
         Ok(())
@@ -202,14 +204,15 @@ impl<'f> Win<'f> {
 
     #[inline(never)]
     pub fn u32(&mut self) -> R<u32> {
-        if let Some(&x) = self.buf.get(self.pos) {
+        if self.pos < self.len {
+            let x = self.buf[self.pos];
             if x < 0x80 {
                 self.pos += 1;
                 return Ok(x as u32);
             }
         }
         self.need(5)?;
-        let mut r = Rd::new(&self.buf[self.pos..]);
+        let mut r = Rd::new(&self.buf[self.pos..self.len]);
         let v = r.u32();
         self.pos += r.pos;
         v
@@ -217,14 +220,15 @@ impl<'f> Win<'f> {
 
     #[inline(never)]
     pub fn u(&mut self) -> R<u64> {
-        if let Some(&x) = self.buf.get(self.pos) {
+        if self.pos < self.len {
+            let x = self.buf[self.pos];
             if x < 0x80 {
                 self.pos += 1;
                 return Ok(x as u64);
             }
         }
         self.need(10)?;
-        let mut r = Rd::new(&self.buf[self.pos..]);
+        let mut r = Rd::new(&self.buf[self.pos..self.len]);
         let v = r.u();
         self.pos += r.pos;
         v
@@ -242,18 +246,20 @@ impl<'f> Win<'f> {
     pub fn bytes(&mut self) -> R<&[u8]> {
         let n = self.u32()? as usize;
         self.need(n)?;
-        let s = self.buf.get(self.pos..self.pos + n).ok_or_else(|| bad(Error::Truncated))?;
-        self.pos += n;
+        let end = self.pos.checked_add(n).filter(|&e| e <= self.len).ok_or_else(|| bad(Error::Truncated))?;
+        let s = &self.buf[self.pos..end];
+        self.pos = end;
         Ok(s)
     }
 
     /// Past `n` bytes.
     pub fn skip(&mut self, n: usize) {
         self.pos += n;
-        if self.pos > self.buf.len() {
-            // beyond the window: the next read fills from there
+        if self.pos > self.len {
+            // beyond the window: the next read fills from there, reusing `buf`
             self.base += self.pos as u32;
-            (self.pos, self.buf) = (0, Vec::new());
+            self.pos = 0;
+            self.len = 0;
         }
     }
 }

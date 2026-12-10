@@ -816,7 +816,12 @@ impl<P: Pread> Rmeta<P> {
         if off.checked_add(len).is_none_or(|e| e > l) {
             return Err(bad(Error::OutOfRange));
         }
-        buf.resize(len as usize, 0);
+        let n = len as usize;
+        if buf.capacity() < n {
+            *buf = alloc::vec![0u8; n];
+        } else {
+            buf.resize(n, 0);
+        }
         self.p.pread(o as u64 + off as u64, buf)
     }
 
@@ -902,7 +907,12 @@ impl<P: Pread> Rmeta<P> {
         if a > b || b > self.secs[0].0 {
             return Err(bad(Error::NotRmeta));
         }
-        buf.resize((b - a) as usize, 0);
+        let n = (b - a) as usize;
+        if buf.capacity() < n {
+            *buf = alloc::vec![0u8; n];
+        } else {
+            buf.resize(n, 0);
+        }
         self.p.pread(a as u64, buf)?;
         Ok(true)
     }
@@ -1090,9 +1100,11 @@ impl<P: Pread> Rmeta<P> {
             if i % DATA_GROUP == 0 {
                 data.push(r.pos as u32);
             }
-            let _d = get_data(&mut r, &m)?;
-            #[cfg(not(feature = "small"))]
-            if lazy.is_none() {
+            if lazy.is_some() {
+                skip_data(&mut r, &m)?;
+            } else {
+                let _d = get_data(&mut r, &m)?;
+                #[cfg(not(feature = "small"))]
                 tcx.data.push(_d);
             }
         }
@@ -1245,6 +1257,7 @@ fn intern_tys(s: &[u8], tcx: &mut Tcx, m: &mut Remap) -> R<()> {
     let mut r = Rd::new(s);
     let n = r.count()?;
     m.tys.reserve_exact(n);
+    let mut buf: Vec<TyId> = Vec::new();
     for i in 0..n {
         let tag = r.byte()?;
         // a component: an earlier live entry
@@ -1252,65 +1265,96 @@ fn intern_tys(s: &[u8], tcx: &mut Tcx, m: &mut Remap) -> R<()> {
             let x = r.u32()? as usize;
             Ok(if x < i { Some(m.tys[x]).filter(|&t| t != DEAD_TY) } else { None })
         };
-        let ts = |r: &mut Rd, m: &Remap| -> R<Option<Vec<TyId>>> {
+        let ts = |r: &mut Rd, m: &Remap, buf: &mut Vec<TyId>| -> R<bool> {
             let k = r.count()?;
-            let mut v = Vec::with_capacity(k);
+            buf.clear();
             let mut ok = true;
             for _ in 0..k {
                 match t(r, m)? {
-                    Some(x) => v.push(x),
+                    Some(x) => buf.push(x),
                     None => ok = false,
                 }
             }
-            Ok(ok.then_some(v))
+            Ok(ok)
         };
-        let k = match tag {
-            0 => Some(TyKind::Bool),
-            1 => Some(TyKind::Char),
-            2 => Some(TyKind::Int(*INTS.get(r.byte()? as usize).ok_or_else(|| bad(Error::Corrupt))?)),
-            3 => Some(TyKind::Float(if r.byte()? == 0 { FloatTy::F32 } else { FloatTy::F64 })),
-            4 => Some(TyKind::Str),
-            5 => Some(TyKind::Never),
-            6 => ts(&mut r, m)?.map(TyKind::Tuple),
+        let id = match tag {
+            0 => tcx.intern(TyKind::Bool),
+            1 => tcx.intern(TyKind::Char),
+            2 => tcx.intern(TyKind::Int(*INTS.get(r.byte()? as usize).ok_or_else(|| bad(Error::Corrupt))?)),
+            3 => tcx.intern(TyKind::Float(if r.byte()? == 0 { FloatTy::F32 } else { FloatTy::F64 })),
+            4 => tcx.intern(TyKind::Str),
+            5 => tcx.intern(TyKind::Never),
+            6 => {
+                if ts(&mut r, m, &mut buf)? {
+                    tcx.intern_ref(crate::ty::TyRef::Tuple(&buf))
+                } else {
+                    DEAD_TY
+                }
+            }
             7 | 8 => {
                 let mu = if r.byte()? == 0 { Mutbl::Not } else { Mutbl::Mut };
-                t(&mut r, m)?.map(|x| if tag == 7 { TyKind::Ref(mu, x) } else { TyKind::RawPtr(mu, x) })
+                match t(&mut r, m)? {
+                    Some(x) => tcx.intern(if tag == 7 { TyKind::Ref(mu, x) } else { TyKind::RawPtr(mu, x) }),
+                    None => DEAD_TY,
+                }
             }
             9 => {
                 let x = t(&mut r, m)?;
                 let len = r.u32()?;
-                x.map(|x| TyKind::Array(x, len))
+                match x {
+                    Some(x) => tcx.intern(TyKind::Array(x, len)),
+                    None => DEAD_TY,
+                }
             }
-            10 => t(&mut r, m)?.map(TyKind::Slice),
+            10 => match t(&mut r, m)? {
+                Some(x) => tcx.intern(TyKind::Slice(x)),
+                None => DEAD_TY,
+            },
             11 => {
                 let a = m.adt(r.u32()?)?;
-                ts(&mut r, m)?.map(|v| TyKind::Adt(a, v))
+                if ts(&mut r, m, &mut buf)? {
+                    tcx.intern_ref(crate::ty::TyRef::Adt(a, &buf))
+                } else {
+                    DEAD_TY
+                }
             }
             12 => {
                 let f = m.func(r.u32()?)?;
-                ts(&mut r, m)?.map(|v| TyKind::FnDef(f, v))
+                if ts(&mut r, m, &mut buf)? {
+                    tcx.intern_ref(crate::ty::TyRef::FnDef(f, &buf))
+                } else {
+                    DEAD_TY
+                }
             }
             13 => {
-                let ps = ts(&mut r, m)?;
+                let ok = ts(&mut r, m, &mut buf)?;
                 let ret = t(&mut r, m)?;
-                ps.zip(ret).map(|(p, x)| TyKind::FnPtr(p, x))
+                match (ok, ret) {
+                    (true, Some(x)) => tcx.intern_ref(crate::ty::TyRef::FnPtr(&buf, x)),
+                    _ => DEAD_TY,
+                }
             }
-            14 => Some(TyKind::Param(r.u32()?)),
+            14 => tcx.intern(TyKind::Param(r.u32()?)),
             15 => {
                 let c = m.closure(r.u32()?)?;
-                ts(&mut r, m)?.map(|v| TyKind::Closure(c, v))
+                if ts(&mut r, m, &mut buf)? {
+                    tcx.intern_ref(crate::ty::TyRef::Closure(c, &buf))
+                } else {
+                    DEAD_TY
+                }
             }
             16 => {
                 let tr = r.u32()?;
-                ts(&mut r, m)?.map(|v| TyKind::Dyn(tr, v))
+                if ts(&mut r, m, &mut buf)? {
+                    tcx.intern_ref(crate::ty::TyRef::Dyn(tr, &buf))
+                } else {
+                    DEAD_TY
+                }
             }
-            255 => None,
+            255 => DEAD_TY,
             _ => return Err(bad(Error::Corrupt)),
         };
-        m.tys.push(match k {
-            Some(k) => tcx.intern(k),
-            None => DEAD_TY,
-        });
+        m.tys.push(id);
     }
     Ok(())
 }
@@ -1399,6 +1443,69 @@ fn get_fn(r: &mut Rd, m: &Remap) -> R<FnDef> {
         FnKind::Local
     };
     Ok(FnDef { name, symbol, kind, params, ret, diverges: fl & 2 != 0, regions, span, file, generics, copy_params, instance_of })
+}
+
+fn skip_data(r: &mut Rd, m: &Remap) -> R<()> {
+    match r.byte()? {
+        0 => {
+            r.bytes()?;
+        }
+        1 => {
+            m.file(r.u32()?)?;
+            r.u32()?;
+            r.u32()?;
+        }
+        2 => {
+            r.u32()?;
+            r.u32()?;
+            r.u32()?;
+            r.byte()?;
+            r.byte()?;
+            r.byte()?;
+        }
+        3 => {
+            core::str::from_utf8(r.bytes()?).map_err(|_| bad(Error::Corrupt))?;
+        }
+        4 => {
+            m.ty(r.u32()?)?;
+            skip_data_val(r, m)?;
+        }
+        5 => {
+            m.ty(r.u32()?)?;
+            let n = r.count()?;
+            for _ in 0..n {
+                if let Some(f) = get_opt(r)? {
+                    m.func(f)?;
+                }
+            }
+        }
+        _ => return Err(bad(Error::Corrupt)),
+    }
+    Ok(())
+}
+
+fn skip_data_val(r: &mut Rd, m: &Remap) -> R<()> {
+    let tag = r.byte()?;
+    match tag {
+        0 | 1 => {
+            r.u()?;
+        }
+        2 => {}
+        3 | 4 => {
+            m.data(r.u32()?)?;
+        }
+        5 | 6 => {
+            if tag == 6 {
+                r.u32()?;
+            }
+            let k = r.count()?;
+            for _ in 0..k {
+                skip_data_val(r, m)?;
+            }
+        }
+        _ => return Err(bad(Error::Corrupt)),
+    }
+    Ok(())
 }
 
 fn get_data(r: &mut Rd, m: &Remap) -> R<DataDef> {
