@@ -166,26 +166,57 @@ fn transfer<A: Analysis>(a: &A, body: &Body, bb: usize, s: &mut BitSet) {
     }
 }
 
+/// Reusable working memory for [`iterate_into`], shared across `moves` and
+/// `loans` passes and across bodies (capped at `FLOW_SCRATCH_MAX`).
+#[derive(Default)]
+pub struct FlowScratch {
+    pub at: BitMatrix,
+    pub tmp: BitSet,
+    queued: BitSet,
+    work: Vec<u32>,
+}
+
+const FLOW_SCRATCH_MAX: usize = 16 * 1024;
+
+impl FlowScratch {
+    pub fn trim(&mut self) {
+        let bytes = self.at.cap_bytes() + self.tmp.cap_bytes() + self.queued.cap_bytes() + self.work.capacity() * 4;
+        if bytes > FLOW_SCRATCH_MAX {
+            *self = FlowScratch::default();
+        }
+    }
+}
+
 /// The fixpoint. Block transfer functions are not stored: a block's
 /// effects are re-applied each time it is visited, which costs a little
 /// time and saves two sets per block (plan 4.3).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn iterate<A: Analysis>(a: &A, body: &Body, cfg: &Cfg) -> Results {
+    let mut sc = FlowScratch::default();
+    iterate_into(a, body, cfg, &mut sc);
+    Results { at: sc.at }
+}
+
+/// Like [`iterate`], storing results in `sc.at` and reusing `sc`'s buffers.
+pub fn iterate_into<A: Analysis>(a: &A, body: &Body, cfg: &Cfg, sc: &mut FlowScratch) {
     let n = body.blocks.len();
     let d = a.domain();
-    let mut at = BitMatrix::new(n, d);
-    let mut tmp = BitSet::new(d);
+    sc.at.reset(n, d);
+    sc.tmp.reset(d);
     if !A::BACKWARD && n > 0 {
-        a.boundary(&mut tmp);
-        at.union_row_with(0, tmp.raw());
+        a.boundary(&mut sc.tmp);
+        sc.at.union_row_with(0, sc.tmp.raw());
     }
-    let mut queued = BitSet::new(n);
-    let mut work: Vec<u32> = Vec::with_capacity(n);
+    sc.queued.reset(n);
+    sc.work.clear();
+    sc.work.reserve(n);
     // Pop order: forward from block 0, backward from the last block.
     for i in 0..n {
         let b = if A::BACKWARD { i } else { n - 1 - i };
-        work.push(b as u32);
-        queued.insert(b);
+        sc.work.push(b as u32);
+        sc.queued.insert(b);
     }
+    let (at, tmp, queued, work) = (&mut sc.at, &mut sc.tmp, &mut sc.queued, &mut sc.work);
     while let Some(b) = work.pop() {
         let b = b as usize;
         queued.remove(b);
@@ -193,7 +224,7 @@ pub fn iterate<A: Analysis>(a: &A, body: &Body, cfg: &Cfg) -> Results {
             continue; // its successors would gain nothing
         }
         tmp.copy_from_words(at.row(b));
-        transfer(a, body, b, &mut tmp);
+        transfer(a, body, b, tmp);
         if A::BACKWARD {
             for &p in cfg.preds(b) {
                 let p = p as usize;
@@ -211,20 +242,31 @@ pub fn iterate<A: Analysis>(a: &A, body: &Body, cfg: &Cfg) -> Results {
             });
         }
     }
-    Results { at }
 }
 
 /// Walk block `bb` of a forward analysis: `f(idx, state)` sees the state
 /// after `before` and before `effect` of each point.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn visit_forward<A: Analysis>(
     a: &A,
     body: &Body,
     res: &Results,
     bb: usize,
     s: &mut BitSet,
+    f: impl FnMut(usize, &BitSet),
+) {
+    visit_forward_at(a, body, &res.at, bb, s, f);
+}
+
+pub fn visit_forward_at<A: Analysis>(
+    a: &A,
+    body: &Body,
+    at: &BitMatrix,
+    bb: usize,
+    s: &mut BitSet,
     mut f: impl FnMut(usize, &BitSet),
 ) {
-    s.copy_from_words(res.at.row(bb));
+    s.copy_from_words(at.row(bb));
     for idx in 0..=body.blocks[bb].stmts.len() {
         a.before(body, bb, idx, s);
         f(idx, s);

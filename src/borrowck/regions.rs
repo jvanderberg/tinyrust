@@ -883,7 +883,7 @@ fn drop_live(cx: &Cx, lrow: &[u32], drops: &[super::moves::DropSite]) -> DropLiv
     let univ = cx.univ;
     let mut out = DropLive { owner: Vec::new(), ev: Vec::new() };
     let mut drow: Vec<u32> = Vec::new();
-    let mut live_drop = BitSet::new(body.blocks.len());
+    let mut live_drop = BitSet::default();
     let mut slots = Vec::new();
     for site in drops {
         if site.style == super::moves::DropStyle::Dead {
@@ -904,6 +904,7 @@ fn drop_live(cx: &Cx, lrow: &[u32], drops: &[super::moves::DropSite]) -> DropLiv
         if out.owner.is_empty() {
             out.owner = vec![NOTHING; nr];
             drow = vec![NOTHING; body.locals.len()];
+            live_drop = BitSet::new(body.blocks.len());
         }
         if drow[l] == NOTHING {
             drow[l] = out.ev.len() as u32;
@@ -978,6 +979,52 @@ pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[
         rep.warn(cx.body.span, "function too large for borrow checking; accepted unchecked");
         return None;
     }
+    let need_univ = cx.own_sig && univ > 1;
+    if nl == 0 && !need_univ {
+        return Some(Values {
+            m: BitMatrix::default(),
+            points,
+            univ: BitMatrix::default(),
+            issue: Vec::new(),
+            acts: Vec::new(),
+            escapes: BitSet::default(),
+        });
+    }
+    if nl == 0 {
+        let g = Graph::new(nr, &c.cons);
+        let mut stamp = vec![0u32; nr];
+        let mut stack = Vec::new();
+        let mut uv = BitMatrix::new(univ, univ);
+        let mut to_static = BitSet::default();
+        let has_to_static = !c.to_static.is_empty();
+        if has_to_static {
+            to_static = BitSet::new(nr);
+            for &r in &c.to_static {
+                if (r as usize) < nr {
+                    to_static.insert(r as usize);
+                }
+            }
+        }
+        let mut escapes = BitSet::new(univ);
+        for u in 1..univ {
+            g.reach(u as u32, &mut stamp, u as u32, &mut stack, |r| {
+                if (r as usize) < univ {
+                    uv.insert(u, r as usize);
+                }
+                if has_to_static && to_static.contains(r as usize) {
+                    escapes.insert(u);
+                }
+            });
+        }
+        return Some(Values {
+            m: BitMatrix::default(),
+            points,
+            univ: uv,
+            issue: Vec::new(),
+            acts: Vec::new(),
+            escapes,
+        });
+    }
     // What each region is: a local's (its owner), a loan's, or neither.
     let mut owner = vec![NOTHING; nr];
     let lrow = &c.lrow;
@@ -1029,24 +1076,32 @@ pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[
         });
     }
     super::lap(13, &mut t);
-    let mut uv = BitMatrix::new(univ, univ);
-    let mut to_static = BitSet::new(nr);
-    for &r in &c.to_static {
-        if (r as usize) < nr {
-            to_static.insert(r as usize);
+    let mut uv = BitMatrix::default();
+    let mut escapes = BitSet::default();
+    if need_univ {
+        uv = BitMatrix::new(univ, univ);
+        let mut to_static = BitSet::default();
+        let has_to_static = !c.to_static.is_empty();
+        if has_to_static {
+            to_static = BitSet::new(nr);
+            for &r in &c.to_static {
+                if (r as usize) < nr {
+                    to_static.insert(r as usize);
+                }
+            }
         }
-    }
-    let mut escapes = BitSet::new(univ);
-    for u in 0..univ {
-        let mark = (nl + 1 + u) as u32;
-        g.reach(u as u32, &mut stamp, mark, &mut stack, |r| {
-            if (r as usize) < univ {
-                uv.insert(u, r as usize);
-            }
-            if to_static.contains(r as usize) {
-                escapes.insert(u);
-            }
-        });
+        escapes = BitSet::new(univ);
+        for u in 1..univ {
+            let mark = (nl + 1 + u) as u32;
+            g.reach(u as u32, &mut stamp, mark, &mut stack, |r| {
+                if (r as usize) < univ {
+                    uv.insert(u, r as usize);
+                }
+                if has_to_static && to_static.contains(r as usize) {
+                    escapes.insert(u);
+                }
+            });
+        }
     }
     rep.stats.note_bytes(bytes + g.bytes() + nr * 12);
     drop((g, stamp, owner, loan_of));
@@ -1433,7 +1488,7 @@ fn push_succs(body: &Body, bb: usize, idx: usize, stack: &mut Vec<(u32, u32)>) {
 /// fn can name a closure type, and a body sema builds twice (a match
 /// guard's closure) is caught too.
 pub fn check_universal(cx: &Cx, v: &Values, rep: &mut Report) {
-    if !cx.own_sig {
+    if !cx.own_sig || cx.univ <= 1 {
         return;
     }
     // In a closure's body: Some(the environment reference's region, if a

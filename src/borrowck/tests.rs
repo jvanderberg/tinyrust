@@ -4466,6 +4466,7 @@ fn profile_file() {
     let mut tm = [0f64; 4];
     let mut na = [0usize; 4];
     let allocs = || NALLOC.with(|n| n.get());
+    let mut flow = dataflow::FlowScratch::default();
     for _ in 0..reps {
         for b in &k.bodies {
             let (t, a) = (std::time::Instant::now(), allocs());
@@ -4474,11 +4475,13 @@ fn profile_file() {
             tm[0] += t.elapsed().as_secs_f64();
             na[0] += allocs() - a;
             let (t, a) = (std::time::Instant::now(), allocs());
-            let drops = moves::check(&cx, &mut rep, &cfg);
+            let drops = moves::check(&cx, &mut rep, &cfg, &mut flow);
+            flow.trim();
             tm[1] += t.elapsed().as_secs_f64();
             na[1] += allocs() - a;
             let (t, a) = (std::time::Instant::now(), allocs());
-            loans::check(cx, &mut rep, &cfg, &drops.drops);
+            loans::check(cx, &mut rep, &cfg, &drops.drops, &mut flow);
+            flow.trim();
             tm[2] += t.elapsed().as_secs_f64();
             na[2] += allocs() - a;
         }

@@ -231,12 +231,13 @@ impl VarianceRef<'_> {
     }
 }
 
-/// Crate-wide `AdtVariance` cache shared across bodies in a compile;
-/// recomputes only if new `adt_regions` entries are appended.
+/// Crate-wide `AdtVariance` and dataflow scratch cache shared across bodies
+/// in a compile; recomputes `var` only if new `adt_regions` entries are appended.
 #[derive(Default)]
 pub struct VarianceCache {
     var: places::AdtVariance,
     len: usize,
+    flow: dataflow::FlowScratch,
 }
 
 impl VarianceCache {
@@ -326,7 +327,11 @@ pub fn check_and_elaborate(tcx: &mut Tcx, body: &mut Body) -> Vec<Diag> {
 /// Like [`check_and_elaborate`], reusing a crate-wide [`VarianceCache`]
 /// across streamed bodies so `AdtVariance::compute` isn't re-run per body.
 pub fn check_and_elaborate_cached(tcx: &mut Tcx, body: &mut Body, cache: &mut VarianceCache) -> Vec<Diag> {
-    let mut out = check_with(tcx, body, &Config::default(), Some(cache.get(tcx)));
+    if cache.len != tcx.adt_regions.len() {
+        cache.var = places::AdtVariance::compute(tcx);
+        cache.len = tcx.adt_regions.len();
+    }
+    let mut out = check_with(tcx, body, &Config::default(), Some(&cache.var), &mut cache.flow);
     if !out.diags.iter().any(|d| d.level == Level::Error) {
         if let Some(sp) = elab::elaborate(tcx, body, &out.drops) {
             let mut rep = Report::new(body.file);
@@ -344,7 +349,8 @@ pub fn elaborate(tcx: &mut Tcx, body: &mut Body) {
         let mut rep = Report::new(body.file);
         // `moves::check` never consults `adt_var`: skip `AdtVariance::compute`.
         let cx = regions::renumber_with(tcx, body, true, &mut rep, VarianceRef::Owned(places::AdtVariance::default()));
-        moves::check(&cx, &mut rep, &Config::default())
+        let mut flow = dataflow::FlowScratch::default();
+        moves::check(&cx, &mut rep, &Config::default(), &mut flow)
     };
     // (Unchecked: a missing box_free can't be reported here; sema
     // provides one for every Box it moves out of.)
@@ -353,10 +359,11 @@ pub fn elaborate(tcx: &mut Tcx, body: &mut Body) {
 
 /// Check one body.
 pub fn check(tcx: &Tcx, body: &Body, cfg: &Config) -> Outcome {
-    check_with(tcx, body, cfg, None)
+    let mut flow = dataflow::FlowScratch::default();
+    check_with(tcx, body, cfg, None, &mut flow)
 }
 
-fn check_with(tcx: &Tcx, body: &Body, cfg: &Config, var: Option<&places::AdtVariance>) -> Outcome {
+fn check_with(tcx: &Tcx, body: &Body, cfg: &Config, var: Option<&places::AdtVariance>, flow: &mut dataflow::FlowScratch) -> Outcome {
     let mut rep = Report::new(body.file);
     let vr = match var {
         Some(v) => VarianceRef::Borrowed(v),
@@ -367,7 +374,7 @@ fn check_with(tcx: &Tcx, body: &Body, cfg: &Config, var: Option<&places::AdtVari
     rep.stats.points = cx.cfg.points() as u32;
     rep.stats.locals = body.locals.len() as u32;
     rep.stats.hold(cx.cfg.bytes() + cx.local_rty.len() * core::mem::size_of::<Rty>() + cx.pool.len() * 4);
-    let drops = moves::check(&cx, &mut rep, cfg);
-    loans::check(cx, &mut rep, cfg, &drops.drops);
+    let drops = moves::check(&cx, &mut rep, cfg, flow);
+    loans::check(cx, &mut rep, cfg, &drops.drops, flow);
     Outcome { diags: rep.diags, drops, stats: rep.stats }
 }

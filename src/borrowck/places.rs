@@ -66,8 +66,11 @@ fn nregions_in<'a>(tcx: &'a Tcx, t: TyId, frames: &mut [&'a [TyId]; 16], nframes
             if nframes >= frames.len() {
                 return 0;
             }
+            let prev = frames[nframes];
             frames[nframes] = ts.as_slice();
-            d.upvars.iter().map(|u| nregions_in(tcx, u.ty, frames, nframes + 1)).sum()
+            let sum = d.upvars.iter().map(|u| nregions_in(tcx, u.ty, frames, nframes + 1)).sum();
+            frames[nframes] = prev;
+            sum
         }
         _ => 0,
     }

@@ -22,8 +22,15 @@ impl BitSet {
     pub fn new(bits: usize) -> BitSet {
         BitSet { w: vec![0; words(bits)] }
     }
+    pub fn reset(&mut self, bits: usize) {
+        self.w.clear();
+        self.w.resize(words(bits), 0);
+    }
     pub fn bytes(&self) -> usize {
         self.w.len() * 4
+    }
+    pub fn cap_bytes(&self) -> usize {
+        self.w.capacity() * 4
     }
     #[inline(always)]
     pub fn contains(&self, i: usize) -> bool {
@@ -133,6 +140,7 @@ impl Iterator for Iter<'_> {
 }
 
 /// `rows` bitsets of `cols` bits each, in one allocation.
+#[derive(Default)]
 pub struct BitMatrix {
     stride: usize,
     w: Vec<u32>,
@@ -143,8 +151,16 @@ impl BitMatrix {
         let stride = words(cols);
         BitMatrix { stride, w: vec![0; rows * stride] }
     }
+    pub fn reset(&mut self, rows: usize, cols: usize) {
+        self.stride = words(cols);
+        self.w.clear();
+        self.w.resize(rows * self.stride, 0);
+    }
     pub fn bytes(&self) -> usize {
         self.w.len() * 4
+    }
+    pub fn cap_bytes(&self) -> usize {
+        self.w.capacity() * 4
     }
     #[inline(always)]
     pub fn contains(&self, r: usize, c: usize) -> bool {

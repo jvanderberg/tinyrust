@@ -935,7 +935,7 @@ impl Checker<'_, '_> {
 }
 
 /// Run the initialization analysis and report its errors.
-pub fn check(cx: &Cx, rep: &mut Report, cfg: &Config) -> DropElab {
+pub fn check(cx: &Cx, rep: &mut Report, cfg: &Config, flow: &mut dataflow::FlowScratch) -> DropElab {
     #[cfg(test)]
     let mut t = std::time::Instant::now();
     #[cfg(not(test))]
@@ -944,8 +944,8 @@ pub fn check(cx: &Cx, rep: &mut Report, cfg: &Config) -> DropElab {
     let n = mp.len();
     let mut out = DropElab { paths: MovePaths { paths: Vec::new(), root: Vec::new(), boxes: false }, drops: Vec::new(), flagged: BitSet::new(n), events: Vec::new() };
     rep.stats.move_paths = n as u32;
-    let flow = dataflow::flow_bytes(cx.body.blocks.len(), 4 * n);
-    if flow > cfg.max_flow_bytes {
+    let flow_bytes = dataflow::flow_bytes(cx.body.blocks.len(), 4 * n);
+    if flow_bytes > cfg.max_flow_bytes {
         rep.warn(cx.body.span, "function too large for move checking; accepted unchecked");
         // Drop elaboration without the analysis: every part maybe
         // initialized and maybe not, so every drop goes by flags (correct,
@@ -974,14 +974,14 @@ pub fn check(cx: &Cx, rep: &mut Report, cfg: &Config) -> DropElab {
         return out;
     }
     let a = InitAnalysis { cx, mp: &mp, n };
-    let res = dataflow::iterate(&a, cx.body, &cx.cfg);
+    dataflow::iterate_into(&a, cx.body, &cx.cfg, flow);
     super::lap(6, &mut t);
-    rep.stats.note_bytes(flow + mp.bytes());
-    let mut state = BitSet::new(4 * n);
+    rep.stats.note_bytes(flow_bytes + mp.bytes());
     let mut ck = Checker { cx, rep, mp: &mp, n, at: (0, 0), uninit_reported: BitSet::new(cx.body.locals.len()), tmp: BitSet::default() };
     for bb in 0..cx.body.blocks.len() {
-        dataflow::visit_forward(&a, cx.body, &res, bb, &mut state, |idx, s| ck.point(s, bb, idx, &mut out));
+        dataflow::visit_forward_at(&a, cx.body, &flow.at, bb, &mut flow.tmp, |idx, s| ck.point(s, bb, idx, &mut out));
     }
+    flow.trim();
     flag_events(&a, &mut out);
     super::lap(7, &mut t);
     out.paths = mp;

@@ -581,7 +581,7 @@ fn msg(code: &str) -> &'static str {
     }
 }
 
-pub fn check(mut cx: Cx, rep: &mut Report, cfg: &Config, drops: &[super::moves::DropSite]) {
+pub fn check(mut cx: Cx, rep: &mut Report, cfg: &Config, drops: &[super::moves::DropSite], flow_sc: &mut dataflow::FlowScratch) {
     #[cfg(test)]
     let mut t = std::time::Instant::now();
     #[cfg(not(test))]
@@ -641,20 +641,20 @@ pub fn check(mut cx: Cx, rep: &mut Report, cfg: &Config, drops: &[super::moves::
         issuing.insert(cx.cfg.locate(l.point as usize).0);
     }
     let la = Loans { cx: &cx, c: &c, loans: &c.loans, scopes: &scopes, acts: &acts, off, by_local, marked, issuing, drops, any_univ: !scopes.univ.is_empty() };
-    let res = dataflow::iterate(&la, cx.body, &cx.cfg);
+    dataflow::iterate_into(&la, cx.body, &cx.cfg, flow_sc);
     super::lap(4, &mut t);
-    let mut state = BitSet::new(2 * n);
     let capture = captures(cx.body, &c.loans);
     let mut ck = Checker { la: &la, rep, at: 0, reported: Vec::new(), dead_done: BitSet::new(n), unwinds: Vec::new(), unwound: BitSet::new(n), capture };
     for bb in 0..cx.body.blocks.len() {
         // No loan in scope on entry and none issued: nothing to report.
-        if la.quiet(bb) && res.at.row(bb).iter().all(|&w| w == 0) {
+        if la.quiet(bb) && flow_sc.at.row(bb).iter().all(|&w| w == 0) {
             continue;
         }
         #[cfg(test)]
         super::PHASE_US.with(|p| p.borrow_mut()[14] += 1.0);
-        dataflow::visit_forward(&la, cx.body, &res, bb, &mut state, |idx, s| ck.point(s, bb, idx));
+        dataflow::visit_forward_at(&la, cx.body, &flow_sc.at, bb, &mut flow_sc.tmp, |idx, s| ck.point(s, bb, idx));
     }
+    flow_sc.trim();
     // A loan that holds every point and was in scope where the function
     // may unwind but at no return: its local dies on the unwind path.
     for (i, sp) in core::mem::take(&mut ck.unwinds) {
