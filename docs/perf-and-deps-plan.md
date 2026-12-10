@@ -128,21 +128,30 @@ Every change in this plan must respect:
 
 ---
 
-## Verified Results (Before → After)
+## Verified Results (Before → Wave 1 → Wave 2+3)
 
-| Metric | Before | After | Delta |
-|---|---:|---:|---:|
-| Host `-Oz` LTO self-host (`src/selfhost.rs`) total | 2,911 ms | 1,839 ms | **-36.8% (1.58×)** |
-| — `analysis` | 1,722 ms | 902 ms | **-47.6% (1.91×)** |
-| — `borrowck` | 424 ms | 193 ms | **-54.5% (2.20×)** |
-| — `codegen` | 765 ms | 744 ms | **-2.7%** |
-| 40-run mixed `codeviz` CPU samples (1 kHz Mach) | 2,700 | 1,660 | **-38.5% (1.63×)** |
-| 40-run mixed `codeviz` heap allocations | 12,781,958 | 7,718,285 | **-39.6% (-5.06M)** |
-| 40-run mixed `codeviz` heap bytes | 658.8 MB | 591.4 MB | **-10.2% (-67.4 MB)** |
-| RP2350 `.text` (`build.sh --rp2350-linux`, budget 768 KiB) | 691,992 B (675 KiB) | 692,188 B (675 KiB) | +196 B (+0.03%) |
-| RP2350 `memcheck` (`std_btree`, budget 2,560 KiB) | 2,408 KiB | 2,408 KiB | **0 KiB** |
-| `harness/gate.sh full` (all 12 suites) | — | **12/12 PASS** (733 s) | 0 regressions |
-| `harness/bootstrap.sh` (3-stage self-hosting) | — | **`stage1.o == stage2.o`** | byte-for-byte identical |
+| Metric | Original Baseline | After Wave 1 | After Wave 2+3 | Total Delta |
+|---|---:|---:|---:|---:|
+| Host `-Oz` LTO self-host (`src/selfhost.rs`) total | 2,911 ms | 1,839 ms | **1,540 ms** | **-47.1% (1.89×)** |
+| — `analysis` | 1,722 ms | 902 ms | **651 ms** | **-62.2% (2.65×)** |
+| — `borrowck` | 424 ms | 193 ms | **189 ms** | **-55.4% (2.24×)** |
+| — `codegen` | 765 ms | 744 ms | **700 ms** | **-8.5%** |
+| 40-run mixed `codeviz` CPU samples (1 kHz Mach) | 2,700 | 1,660 | **1,333** | **-50.6% (2.03×)** |
+| 40-run mixed `codeviz` heap allocations | 12,781,958 | 7,718,285 | **4,130,395** | **-67.7% (-8.65M)** |
+| 40-run mixed `codeviz` heap bytes | 658.8 MB | 591.4 MB | **484.8 MB** | **-26.4% (-174.0 MB)** |
+| RP2350 `bench-compile.sh` (`std_iter_closures.rs`) | — | 163.22M insns | **135.47M insns** | **-17.0% (-27.75M vs W1)** |
+| RP2350 `.text` (`build.sh --rp2350-linux`, budget 768 KiB) | 691,992 B (675 KiB) | 692,188 B (675 KiB) | **697,916 B (681 KiB)** | +5.9 KiB (87 KiB headroom) |
+| RP2350 `memcheck` (`std_btree`, budget 2,560 KiB) | 2,408 KiB | 2,408 KiB | **2,436 KiB** | +28 KiB (124 KiB headroom) |
+| `harness/gate.sh full` (all 12 suites) | — | 12/12 PASS (733 s) | **12/12 PASS (623 s)** | **-110 s (-15.0%)** |
+| `harness/bootstrap.sh` (3-stage self-hosting) | — | `stage1.o == stage2.o` | **`stage1.o == stage2.o`** | byte-for-byte identical |
+
+### Wave 2 & Wave 3 Follow-Up Optimizations (Commits `a59b8a57`..`2e25fce1`)
+- [x] **W2.1 `sized_self` short-circuit + zero-alloc `unsized_tail` + `subst` fast paths** (`a59b8a57`): eliminated `Sema::sized_self` (11.6% CPU) and ~4.5M `TyId::to_vec`/`subst_all` allocs.
+- [x] **W2.2 `Paged64<T>` bitshift indexing for `TyStore`** (`81e67b0e`): replaced runtime integer division in `Tcx::kind` with `i >> 6` / `i & 63`, cutting `Paged::index` ARM instructions on `std_iter_closures.rs` by 43.9% (`6.59M → 3.69M`).
+- [x] **W2.3 Stack-buffer `lir::I::regs_buf`** (`97e5cfc9`): removed `dyn FnMut` indirect dispatch across LIR `operands`/`dce`/`reg_counts` (`67 → 23` incl CPU samples).
+- [x] **W2.4 Hash-indexed `Sema::instances` (`InstanceMap`)** (`6304cdb1`): eliminated O(N²) `Vec::insert` shifts during monomorphization and `import_std_from`.
+- [x] **W2.5 Reusable `lir::Func` + zero-alloc `regalloc::for_each_succ`/`has_succ`** (`bdaaf9c7`): eliminated 126k `successors` `Vec<Bb>` allocs and ~26.7 MB of `Vec<lir::I>` `grow_one` churn.
+- [x] **W3.1 Pooled `BodyScratch` + `Rmeta::body_blob_into` + `BodySink::body_ref`** (`2e25fce1`): recycled `Body`, `Vec<Stmt>`, and raw blob buffers across generic instantiations and streamed codegen, cutting another `-65.4 MB` from the 40-run mixed batch.
 
 ### Per-Hotspot & Dependency Edge Verification (`codeviz`)
 - `Sema::unique_symbol`: CPU incl `295 → 11` (-96.3%), self mem `67.2 MB (2.01M allocs) → 0.0 MB (0 allocs)`
