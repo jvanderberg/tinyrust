@@ -48,17 +48,20 @@ impl SemaRecords {
 }
 
 impl super::leb::Fill for SemaRecords {
-    fn fill(&self, off: u32, len: u32) -> R<Vec<u8>> {
-        self.read(off, len)
+    fn fill_into(&self, off: u32, len: u32, buf: &mut Vec<u8>) -> R<()> {
+        self.0.borrow_mut().read_in_into(super::Sec::Sema, off, len, buf)
     }
 }
 
 /// std's files' line tables, read one at a time when a location is asked.
-struct StdLines(Reader);
+struct StdLines(Reader, core::cell::RefCell<Vec<u8>>);
 
 impl crate::ty::LazyLines for StdLines {
     fn line_of(&self, off: u32, len: u32, at: u32) -> (u32, u32) {
-        let b = self.0.borrow_mut().read_in(super::Sec::Files, off, len).unwrap_or_default();
+        let mut b = self.1.borrow_mut();
+        if self.0.borrow_mut().read_in_into(super::Sec::Files, off, len, &mut b).is_err() {
+            b.clear();
+        }
         let mut r = super::leb::Rd::new(&b);
         let (mut line, mut start) = (0, 0u32);
         for i in 0..r.count().unwrap_or(0) as u32 {
@@ -67,6 +70,9 @@ impl crate::ty::LazyLines for StdLines {
                 break;
             }
             (line, start) = (i, s);
+        }
+        if b.capacity() > 4096 {
+            *b = Vec::new();
         }
         (line, start)
     }
@@ -225,7 +231,7 @@ impl StdLib {
         let lo = sy.len() as u32;
         let dups = sy.begin_lazy(Rc::new(Box::new(StdStrs(self.rm.clone(), ix, RefCell::default()))), n as usize).ok_or(Error::Corrupt)?;
         let pfx: Rc<Box<dyn super::LazyPrefixes>> = Rc::new(Box::new(StdPrefixes(self.rm.clone(), pfx, RefCell::default())));
-        let lines: Rc<Box<dyn crate::ty::LazyLines>> = Rc::new(Box::new(StdLines(self.rm.clone())));
+        let lines: Rc<Box<dyn crate::ty::LazyLines>> = Rc::new(Box::new(StdLines(self.rm.clone(), core::cell::RefCell::new(Vec::new()))));
         let (m, mut sum) = self.rm.borrow_mut().import_lazy(tcx, sy, lines, (lo, n, dups), pfx)?;
         self.remap = Rc::new(m);
         let at = core::mem::take(&mut sum.data);

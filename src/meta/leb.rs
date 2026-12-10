@@ -57,15 +57,25 @@ impl<'a> Rd<'a> {
 
     #[inline(never)]
     pub fn u(&mut self) -> R<u64> {
-        let mut v = 0u64;
-        let mut sh = 0;
+        let b = self.b;
+        let mut p = self.pos;
+        let x = *b.get(p).ok_or_else(|| bad(Error::Truncated))?;
+        p += 1;
+        if x < 0x80 {
+            self.pos = p;
+            return Ok(x as u64);
+        }
+        let mut v = (x & 0x7f) as u64;
+        let mut sh = 7;
         loop {
-            let x = self.byte()?;
+            let x = *b.get(p).ok_or_else(|| bad(Error::Truncated))?;
+            p += 1;
             if sh == 63 && x > 1 {
                 return Err(bad(Error::Truncated));
             }
             v |= ((x & 0x7f) as u64) << sh;
             if x < 0x80 {
+                self.pos = p;
                 return Ok(v);
             }
             sh += 7;
@@ -132,8 +142,8 @@ impl<'a> Rd<'a> {
 
 /// Where a [`Win`] reads its section from.
 pub trait Fill {
-    /// `len` bytes at `off` in the section.
-    fn fill(&self, off: u32, len: u32) -> R<Vec<u8>>;
+    /// `len` bytes at `off` in the section into `buf`, reusing its allocation.
+    fn fill_into(&self, off: u32, len: u32, buf: &mut Vec<u8>) -> R<()>;
 }
 
 /// A reader over a section read a window at a time (F3a: std's sema
@@ -172,26 +182,41 @@ impl<'f> Win<'f> {
         let short = self.pos + n > self.buf.len() && self.base as usize + self.buf.len() < self.end as usize;
         if let (Some(s), true) = (self.src, short) {
             let at = self.at().min(self.end);
-            self.buf = s.fill(at, (n.max(WIN) as u32).min(self.end - at))?;
+            let want = (n.max(WIN) as u32).min(self.end - at);
+            s.fill_into(at, want, &mut self.buf)?;
             (self.base, self.pos) = (at, 0);
         }
         Ok(())
     }
 
-    fn rd<T>(&mut self, n: usize, f: fn(&mut Rd) -> R<T>) -> R<T> {
-        self.need(n)?;
+    #[inline(never)]
+    pub fn u32(&mut self) -> R<u32> {
+        if let Some(&x) = self.buf.get(self.pos) {
+            if x < 0x80 {
+                self.pos += 1;
+                return Ok(x as u32);
+            }
+        }
+        self.need(5)?;
         let mut r = Rd::new(&self.buf[self.pos..]);
-        let v = f(&mut r);
+        let v = r.u32();
         self.pos += r.pos;
         v
     }
 
-    pub fn u32(&mut self) -> R<u32> {
-        self.rd(5, |r| r.u32())
-    }
-
+    #[inline(never)]
     pub fn u(&mut self) -> R<u64> {
-        self.rd(10, |r| r.u())
+        if let Some(&x) = self.buf.get(self.pos) {
+            if x < 0x80 {
+                self.pos += 1;
+                return Ok(x as u64);
+            }
+        }
+        self.need(10)?;
+        let mut r = Rd::new(&self.buf[self.pos..]);
+        let v = r.u();
+        self.pos += r.pos;
+        v
     }
 
     /// A count of what follows: no more than the bytes left.

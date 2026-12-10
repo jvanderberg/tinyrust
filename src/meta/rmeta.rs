@@ -805,11 +805,19 @@ impl<P: Pread> Rmeta<P> {
 
     /// `len` bytes at `off` in section `k` (one record of it).
     pub fn read_in(&mut self, k: Sec, off: u32, len: u32) -> R<Vec<u8>> {
+        let mut buf = Vec::new();
+        self.read_in_into(k, off, len, &mut buf)?;
+        Ok(buf)
+    }
+
+    /// Read `len` bytes from section `k` at `off` into `buf`, reusing its capacity.
+    pub fn read_in_into(&mut self, k: Sec, off: u32, len: u32, buf: &mut Vec<u8>) -> R<()> {
         let (o, l) = self.secs[k as usize];
         if off.checked_add(len).is_none_or(|e| e > l) {
             return Err(bad(Error::OutOfRange));
         }
-        self.read(o as u64 + off as u64, len)
+        buf.resize(len as usize, 0);
+        self.p.pread(o as u64 + off as u64, buf)
     }
 
     /// The str_index section's tables (G262).
