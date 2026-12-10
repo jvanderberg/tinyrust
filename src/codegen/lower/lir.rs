@@ -254,6 +254,88 @@ impl I {
         }
     }
 
+    /// Rename every virtual register operand in `self` through `alias`,
+    /// without `dyn FnMut` indirect dispatch.
+    fn remap(&mut self, alias: &[u32]) {
+        match self {
+            I::Dp { rd, rn, b, .. } => {
+                *rn = V(alias[rn.0 as usize]);
+                if let B2::R(v) | B2::Sh(v, _) = b {
+                    *v = V(alias[v.0 as usize]);
+                }
+                *rd = V(alias[rd.0 as usize]);
+            }
+            I::Mvn { rd, rm } | I::Shift { rd, rm, .. } | I::Ext { rd, rm, .. } => {
+                *rm = V(alias[rm.0 as usize]);
+                *rd = V(alias[rd.0 as usize]);
+            }
+            I::Test { rn, b, .. } => {
+                *rn = V(alias[rn.0 as usize]);
+                if let B2::R(v) | B2::Sh(v, _) = b {
+                    *v = V(alias[v.0 as usize]);
+                }
+            }
+            I::ShiftReg { rd, rn, rm, .. } | I::Mul { rd, rn, rm } | I::Div { rd, rn, rm, .. } => {
+                *rn = V(alias[rn.0 as usize]);
+                *rm = V(alias[rm.0 as usize]);
+                *rd = V(alias[rd.0 as usize]);
+            }
+            I::Imm { rd, .. } | I::Addr { rd, .. } | I::SetCond { rd, .. } => *rd = V(alias[rd.0 as usize]),
+            I::Lea { rd, base: b, .. } => {
+                if let Base::R(v) = b {
+                    *v = V(alias[v.0 as usize]);
+                }
+                *rd = V(alias[rd.0 as usize]);
+            }
+            I::Mla { rd, rn, rm, ra } | I::Mls { rd, rn, rm, ra } => {
+                *rn = V(alias[rn.0 as usize]);
+                *rm = V(alias[rm.0 as usize]);
+                *ra = V(alias[ra.0 as usize]);
+                *rd = V(alias[rd.0 as usize]);
+            }
+            I::Mull { lo, hi, rn, rm, .. } => {
+                *rn = V(alias[rn.0 as usize]);
+                *rm = V(alias[rm.0 as usize]);
+                *lo = V(alias[lo.0 as usize]);
+                *hi = V(alias[hi.0 as usize]);
+            }
+            I::Ld { rt, base: b, .. } | I::St { rt, base: b, .. } => {
+                *rt = V(alias[rt.0 as usize]);
+                if let Base::R(v) = b {
+                    *v = V(alias[v.0 as usize]);
+                }
+            }
+            I::LdX { rt, rn, rm, .. } | I::StX { rt, rn, rm, .. } => {
+                *rt = V(alias[rt.0 as usize]);
+                *rn = V(alias[rn.0 as usize]);
+                *rm = V(alias[rm.0 as usize]);
+            }
+            I::Copy { rd, rs } => {
+                *rs = V(alias[rs.0 as usize]);
+                *rd = V(alias[rd.0 as usize]);
+            }
+            I::Ldstm { rn, rs, n, .. } => {
+                *rn = V(alias[rn.0 as usize]);
+                for k in 0..*n as usize {
+                    rs[k] = V(alias[rs[k].0 as usize]);
+                }
+            }
+            I::Call { to, .. } => {
+                if let To::R(v) = to {
+                    *v = V(alias[v.0 as usize]);
+                }
+            }
+            I::Cbz { rn, .. } | I::Table { rn, .. } => *rn = V(alias[rn.0 as usize]),
+            I::Cmp64Eq { a0, a1, b0, b1 } => {
+                *a0 = V(alias[a0.0 as usize]);
+                *b0 = V(alias[b0.0 as usize]);
+                *a1 = V(alias[a1.0 as usize]);
+                *b1 = V(alias[b1.0 as usize]);
+            }
+            I::Ret { .. } | I::Bind(_) | I::B(_) | I::Bc(..) | I::Udf => {}
+        }
+    }
+
     /// Pack this instruction's register operands into `buf` as `(v.0 << 1) | def`,
     /// uses before definitions, returning the count written (at most 11).
     fn regs_buf(&self, buf: &mut [u32; 12]) -> usize {
@@ -1147,14 +1229,15 @@ fn binds(code: &[I], l: Lab) -> bool {
 /// nothing reads (a fat pointer's unused word, a value computed for a
 /// path that doesn't need it), to a fixpoint: their operands may die
 /// with them. Flag setters, stores, calls and the physical registers'
-/// definitions stay.
-fn dce(f: &mut Func, s: &mut Scratch) -> bool {
+/// definitions stay. Updates `counts` (from [`reg_counts`]) in place so
+/// neither subsequent DCE iterations nor [`fuse_index`]/[`coalesce`] need
+/// to re-scan `f.code`.
+fn dce(f: &mut Func, counts: &mut [u32]) -> bool {
     let mut any = false;
+    let mut buf = [0u32; 12];
     loop {
-        let uses = &mut s.nx;
-        reg_counts(&f.code, f.nv as usize, uses);
         let mut more = false;
-        for ins in f.code.iter_mut() {
+        for ins in f.code.iter_mut().rev() {
             let pure = matches!(
                 ins,
                 I::Dp { s: false, .. }
@@ -1177,19 +1260,22 @@ fn dce(f: &mut Func, s: &mut Scratch) -> bool {
             if !pure || matches!(*ins, I::Copy { rd, rs } if rd == rs) {
                 continue;
             }
-            let mut buf = [0u32; 12];
             let nr = ins.regs_buf(&mut buf);
             let mut dead = true;
             for &op in &buf[..nr] {
                 if op & 1 != 0 {
                     let v = op >> 1;
-                    if v < NPHYS || uses[v as usize] & 0xffff != 0 {
+                    if v < NPHYS || counts[v as usize] & 0xffff != 0 {
                         dead = false;
                         break;
                     }
                 }
             }
             if dead {
+                for &op in &buf[..nr] {
+                    let v = (op >> 1) as usize;
+                    counts[v] -= if op & 1 != 0 { 1 << 16 } else { 1 };
+                }
                 *ins = GONE;
                 more = true;
             }
@@ -1216,9 +1302,8 @@ fn reg_counts(code: &[I], n: usize, out: &mut Vec<u32>) {
 
 /// `t = rn + (rm << sh); ldr/str rt, [t]` with t used nowhere else: one
 /// `ldr/str rt, [rn, rm, lsl #sh]` (an array element at a variable index).
-fn fuse_index(f: &mut Func, s: &mut Scratch) -> bool {
-    let uses = &mut s.nx;
-    reg_counts(&f.code, f.nv as usize, uses);
+/// Reuses `counts` from [`dce`] and updates `t`'s count to 0 on fusion.
+fn fuse_index(f: &mut Func, counts: &mut [u32]) -> bool {
     let code = &mut f.code;
     let mut any = false;
     for i in 0..code.len().saturating_sub(1) {
@@ -1229,7 +1314,7 @@ fn fuse_index(f: &mut Func, s: &mut Scratch) -> bool {
             _ => continue,
         };
         // t: one definition and one use, the access's base
-        if t.0 < 16 || uses[t.0 as usize] != 1 << 16 | 1 || rn == t || rm == t || rm.0 < 16 && rm.0 > 12 {
+        if t.0 < 16 || counts[t.0 as usize] != 1 << 16 | 1 || rn == t || rm == t || rm.0 < 16 && rm.0 > 12 {
             continue;
         }
         let x = match code[i + 1] {
@@ -1239,6 +1324,7 @@ fn fuse_index(f: &mut Func, s: &mut Scratch) -> bool {
         };
         code[i] = x;
         code[i + 1] = GONE;
+        counts[t.0 as usize] = 0;
         any = true;
     }
     any
@@ -1251,10 +1337,10 @@ fn fuse_index(f: &mut Func, s: &mut Scratch) -> bool {
 /// register defined more than once (a loop variable) keeps its copies:
 /// they may be snapshots of an earlier value.
 /// `gone`: there are [`GONE`] copies to drop in any case.
+/// Uses `s.nx` (already populated by `reg_counts` and maintained by `dce`/`fuse_index`).
 fn coalesce(f: &mut Func, s: &mut Scratch, gone: bool) {
     let n = f.nv as usize;
-    let defs = &mut s.nx;
-    reg_counts(&f.code, n, defs);
+    let defs = &s.nx;
     let alias = &mut s.at;
     alias.clear();
     alias.extend(0..n as u32);
@@ -1267,7 +1353,10 @@ fn coalesce(f: &mut Func, s: &mut Scratch, gone: bool) {
             }
         }
     }
-    if !any && !gone {
+    if !any {
+        if gone {
+            f.code.retain(|ins| !matches!(*ins, I::Copy { rd, rs } if rd == rs));
+        }
         return;
     }
     // to the root (chains are acyclic: each link goes to an earlier def)
@@ -1279,7 +1368,7 @@ fn coalesce(f: &mut Func, s: &mut Scratch, gone: bool) {
         alias[v] = r;
     }
     f.code.retain_mut(|ins| {
-        ins.visit(&mut |v, _| *v = V(alias[v.0 as usize]));
+        ins.remap(alias);
         !matches!(*ins, I::Copy { rd, rs } if rd == rs)
     });
 }
@@ -1307,10 +1396,11 @@ pub fn allocate_into(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<()> 
     }
     let pool = &pool[..np];
     let g = tidy(f, s);
-    let g = dce(f, s) | g;
-    let g = fuse_index(f, s) | g;
+    reg_counts(&f.code, f.nv as usize, &mut s.nx);
+    let g = dce(f, &mut s.nx) | g;
+    let g = fuse_index(f, &mut s.nx) | g;
     coalesce(f, s, g);
-    if f.code.capacity() > f.code.len() + 256 {
+    if f.code.capacity() > 512 && f.code.capacity() > f.code.len() + 256 {
         f.code.shrink_to_fit();
     }
     for _round in 0..32 {
