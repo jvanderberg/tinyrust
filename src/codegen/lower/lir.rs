@@ -254,113 +254,150 @@ impl I {
         }
     }
 
-    fn regs(&self, f: &mut dyn FnMut(V, bool)) {
-        match self {
+    /// Pack this instruction's register operands into `buf` as `(v.0 << 1) | def`,
+    /// uses before definitions, returning the count written (at most 11).
+    fn regs_buf(&self, buf: &mut [u32; 12]) -> usize {
+        let mut n = 0usize;
+        match *self {
             I::Dp { rd, rn, b, .. } => {
-                f(*rn, false);
+                buf[0] = rn.0 << 1;
+                n = 1;
                 if let B2::R(v) | B2::Sh(v, _) = b {
-                    f(*v, false);
+                    buf[n] = v.0 << 1;
+                    n += 1;
                 }
-                f(*rd, true);
+                buf[n] = rd.0 << 1 | 1;
+                n += 1;
             }
             I::Mvn { rd, rm } | I::Shift { rd, rm, .. } | I::Ext { rd, rm, .. } => {
-                f(*rm, false);
-                f(*rd, true);
+                buf[0] = rm.0 << 1;
+                buf[1] = rd.0 << 1 | 1;
+                n = 2;
             }
             I::Test { rn, b, .. } => {
-                f(*rn, false);
+                buf[0] = rn.0 << 1;
+                n = 1;
                 if let B2::R(v) | B2::Sh(v, _) = b {
-                    f(*v, false);
+                    buf[1] = v.0 << 1;
+                    n = 2;
                 }
             }
             I::ShiftReg { rd, rn, rm, .. } | I::Mul { rd, rn, rm } | I::Div { rd, rn, rm, .. } => {
-                f(*rn, false);
-                f(*rm, false);
-                f(*rd, true);
+                buf[0] = rn.0 << 1;
+                buf[1] = rm.0 << 1;
+                buf[2] = rd.0 << 1 | 1;
+                n = 3;
             }
-            I::Imm { rd, .. } | I::Addr { rd, .. } | I::SetCond { rd, .. } => f(*rd, true),
+            I::Imm { rd, .. } | I::Addr { rd, .. } | I::SetCond { rd, .. } => {
+                buf[0] = rd.0 << 1 | 1;
+                n = 1;
+            }
             I::Lea { rd, base: b, .. } => {
                 if let Base::R(v) = b {
-                    f(*v, false);
+                    buf[0] = v.0 << 1;
+                    n = 1;
                 }
-                f(*rd, true);
+                buf[n] = rd.0 << 1 | 1;
+                n += 1;
             }
             I::Mla { rd, rn, rm, ra } | I::Mls { rd, rn, rm, ra } => {
-                f(*rn, false);
-                f(*rm, false);
-                f(*ra, false);
-                f(*rd, true);
+                buf[0] = rn.0 << 1;
+                buf[1] = rm.0 << 1;
+                buf[2] = ra.0 << 1;
+                buf[3] = rd.0 << 1 | 1;
+                n = 4;
             }
             I::Mull { lo, hi, rn, rm, .. } => {
-                f(*rn, false);
-                f(*rm, false);
-                f(*lo, true);
-                f(*hi, true);
+                buf[0] = rn.0 << 1;
+                buf[1] = rm.0 << 1;
+                buf[2] = lo.0 << 1 | 1;
+                buf[3] = hi.0 << 1 | 1;
+                n = 4;
             }
             I::Ld { rt, base: b, .. } => {
                 if let Base::R(v) = b {
-                    f(*v, false);
+                    buf[0] = v.0 << 1;
+                    n = 1;
                 }
-                f(*rt, true);
+                buf[n] = rt.0 << 1 | 1;
+                n += 1;
             }
             I::St { rt, base: b, .. } => {
-                f(*rt, false);
+                buf[0] = rt.0 << 1;
+                n = 1;
                 if let Base::R(v) = b {
-                    f(*v, false);
+                    buf[1] = v.0 << 1;
+                    n = 2;
                 }
             }
             I::LdX { rt, rn, rm, .. } => {
-                f(*rn, false);
-                f(*rm, false);
-                f(*rt, true);
+                buf[0] = rn.0 << 1;
+                buf[1] = rm.0 << 1;
+                buf[2] = rt.0 << 1 | 1;
+                n = 3;
             }
             I::StX { rt, rn, rm, .. } => {
-                f(*rt, false);
-                f(*rn, false);
-                f(*rm, false);
+                buf[0] = rt.0 << 1;
+                buf[1] = rn.0 << 1;
+                buf[2] = rm.0 << 1;
+                n = 3;
             }
             I::Copy { rd, rs } => {
-                f(*rs, false);
-                f(*rd, true);
+                buf[0] = rs.0 << 1;
+                buf[1] = rd.0 << 1 | 1;
+                n = 2;
             }
-            I::Ldstm { load, rn, rs, n, wb } => {
-                f(*rn, false);
-                for k in 0..*n as usize {
-                    f(rs[k], *load);
+            I::Ldstm { load, rn, rs, n: cnt, wb } => {
+                buf[0] = rn.0 << 1;
+                n = 1;
+                let ld = load as u32;
+                for k in 0..cnt as usize {
+                    buf[n] = rs[k].0 << 1 | ld;
+                    n += 1;
                 }
-                if *wb {
-                    f(*rn, true);
+                if wb {
+                    buf[n] = rn.0 << 1 | 1;
+                    n += 1;
                 }
             }
             I::Call { to, uses, noret } => {
                 if let To::R(v) = to {
-                    f(*v, false);
+                    buf[n] = v.0 << 1;
+                    n += 1;
                 }
-                for k in 0..4 {
-                    if *uses & (1 << k) != 0 {
-                        f(V(k), false);
+                for k in 0..4u32 {
+                    if uses & (1 << k) != 0 {
+                        buf[n] = k << 1;
+                        n += 1;
                     }
                 }
-                if !*noret {
+                if !noret {
                     for r in CLOBBERS {
-                        f(V(r), true);
+                        buf[n] = r << 1 | 1;
+                        n += 1;
                     }
                 }
             }
-            I::Cbz { rn, .. } | I::Table { rn, .. } => f(*rn, false),
-            I::Ret { n } => {
-                for k in 0..*n as u32 {
-                    f(V(k), false);
+            I::Cbz { rn, .. } | I::Table { rn, .. } => {
+                buf[0] = rn.0 << 1;
+                n = 1;
+            }
+            I::Ret { n: cnt } => {
+                for k in 0..cnt as u32 {
+                    buf[n] = k << 1;
+                    n += 1;
                 }
             }
             I::Cmp64Eq { a0, a1, b0, b1 } => {
-                f(*a0, false);
-                f(*b0, false);
-                f(*a1, false);
-                f(*b1, false);
+                buf[0] = a0.0 << 1;
+                buf[1] = b0.0 << 1;
+                buf[2] = a1.0 << 1;
+                buf[3] = b1.0 << 1;
+                n = 4;
             }
             I::Bind(_) | I::B(_) | I::Bc(..) | I::Udf => {}
         }
+        n
     }
 
     fn reads_flags(&self) -> bool {
@@ -608,13 +645,16 @@ const BIG: usize = 64 * 1024;
 fn operands(s: &mut Scratch, code: &[I], n: usize) {
     s.ops.clear();
     s.ops_at.clear();
-    // exactly (a big function's tables are at the peak of its compile)
-    let mut k = 0;
-    for ins in code {
-        ins.regs(&mut |_, _| k += 1);
+    let mut buf = [0u32; 12];
+    // exact reservation on large functions keeps the peak of big compiles tight
+    if code.len() > 256 && s.ops.capacity() < code.len() * 3 {
+        let mut k = 0;
+        for ins in code {
+            k += ins.regs_buf(&mut buf);
+        }
+        s.ops.reserve_exact(k);
     }
-    s.ops.reserve_exact(k);
-    s.ops_at.reserve_exact(code.len() + 1);
+    s.ops_at.reserve(code.len() + 1);
     s.weight.clear();
     s.weight.resize(n, 0);
     s.ndef.clear();
@@ -625,11 +665,13 @@ fn operands(s: &mut Scratch, code: &[I], n: usize) {
     for (ins, &d) in code.iter().zip(s.dep.iter()) {
         s.ops_at.push(ops.len() as u32);
         let w = 1u64 << (3 * d.min(5));
-        ins.regs(&mut |v, def| {
-            ops.push(v.0 << 1 | def as u32);
-            weight[v.0 as usize] += w;
-            ndef[v.0 as usize] = ndef[v.0 as usize].saturating_add(def as u8);
-        });
+        let nr = ins.regs_buf(&mut buf);
+        for &op in &buf[..nr] {
+            ops.push(op);
+            let v = (op >> 1) as usize;
+            weight[v] += w;
+            ndef[v] = ndef[v].saturating_add((op & 1) as u8);
+        }
         if let I::Copy { rd, rs } = *ins {
             if rd.0 >= NPHYS && (partner[rd.0 as usize].is_none() || rs.0 < NPHYS) {
                 partner[rd.0 as usize] = Some(rs);
@@ -1107,12 +1149,18 @@ fn dce(f: &mut Func, s: &mut Scratch) -> bool {
             if !pure || matches!(*ins, I::Copy { rd, rs } if rd == rs) {
                 continue;
             }
+            let mut buf = [0u32; 12];
+            let nr = ins.regs_buf(&mut buf);
             let mut dead = true;
-            ins.regs(&mut |v, def| {
-                if def && (v.0 < NPHYS || uses[v.0 as usize] & 0xffff != 0) {
-                    dead = false;
+            for &op in &buf[..nr] {
+                if op & 1 != 0 {
+                    let v = op >> 1;
+                    if v < NPHYS || uses[v as usize] & 0xffff != 0 {
+                        dead = false;
+                        break;
+                    }
                 }
-            });
+            }
             if dead {
                 *ins = GONE;
                 more = true;
@@ -1129,8 +1177,12 @@ fn dce(f: &mut Func, s: &mut Scratch) -> bool {
 fn reg_counts(code: &[I], n: usize, out: &mut Vec<u32>) {
     out.clear();
     out.resize(n, 0);
+    let mut buf = [0u32; 12];
     for ins in code {
-        ins.regs(&mut |v, def| out[v.0 as usize] += if def { 1 << 16 } else { 1 });
+        let nr = ins.regs_buf(&mut buf);
+        for &op in &buf[..nr] {
+            out[(op >> 1) as usize] += if op & 1 != 0 { 1 << 16 } else { 1 };
+        }
     }
 }
 
@@ -1965,8 +2017,12 @@ mod tests {
         let call = f.code.iter().position(|i| matches!(i, I::Call { .. })).unwrap();
         let remade = f.code[call..].iter().filter(|i| matches!(i, I::Imm { .. } | I::Lea { .. })).count();
         assert!(remade >= 4, "{remade} remade");
+        let mut buf = [0u32; 12];
         for i in &f.code {
-            i.regs(&mut |v, _| assert!(reg[v.0 as usize].is_some()));
+            let nr = i.regs_buf(&mut buf);
+            for &op in &buf[..nr] {
+                assert!(reg[(op >> 1) as usize].is_some());
+            }
         }
     }
 
