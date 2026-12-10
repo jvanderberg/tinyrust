@@ -166,6 +166,65 @@ impl<T> core::ops::IndexMut<usize> for Paged<T> {
     }
 }
 
+/// Fixed 64-entry-per-page [`Paged`] variant using bit-shifts (`i >> 6`,
+/// `i & 63`) instead of runtime integer division on the hot `Tcx::kind` path.
+#[derive(Clone, Debug)]
+pub struct Paged64<T> {
+    pages: Vec<Vec<T>>,
+    n: usize,
+}
+
+impl<T> Default for Paged64<T> {
+    fn default() -> Self {
+        Paged64 { pages: Vec::new(), n: 0 }
+    }
+}
+
+impl<T> Paged64<T> {
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.n
+    }
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.n == 0
+    }
+    pub fn push(&mut self, x: T) {
+        if self.n & 63 == 0 {
+            self.pages.push(Vec::with_capacity(64));
+        }
+        let p = self.n >> 6;
+        self.pages[p].push(x);
+        self.n += 1;
+    }
+    #[inline]
+    pub fn get(&self, i: usize) -> Option<&T> {
+        self.pages.get(i >> 6).and_then(|p| p.get(i & 63))
+    }
+    #[inline]
+    pub fn get_mut(&mut self, i: usize) -> Option<&mut T> {
+        self.pages.get_mut(i >> 6).and_then(|p| p.get_mut(i & 63))
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &T> {
+        self.pages.iter().flatten()
+    }
+}
+
+impl<T> core::ops::Index<usize> for Paged64<T> {
+    type Output = T;
+    #[inline(always)]
+    fn index(&self, i: usize) -> &T {
+        &self.pages[i >> 6][i & 63]
+    }
+}
+
+impl<T> core::ops::IndexMut<usize> for Paged64<T> {
+    #[inline(always)]
+    fn index_mut(&mut self, i: usize) -> &mut T {
+        &mut self.pages[i >> 6][i & 63]
+    }
+}
+
 /// Values for ids `0..n`, each made on first use and kept: a library's
 /// fns and FnInfos (std has ~2,700; a compile decodes a few dozen to a few
 /// hundred). Sparse: an [`IdMap`] from the id to its box, not a slot per

@@ -696,7 +696,7 @@ impl core::ops::Index<usize> for Datas {
 /// the board, one of its allocator's small blocks): no doubling slack, and
 /// growing never copies (one Vec had 4096 slots for real_traits_math's
 /// types, 80 KB on the board, and held both copies while it grew).
-pub type TyStore = crate::util::Paged<TyKind>;
+pub type TyStore = crate::util::Paged64<TyKind>;
 
 /// The crate's tables. Built by semantic analysis; read by everything after.
 #[derive(Clone, Debug, Default)]
