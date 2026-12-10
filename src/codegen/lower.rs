@@ -166,8 +166,9 @@ enum WLoc {
     Stack(u32),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Ret {
+    #[default]
     None,
     /// in r0 (1) or r0:r1 (2)
     Regs(u32),
@@ -175,11 +176,25 @@ enum Ret {
     Indirect,
 }
 
+#[derive(Default)]
 struct Abi {
-    args: Vec<Vec<WLoc>>,
+    locs: Vec<WLoc>,
+    off: Vec<u32>,
     ret: Ret,
     /// bytes of stack arguments
     stack: u32,
+}
+
+impl Abi {
+    fn nargs(&self) -> usize {
+        self.off.len().saturating_sub(1)
+    }
+    fn arg(&self, i: usize) -> &[WLoc] {
+        &self.locs[self.off[i] as usize..self.off[i + 1] as usize]
+    }
+    fn bytes(&self) -> usize {
+        self.locs.capacity() * core::mem::size_of::<WLoc>() + self.off.capacity() * 4
+    }
 }
 
 /// The crate being compiled: the object and its symbols.
@@ -437,8 +452,8 @@ impl<'t> Cx<'t> {
         (line + 1, at - start + 1)
     }
 
-    /// Words of each argument and where they go.
-    fn abi(&mut self, params: &[TyId], ret: TyId, ext: bool) -> Abi {
+    /// Words of each argument and where they go, into `out` to reuse its buffers.
+    fn abi_into(&mut self, params: &[TyId], ret: TyId, ext: bool, out: &mut Abi) {
         let rl = self.l(ret);
         let ret = if rl.zst() || rl.class == Class::Unsized {
             Ret::None
@@ -451,13 +466,14 @@ impl<'t> Cx<'t> {
         };
         let mut ncrn: u32 = (ret == Ret::Indirect) as u32;
         let mut nsaa: u32 = 0;
-        let mut args = Vec::new();
+        out.locs.clear();
+        out.off.clear();
+        out.off.push(0);
         for &p in params {
             let l = self.l(p);
             let n = l.words();
-            let mut locs = Vec::new();
             if n == 0 {
-                args.push(locs);
+                out.off.push(out.locs.len() as u32);
                 continue;
             }
             if l.align >= 8 {
@@ -465,19 +481,19 @@ impl<'t> Cx<'t> {
             }
             if ncrn + n <= 4 {
                 for k in 0..n {
-                    locs.push(WLoc::Reg((ncrn + k) as u8));
+                    out.locs.push(WLoc::Reg((ncrn + k) as u8));
                 }
                 ncrn += n;
             } else if ncrn < 4 && nsaa == 0 {
                 // a composite split between the last registers and the stack
                 let mut k = 0;
                 while ncrn < 4 {
-                    locs.push(WLoc::Reg(ncrn as u8));
+                    out.locs.push(WLoc::Reg(ncrn as u8));
                     ncrn += 1;
                     k += 1;
                 }
                 while k < n {
-                    locs.push(WLoc::Stack(nsaa));
+                    out.locs.push(WLoc::Stack(nsaa));
                     nsaa += 4;
                     k += 1;
                 }
@@ -487,32 +503,55 @@ impl<'t> Cx<'t> {
                     nsaa = (nsaa + 7) & !7;
                 }
                 for _ in 0..n {
-                    locs.push(WLoc::Stack(nsaa));
+                    out.locs.push(WLoc::Stack(nsaa));
                     nsaa += 4;
                 }
             }
-            args.push(locs);
+            out.off.push(out.locs.len() as u32);
         }
-        Abi { args, ret, stack: nsaa }
+        out.ret = ret;
+        out.stack = nsaa;
     }
 
-    /// The (params, ret, extern) of a callee.
-    fn sig(&mut self, body: &Body, c: &Callee) -> R<(Vec<TyId>, TyId, bool, bool)> {
+    /// Words of each argument and where they go.
+    #[cfg(all(feature = "v0", not(feature = "small")))]
+    fn abi(&mut self, params: &[TyId], ret: TyId, ext: bool) -> Abi {
+        let mut out = Abi::default();
+        self.abi_into(params, ret, ext, &mut out);
+        out
+    }
+
+    /// The (params, ret, extern, diverges) of a callee, reusing `params`.
+    fn sig_into(&mut self, body: &Body, c: &Callee, params: &mut Vec<TyId>) -> R<(TyId, bool, bool)> {
+        params.clear();
         match c {
             Callee::Fn(f) => {
                 let d = self.tcx.func(*f);
-                Ok((d.params.clone(), d.ret, d.kind == FnKind::Extern, d.diverges))
+                params.extend_from_slice(&d.params);
+                Ok((d.ret, d.kind == FnKind::Extern, d.diverges))
             }
             Callee::Ptr(op) => {
                 let t = op_ty(self, body, op)?;
                 match self.tcx.kind(t) {
-                    TyKind::FnPtr(ps, r) => Ok((ps.clone(), *r, false, false)),
+                    TyKind::FnPtr(ps, r) => {
+                        let r = *r;
+                        params.extend_from_slice(ps);
+                        Ok((r, false, false))
+                    }
                     _ => Err(err("call through a non-fn-pointer")),
                 }
             }
             Callee::Generic(..) | Callee::Trait(..) => Err(err("a generic call reached codegen")),
             Callee::Virtual(..) => Err(err("a virtual call has no signature")),
         }
+    }
+
+    /// The (params, ret, extern) of a callee.
+    #[cfg(all(feature = "v0", not(feature = "small")))]
+    fn sig(&mut self, body: &Body, c: &Callee) -> R<(Vec<TyId>, TyId, bool, bool)> {
+        let mut params = Vec::new();
+        let (r, e, d) = self.sig_into(body, c, &mut params)?;
+        Ok((params, r, e, d))
     }
 
     /// The (params, ret, extern) of a call: a virtual one's are its
@@ -2520,7 +2559,7 @@ impl<'c, 't> Fx<'c, 't> {
             let t = self.op_ty(op)?;
             let l = self.l(t);
             lays.push(l);
-            let mem = !l.in_regs() && !matches!(op, Operand::Const(_)) && !abi.args[i].is_empty();
+            let mem = !l.in_regs() && !matches!(op, Operand::Const(_)) && !abi.arg(i).is_empty();
             if mem && l.align < 4 {
                 self.op_to(op, l, (SP, tmp))?;
                 srcs.push(Some((SP, tmp)));
@@ -2531,7 +2570,7 @@ impl<'c, 't> Fx<'c, 't> {
         }
         // stack words (r0, r1 scratch)
         for (i, op) in args.iter().enumerate() {
-            let locs = &abi.args[i];
+            let locs = abi.arg(i);
             if !locs.iter().any(|w| matches!(w, WLoc::Stack(_))) {
                 continue;
             }
@@ -2563,7 +2602,7 @@ impl<'c, 't> Fx<'c, 't> {
         // register words, argument by argument: each one's first
         // register is its address scratch
         for (i, op) in args.iter().enumerate() {
-            let locs = &abi.args[i];
+            let locs = abi.arg(i);
             let Some(WLoc::Reg(r0)) = locs.first().copied() else { continue };
             let first = reg(r0);
             let l = lays[i];
@@ -2654,7 +2693,8 @@ impl<'c, 't> Fx<'c, 't> {
         if self.ret_indirect {
             self.st(Mem::W, R0, SP, self.slots[0]);
         }
-        for (i, locs) in abi.args.iter().enumerate() {
+        for i in 0..abi.nargs() {
+            let locs = abi.arg(i);
             let slot = self.slots[i + 1];
             for (w, loc) in locs.iter().enumerate() {
                 let o = slot + 4 * w as i32;

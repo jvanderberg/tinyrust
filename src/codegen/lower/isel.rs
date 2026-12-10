@@ -251,6 +251,11 @@ pub struct Scratch {
     ls: Vec<(u32, L)>,
     facts_pred: Vec<u32>,
     facts_def: Vec<(u32, u32)>,
+    abi: Abi,
+    call_params: Vec<TyId>,
+    pack_words: Vec<Option<V>>,
+    regw: Vec<(u32, Option<V>)>,
+    stackw: Vec<(u32, V)>,
 }
 
 /// Cap on instruction-selection scratch retained between bodies so a giant
@@ -280,6 +285,11 @@ impl Scratch {
             + self.thread.capacity() * size_of::<Option<(Local, Bb, Bb)>>()
             + self.ls.capacity() * size_of::<(u32, L)>()
             + self.facts_def.capacity() * size_of::<(u32, u32)>()
+            + self.abi.bytes()
+            + self.call_params.capacity() * size_of::<TyId>()
+            + self.pack_words.capacity() * size_of::<Option<V>>()
+            + self.regw.capacity() * size_of::<(u32, Option<V>)>()
+            + self.stackw.capacity() * size_of::<(u32, V)>()
     }
 
     pub fn trim(&mut self) {
@@ -331,6 +341,12 @@ struct Sel<'a, 't> {
     ztest: Vec<bool>,
     /// the checks that can't fail
     facts: Facts<'a>,
+    /// reusable call/pack scratch buffers
+    abi: Abi,
+    call_params: Vec<TyId>,
+    pack_words: Vec<Option<V>>,
+    regw: Vec<(u32, Option<V>)>,
+    stackw: Vec<(u32, V)>,
 }
 
 /// The locals that a statement compares with 0 (`t == 0`, `t != 0`) or a
@@ -575,7 +591,7 @@ fn select_with(cx: &mut Cx, body: &Body, mut f: Func, sc: &mut Scratch) -> R<Fun
     }
     sc.params.clear();
     sc.params.extend((1..=body.arg_count).map(|i| body.locals[i as usize].ty));
-    let abi = cx.abi(&sc.params, ret_ty, false);
+    cx.abi_into(&sc.params, ret_ty, false, &mut sc.abi);
     addressed_into(cx, body, sc.ltys.len(), &mut sc.addr);
     zero_tested_into(body, &mut sc.ztest);
     block_order_into(body, &mut sc.placed, &mut sc.order, &mut sc.after);
@@ -603,8 +619,13 @@ fn select_with(cx: &mut Cx, body: &Body, mut f: Func, sc: &mut Scratch) -> R<Fun
         thread: core::mem::take(&mut sc.thread),
         ztest: core::mem::take(&mut sc.ztest),
         facts,
+        abi: core::mem::take(&mut sc.abi),
+        call_params: core::mem::take(&mut sc.call_params),
+        pack_words: core::mem::take(&mut sc.pack_words),
+        regw: core::mem::take(&mut sc.regw),
+        stackw: core::mem::take(&mut sc.stackw),
     };
-    let res = s.select_body(ret_ty, &abi, &sc.addr, &sc.order, &mut sc.ls);
+    let res = s.select_body(ret_ty, &sc.addr, &sc.order, &mut sc.ls);
     let (fp, fd) = s.facts.into_vecs();
     sc.facts_pred = fp;
     sc.facts_def = fd;
@@ -622,13 +643,19 @@ fn select_with(cx: &mut Cx, body: &Body, mut f: Func, sc: &mut Scratch) -> R<Fun
     sc.hoist = s.hoist;
     sc.thread = s.thread;
     sc.ztest = s.ztest;
+    sc.abi = s.abi;
+    sc.call_params = s.call_params;
+    sc.pack_words = s.pack_words;
+    sc.regw = s.regw;
+    sc.stackw = s.stackw;
     res.map(|()| s.f)
 }
 
 impl<'a, 't> Sel<'a, 't> {
-    fn select_body(&mut self, ret_ty: TyId, abi: &Abi, addr: &[bool], order: &[usize], ls: &mut Vec<(u32, L)>) -> R<()> {
+    fn select_body(&mut self, ret_ty: TyId, addr: &[bool], order: &[usize], ls: &mut Vec<(u32, L)>) -> R<()> {
         let body = self.body;
-        let ret_ind = abi.ret == Ret::Indirect;
+        let ret_abi = self.abi.ret;
+        let ret_ind = ret_abi == Ret::Indirect;
         let nhomes = self.ltys.len();
         self.homes.reserve(nhomes);
         for i in 0..nhomes {
@@ -657,7 +684,7 @@ impl<'a, 't> Sel<'a, 't> {
             }
             // an argument wholly on the stack stays where the caller put it
             if i >= 1 && i <= body.arg_count as usize {
-                let locs = &abi.args[i - 1];
+                let locs = self.abi.arg(i - 1);
                 if let Some(&WLoc::Stack(so)) = locs.first() {
                     if locs.iter().enumerate().all(|(k, w)| *w == WLoc::Stack(so + 4 * k as u32)) {
                         self.homes.push(Some(Home::Mem(Base::In(so / 4))));
@@ -681,7 +708,9 @@ impl<'a, 't> Sel<'a, 't> {
             }
         }
         // arguments; a scalar's words go straight to its registers
-        for (i, locs) in abi.args.iter().enumerate() {
+        let entry_abi = core::mem::take(&mut self.abi);
+        for i in 0..entry_abi.nargs() {
+            let locs = entry_abi.arg(i);
             let Some(home) = self.homes[i + 1].clone() else { continue };
             let home = match home {
                 Home::Regs(h) => h,
@@ -747,6 +776,7 @@ impl<'a, 't> Sel<'a, 't> {
             }
             self.unpack(&words, &home, padded);
         }
+        self.abi = entry_abi;
         // constant addresses used more than once, defined at entry
         let nhoist = self.hoist.len();
         for k in 0..nhoist {
@@ -772,24 +802,29 @@ impl<'a, 't> Sel<'a, 't> {
             }
             self.f.push(I::Ret { n: 1 });
         } else {
-            let n = match abi.ret {
+            let n = match ret_abi {
                 Ret::Regs(n) => n as usize,
                 _ => 0,
             };
             if n > 0 {
-                let words: Vec<Option<V>> = match self.homes[0].clone().ok_or_else(|| err("a dead return place"))? {
-                    Home::Regs(h) => self.pack(&h, n),
+                let mut words = core::mem::take(&mut self.pack_words);
+                match self.homes[0].clone().ok_or_else(|| err("a dead return place"))? {
+                    Home::Regs(h) => self.pack_into(&h, n, &mut words),
                     Home::Mem(b) => {
                         let l = self.l(ret_ty);
-                        (0..n as u32).map(|w| Some(self.mem_word(b, 0, l.size, l.align, w))).collect()
+                        words.clear();
+                        for w in 0..n as u32 {
+                            words.push(Some(self.mem_word(b, 0, l.size, l.align, w)));
+                        }
                     }
-                };
+                }
                 for (k, w) in words.iter().enumerate() {
                     match w {
                         Some(v) => self.f.push(I::Copy { rd: V(k as u32), rs: *v }),
                         None => self.f.push(I::Imm { rd: V(k as u32), v: 0 }),
                     }
                 }
+                self.pack_words = words;
             }
             self.f.push(I::Ret { n: n as u8 });
         }
@@ -861,12 +896,12 @@ impl<'a, 't> Sel<'a, 't> {
                 }
                 // an enum in a niche: its dataful variant's fields
                 let var = self.cx.enc(t).map(|e| e.dataful);
-                let n = match self.cx.tcx.kind(t).clone() {
+                let n = match self.cx.tcx.kind(t) {
                     TyKind::Tuple(ts) => ts.len(),
                     // an environment, as the tuple of its upvars
                     TyKind::Closure(c, _) => self.cx.tcx.closures[c.0 as usize].upvars.len(),
                     TyKind::Adt(a, _) => {
-                        let d = self.cx.tcx.adt(a);
+                        let d = self.cx.tcx.adt(*a);
                         // (an enum in a niche: up to 8 bytes, as a tagged one;
                         // G176: a union's fields overlap, in memory)
                         if d.variants.len() != 1 && (var.is_none() || l.size > 8) || d.kind == crate::ty::AdtKind::Union {
@@ -992,20 +1027,29 @@ impl<'a, 't> Sel<'a, 't> {
         }
     }
 
-    /// The words of a value (`n` of them); None for a word that is all
-    /// padding.
-    fn pack(&mut self, leaves: &[Leaf], n: usize) -> Vec<Option<V>> {
-        let mut words: Vec<Option<V>> = vec![None; n];
+    /// The words of a value (`n` of them) into `words`; None for a word that
+    /// is all padding.
+    fn pack_into(&mut self, leaves: &[Leaf], n: usize, words: &mut Vec<Option<V>>) {
+        words.clear();
+        words.resize(n, None);
+        let dummy = Leaf { off: 0, l: Ll { size: 0, class: Class::Zst }, w: [V(0); 2] };
+        let mut here = [dummy; 4];
         for k in 0..n {
-            let mut acc: Option<V> = None;
-            let mut first = true;
-            let here: Vec<Leaf> = leaves.iter().copied().filter(|lf| (lf.off / 4) as usize == k).collect();
             if let Some(lf) = leaves.iter().find(|lf| lf.words() == 2 && (lf.off / 4) as usize + 1 == k) {
                 words[k] = Some(lf.w[1]);
                 continue;
             }
-            let alone = here.len() == 1;
-            for lf in &here {
+            let mut nh = 0usize;
+            for &lf in leaves {
+                if (lf.off / 4) as usize == k {
+                    here[nh] = lf;
+                    nh += 1;
+                }
+            }
+            let mut acc: Option<V> = None;
+            let mut first = true;
+            let alone = nh == 1;
+            for lf in &here[..nh] {
                 if lf.words() == 2 {
                     acc = Some(lf.w[0]);
                     break;
@@ -1040,7 +1084,6 @@ impl<'a, 't> Sel<'a, 't> {
             }
             words[k] = acc;
         }
-        words
     }
 
     // ------------------------------------------------------------------
@@ -3350,25 +3393,29 @@ impl<'a, 't> Sel<'a, 't> {
     /// a fn pointer is: `ldr rX, [vt, #12 + 4k]`, `blx rX`. One
     /// `emit_call` site, which keeps it inlined here.
     fn call(&mut self, func: &Callee, args: &[Operand], dest: &Place, target: Option<Bb>) -> R<()> {
-        let (params, ret, ext, self_v, args, tgt) = match (func, args.split_first()) {
-            (Callee::Virtual(k, _), Some((recv, rest))) => {
+        let mut params = core::mem::take(&mut self.call_params);
+        let res = match (func, args.split_first()) {
+            (Callee::Virtual(k, _), Some((recv, rest))) => (|| -> R<_> {
                 let (data, vt) = self.reg2(recv)?;
                 let u8t = self.cx.tcx.intern(TyKind::Int(IntTy::U8));
-                let mut ps = vec![self.cx.tcx.intern(TyKind::RawPtr(crate::ty::Mutbl::Not, u8t))];
+                params.clear();
+                params.push(self.cx.tcx.intern(TyKind::RawPtr(crate::ty::Mutbl::Not, u8t)));
                 for a in rest {
-                    ps.push(self.op_ty(a)?);
+                    params.push(self.op_ty(a)?);
                 }
-                (ps, self.place_ty(dest)?, false, Some(data), rest, Tgt::Slot(vt, VT_METHODS + 4 * k))
-            }
-            _ => {
-                let (p, r, e, _) = self.cx.sig(self.body, func)?;
-                if p.len() != args.len() {
+                let r = self.place_ty(dest)?;
+                self.emit_call(&params, r, false, Some(data), rest, Tgt::Slot(vt, VT_METHODS + 4 * k), dest, target)
+            })(),
+            _ => (|| -> R<_> {
+                let (r, e, _) = self.cx.sig_into(self.body, func, &mut params)?;
+                if params.len() != args.len() {
                     return Err(err("call: wrong argument count"));
                 }
-                (p, r, e, None, args, Tgt::Callee(func))
-            }
+                self.emit_call(&params, r, e, None, args, Tgt::Callee(func), dest, target)
+            })(),
         };
-        self.emit_call(&params, ret, ext, self_v, args, tgt, dest, target)
+        self.call_params = params;
+        res
     }
 
     /// The drop of a `Box<dyn Trait>` (data, vtable): rsrt's
@@ -3383,146 +3430,156 @@ impl<'a, 't> Sel<'a, 't> {
     /// pointer) and `args` the rest.
     #[allow(clippy::too_many_arguments)]
     fn emit_call(&mut self, params: &[TyId], ret: TyId, ext: bool, self_v: Option<V>, args: &[Operand], tgt: Tgt, dest: &Place, target: Option<Bb>) -> R<()> {
-        let abi = self.cx.abi(params, ret, ext);
-        let dead = dest.proj.is_empty() && self.elided[dest.local.0 as usize];
-        let mut regw: Vec<(u32, Option<V>)> = Vec::new();
-        let mut stackw: Vec<(u32, V)> = Vec::new();
-        // a result through memory: the destination's address, or a
-        // scratch slot's (copied to the destination afterwards)
-        let mut via: Option<(u32, TyId)> = None;
-        if abi.ret == Ret::Indirect {
-            let rt = self.place_ty(dest)?;
-            let a = match if dead { None } else { Some(self.place(dest)?) } {
-                Some(Pl::Mem { base, off, .. }) => self.addr(base, off),
-                _ => {
-                    let l = self.l(rt);
-                    let slot = self.f.slot(l.size, l.align);
-                    via = Some((slot, rt));
-                    self.addr(Base::Slot(slot), 0)
-                }
-            };
-            regw.push((0, Some(a)));
-        }
-        let first = self_v.is_some() as usize;
-        if let Some(v) = self_v {
-            for loc in &abi.args[0] {
-                match *loc {
-                    WLoc::Reg(r) => regw.push((r as u32, Some(v))),
-                    WLoc::Stack(so) => stackw.push((so, v)),
+        let mut abi = core::mem::take(&mut self.abi);
+        self.cx.abi_into(params, ret, ext, &mut abi);
+        let mut regw = core::mem::take(&mut self.regw);
+        regw.clear();
+        let mut stackw = core::mem::take(&mut self.stackw);
+        stackw.clear();
+        let mut pack_words = core::mem::take(&mut self.pack_words);
+        let res = (|| -> R<()> {
+            let dead = dest.proj.is_empty() && self.elided[dest.local.0 as usize];
+            // a result through memory: the destination's address, or a
+            // scratch slot's (copied to the destination afterwards)
+            let mut via: Option<(u32, TyId)> = None;
+            if abi.ret == Ret::Indirect {
+                let rt = self.place_ty(dest)?;
+                let a = match if dead { None } else { Some(self.place(dest)?) } {
+                    Some(Pl::Mem { base, off, .. }) => self.addr(base, off),
+                    _ => {
+                        let l = self.l(rt);
+                        let slot = self.f.slot(l.size, l.align);
+                        via = Some((slot, rt));
+                        self.addr(Base::Slot(slot), 0)
+                    }
+                };
+                regw.push((0, Some(a)));
+            }
+            let first = self_v.is_some() as usize;
+            if let Some(v) = self_v {
+                for loc in abi.arg(0) {
+                    match *loc {
+                        WLoc::Reg(r) => regw.push((r as u32, Some(v))),
+                        WLoc::Stack(so) => stackw.push((so, v)),
+                    }
                 }
             }
-        }
-        for (i, op) in args.iter().enumerate() {
-            let locs = &abi.args[i + first];
-            if locs.is_empty() {
-                continue;
-            }
-            match self.operand_v(op)? {
-                Value::Flat(val) => {
-                    let words = self.pack(&val, locs.len());
-                    for (w, loc) in locs.iter().enumerate() {
-                        match *loc {
-                            WLoc::Reg(r) => regw.push((r as u32, words[w])),
-                            WLoc::Stack(so) => {
-                                if let Some(v) = words[w] {
-                                    stackw.push((so, v));
+            for (i, op) in args.iter().enumerate() {
+                let locs = abi.arg(i + first);
+                if locs.is_empty() {
+                    continue;
+                }
+                match self.operand_v(op)? {
+                    Value::Flat(val) => {
+                        self.pack_into(&val, locs.len(), &mut pack_words);
+                        for (w, loc) in locs.iter().enumerate() {
+                            match *loc {
+                                WLoc::Reg(r) => regw.push((r as u32, pack_words[w])),
+                                WLoc::Stack(so) => {
+                                    if let Some(v) = pack_words[w] {
+                                        stackw.push((so, v));
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                Value::Mem { base, off, ty } => {
-                    let l = self.l(ty);
-                    let st: Vec<(u32, u32)> = locs
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(w, loc)| match *loc {
-                            WLoc::Stack(so) => Some((w as u32, so)),
-                            _ => None,
-                        })
-                        .collect();
-                    if st.len() > 8 {
-                        // the stack words as a block (any alignment)
-                        let (w0, so0) = st[0];
-                        let d = self.addr(Base::Out, so0 as i32);
-                        let s = self.addr(base, off + 4 * w0 as i32);
-                        let c = self.v();
-                        self.push(I::Imm { rd: c, v: l.size - 4 * w0 });
-                        self.rt_call("memcpy", &[d, s, c], 0);
-                    } else {
-                        for &(w, so) in &st {
-                            let t = self.mem_word(base, off, l.size, l.align, w);
-                            stackw.push((so, t));
+                    Value::Mem { base, off, ty } => {
+                        let l = self.l(ty);
+                        let st: Vec<(u32, u32)> = locs
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(w, loc)| match *loc {
+                                WLoc::Stack(so) => Some((w as u32, so)),
+                                _ => None,
+                            })
+                            .collect();
+                        if st.len() > 8 {
+                            // the stack words as a block (any alignment)
+                            let (w0, so0) = st[0];
+                            let d = self.addr(Base::Out, so0 as i32);
+                            let s = self.addr(base, off + 4 * w0 as i32);
+                            let c = self.v();
+                            self.push(I::Imm { rd: c, v: l.size - 4 * w0 });
+                            self.rt_call("memcpy", &[d, s, c], 0);
+                        } else {
+                            for &(w, so) in &st {
+                                let t = self.mem_word(base, off, l.size, l.align, w);
+                                stackw.push((so, t));
+                            }
                         }
-                    }
-                    for (w, loc) in locs.iter().enumerate() {
-                        if let WLoc::Reg(r) = *loc {
-                            let t = self.mem_word(base, off, l.size, l.align, w as u32);
-                            regw.push((r as u32, Some(t)));
-                        }
-                    }
-                }
-            }
-        }
-        let to = match tgt {
-            Tgt::Callee(Callee::Fn(f)) => To::Sym(self.cx.fn_sym(*f)?),
-            Tgt::Callee(Callee::Ptr(op)) => match op {
-                Operand::Const(Const { kind: ConstKind::FnAddr(f), .. }) => {
-                    To::Sym(self.cx.fn_sym(*f)?)
-                }
-                _ => To::R(self.reg(op)?),
-            },
-            Tgt::Callee(Callee::Generic(..) | Callee::Trait(..) | Callee::Virtual(..)) => return Err(err("a generic call reached codegen")),
-            Tgt::Slot(vt, off) => {
-                let r = self.v();
-                self.push(I::Ld { m: Mem::W, rt: r, base: Base::R(vt), off: off as i32 });
-                To::R(r)
-            }
-        };
-        for (so, v) in stackw {
-            self.push(I::St { m: Mem::W, rt: v, base: Base::Out, off: so as i32 });
-        }
-        self.f.out = self.f.out.max(abi.stack);
-        let mut mask = 0u8;
-        for (r, w) in regw {
-            match w {
-                Some(v) => self.push(I::Copy { rd: V(r), rs: v }),
-                None => self.push(I::Imm { rd: V(r), v: 0 }),
-            }
-            mask |= 1 << r;
-        }
-        self.push(I::Call { to, uses: mask, noret: target.is_none() });
-        if let Some((slot, rt)) = via {
-            if !dead {
-                let v = Value::Mem { base: Base::Slot(slot), off: 0, ty: rt };
-                self.write_v(dest, v)?;
-            }
-        }
-        if let (Ret::Regs(n), false) = (abi.ret, dead) {
-            let rt = self.place_ty(dest)?;
-            let words: Vec<V> = (0..n).map(V).collect();
-            match self.place(dest)? {
-                Pl::Regs(ls) => {
-                    let padded = is_agg(self.cx, rt);
-                    self.unpack(&words, &ls, padded);
-                    if ext {
-                        if let [lf] = &ls[..] {
-                            if lf.l.size < 4 {
-                                self.norm(lf.w[0], rt);
+                        for (w, loc) in locs.iter().enumerate() {
+                            if let WLoc::Reg(r) = *loc {
+                                let t = self.mem_word(base, off, l.size, l.align, w as u32);
+                                regw.push((r as u32, Some(t)));
                             }
                         }
                     }
                 }
-                Pl::Mem { base, off, .. } => {
-                    let l = self.l(rt);
-                    self.store_words(base, off, l.size, l.align, &words);
+            }
+            let to = match tgt {
+                Tgt::Callee(Callee::Fn(f)) => To::Sym(self.cx.fn_sym(*f)?),
+                Tgt::Callee(Callee::Ptr(op)) => match op {
+                    Operand::Const(Const { kind: ConstKind::FnAddr(f), .. }) => To::Sym(self.cx.fn_sym(*f)?),
+                    _ => To::R(self.reg(op)?),
+                },
+                Tgt::Callee(Callee::Generic(..) | Callee::Trait(..) | Callee::Virtual(..)) => return Err(err("a generic call reached codegen")),
+                Tgt::Slot(vt, off) => {
+                    let r = self.v();
+                    self.push(I::Ld { m: Mem::W, rt: r, base: Base::R(vt), off: off as i32 });
+                    To::R(r)
+                }
+            };
+            for (so, v) in stackw.iter().copied() {
+                self.push(I::St { m: Mem::W, rt: v, base: Base::Out, off: so as i32 });
+            }
+            self.f.out = self.f.out.max(abi.stack);
+            let mut mask = 0u8;
+            for (r, w) in regw.iter().copied() {
+                match w {
+                    Some(v) => self.push(I::Copy { rd: V(r), rs: v }),
+                    None => self.push(I::Imm { rd: V(r), v: 0 }),
+                }
+                mask |= 1 << r;
+            }
+            self.push(I::Call { to, uses: mask, noret: target.is_none() });
+            if let Some((slot, rt)) = via {
+                if !dead {
+                    let v = Value::Mem { base: Base::Slot(slot), off: 0, ty: rt };
+                    self.write_v(dest, v)?;
                 }
             }
-        }
-        if let Some(b) = target {
-            self.goto(b)?;
-        }
-        Ok(())
+            if let (Ret::Regs(n), false) = (abi.ret, dead) {
+                let rt = self.place_ty(dest)?;
+                let words = [V(0), V(1)];
+                let words = &words[..n as usize];
+                match self.place(dest)? {
+                    Pl::Regs(ls) => {
+                        let padded = is_agg(self.cx, rt);
+                        self.unpack(words, &ls, padded);
+                        if ext {
+                            if let [lf] = &ls[..] {
+                                if lf.l.size < 4 {
+                                    self.norm(lf.w[0], rt);
+                                }
+                            }
+                        }
+                    }
+                    Pl::Mem { base, off, .. } => {
+                        let l = self.l(rt);
+                        self.store_words(base, off, l.size, l.align, words);
+                    }
+                }
+            }
+            if let Some(b) = target {
+                self.goto(b)?;
+            }
+            Ok(())
+        })();
+        self.abi = abi;
+        self.regw = regw;
+        self.stackw = stackw;
+        self.pack_words = pack_words;
+        res
     }
 
     fn cold_blocks(&mut self) -> R<()> {

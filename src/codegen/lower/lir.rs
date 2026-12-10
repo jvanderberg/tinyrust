@@ -1574,7 +1574,7 @@ pub fn allocate_into(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<()> 
         if spilled.is_empty() {
             return Ok(());
         }
-        spill(f, &s.spilled, &s.ndef, &mut s.slot_of);
+        spill(f, &s.spilled, &s.ndef, &mut s.slot_of, &mut s.nx);
     }
     Err(err("lir: allocation diverges"))
 }
@@ -1681,23 +1681,24 @@ impl Rm {
 /// those that need one. Out of the allocation's loop (rare).
 #[cold]
 #[inline(never)]
-fn spill(f: &mut Func, spilled: &[usize], ndef: &[u8], slot_of: &mut Vec<Option<u32>>) {
+fn spill(f: &mut Func, spilled: &[usize], ndef: &[u8], slot_of: &mut Vec<Option<u32>>, tmp: &mut Vec<u32>) {
     slot_of.resize(f.nv as usize, None);
-    let remat = remat_defs(&f.code, spilled, ndef);
+    let remat = remat_defs(&f.code, spilled, ndef, tmp);
     for (k, &v) in spilled.iter().enumerate() {
         if slot_of[v].is_none() && remat[k].is_none() {
             slot_of[v] = Some(f.slot(4, 4));
         }
     }
-    spill_rewrite(f, spilled, slot_of, &remat);
+    spill_rewrite(f, spilled, slot_of, &remat, tmp);
 }
 
 /// For each spilled register, how to make it again when that is no
 /// dearer than a reload: its only definition is a constant (one mov or
 /// movw) or a frame address. It is then made before each use, with no
 /// slot.
-fn remat_defs(code: &[I], spilled: &[usize], ndef: &[u8]) -> Vec<Option<Rm>> {
-    let mut idx = vec![u32::MAX; ndef.len()];
+fn remat_defs(code: &[I], spilled: &[usize], ndef: &[u8], idx: &mut Vec<u32>) -> Vec<Option<Rm>> {
+    idx.clear();
+    idx.resize(ndef.len(), u32::MAX);
     for (k, &v) in spilled.iter().enumerate() {
         if ndef[v] == 1 {
             idx[v] = k as u32;
@@ -1717,21 +1718,27 @@ fn remat_defs(code: &[I], spilled: &[usize], ndef: &[u8]) -> Vec<Option<Rm>> {
     out
 }
 
-fn spill_rewrite(f: &mut Func, spilled: &[usize], slot_of: &[Option<u32>], remat: &[Option<Rm>]) {
+fn spill_rewrite(f: &mut Func, spilled: &[usize], slot_of: &[Option<u32>], remat: &[Option<Rm>], is: &mut Vec<u32>) {
     // per register: 0 not spilled, 1 in a slot, k + 2 remade from remat[k]
-    let mut is = vec![0u32; f.nv as usize];
+    is.clear();
+    is.resize(f.nv as usize, 0);
     for (k, &v) in spilled.iter().enumerate() {
         is[v] = if remat[k].is_some() { k as u32 + 2 } else { 1 };
     }
-    let mut code = core::mem::take(&mut f.code);
+    let code = core::mem::take(&mut f.code);
     // at most a load or a store per mention of a spilled register: reserved
     // once (a doubling Vec held both copies of a big function's code: 100
     // KiB for std_btree's, mapped above the board's ATRANS block top)
+    let mut buf = [0u32; 12];
     let mut extra = 0;
-    for ins in &mut code {
-        ins.visit(&mut |v, _| extra += (is[v.0 as usize] != 0) as usize);
+    for ins in &code {
+        let nr = ins.regs_buf(&mut buf);
+        for &op in &buf[..nr] {
+            extra += (is[(op >> 1) as usize] != 0) as usize;
+        }
     }
     let mut out = Vec::with_capacity(code.len() + extra);
+    let mut map = [(V(0), V(0), false, false); 12];
     for mut ins in code {
         // copies to and from a spilled register become the load or store
         if let I::Copy { rd, rs } = ins {
@@ -1749,30 +1756,28 @@ fn spill_rewrite(f: &mut Func, spilled: &[usize], slot_of: &[Option<u32>], remat
                 continue;
             }
         }
-        let mut map: Vec<(V, V, bool, bool)> = Vec::new(); // (old, new, used, defined)
-        let fresh = |f: &mut Func| {
-            let t = f.v();
-            f.tiny.resize(f.nv as usize, false);
-            f.tiny[t.0 as usize] = true;
-            t
-        };
+        let nr = ins.regs_buf(&mut buf);
+        let mut nmap = 0usize;
         let mut gone = false;
-        ins.visit(&mut |v, def| {
-            let w = is[v.0 as usize];
+        for &op in &buf[..nr] {
+            let v = (op >> 1) as usize;
+            let def = op & 1 != 0;
+            let w = is[v];
             if w == 0 {
-                return;
+                continue;
             }
             if def && w >= 2 {
                 // the definition of a remade register: no longer needed
                 gone = true;
-                return;
+                break;
             }
-            let old = *v;
-            let k = match map.iter().position(|m| m.0 == old) {
+            let old = V(v as u32);
+            let k = match map[..nmap].iter().position(|m| m.0 == old) {
                 Some(k) => k,
                 None => {
-                    map.push((old, V(0), false, false));
-                    map.len() - 1
+                    map[nmap] = (old, V(0), false, false);
+                    nmap += 1;
+                    nmap - 1
                 }
             };
             if def {
@@ -1780,21 +1785,26 @@ fn spill_rewrite(f: &mut Func, spilled: &[usize], slot_of: &[Option<u32>], remat
             } else {
                 map[k].2 = true;
             }
-        });
+        }
         if gone {
             continue;
         }
-        for m in &mut map {
-            m.1 = fresh(f);
+        if nmap == 0 {
+            out.push(ins);
+            continue;
         }
-        if !map.is_empty() {
-            ins.visit(&mut |v, _| {
-                if let Some(m) = map.iter().find(|m| m.0 == *v) {
-                    *v = m.1;
-                }
-            });
+        for m in &mut map[..nmap] {
+            let t = f.v();
+            f.tiny.resize(f.nv as usize, false);
+            f.tiny[t.0 as usize] = true;
+            m.1 = t;
         }
-        for m in &map {
+        ins.visit(&mut |v, _| {
+            if let Some(m) = map[..nmap].iter().find(|m| m.0 == *v) {
+                *v = m.1;
+            }
+        });
+        for m in &map[..nmap] {
             if m.2 {
                 let w = is[m.0 .0 as usize];
                 out.push(if w >= 2 {
@@ -1805,7 +1815,7 @@ fn spill_rewrite(f: &mut Func, spilled: &[usize], slot_of: &[Option<u32>], remat
             }
         }
         out.push(ins);
-        for m in &map {
+        for m in &map[..nmap] {
             if m.3 {
                 out.push(I::St { m: Mem::W, rt: m.1, base: Base::Slot(slot_of[m.0 .0 as usize].unwrap()), off: 0 });
             }
