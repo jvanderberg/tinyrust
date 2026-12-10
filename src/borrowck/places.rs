@@ -179,7 +179,7 @@ pub fn lifetimes(tcx: &Tcx, a: crate::ty::AdtId) -> u32 {
 /// types don't line up (a
 /// coercion, say: the call is then left unrelated, which can only miss
 /// errors).
-pub fn subst_sig(tcx: &Tcx, count: u32, refs: &[u32], gtys: &[TyId], ctys: &[TyId]) -> Option<SubstSig> {
+pub fn subst_sig(tcx: &Tcx, count: u32, refs: &[u32], gparams: &[TyId], gret: TyId, cparams: &[TyId], cret: TyId) -> Option<SubstSig> {
     struct W<'a> {
         tcx: &'a Tcx,
         refs: &'a [u32],
@@ -238,13 +238,14 @@ pub fn subst_sig(tcx: &Tcx, count: u32, refs: &[u32], gtys: &[TyId], ctys: &[TyI
             }
         }
     }
-    if gtys.len() != ctys.len() {
+    if gparams.len() != cparams.len() {
         return None;
     }
     let mut w = W { tcx, refs, k: 0, fresh: Vec::new(), next: count + 1, out: Vec::new() };
-    for (&g, &c) in gtys.iter().zip(ctys) {
+    for (&g, &c) in gparams.iter().zip(cparams) {
         w.walk(g, c)?;
     }
+    w.walk(gret, cret)?;
     (w.k == refs.len()).then(|| SubstSig { count: w.next - 1, refs: w.out, params: w.fresh })
 }
 

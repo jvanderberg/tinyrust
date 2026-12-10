@@ -560,6 +560,8 @@ struct Checker<'a, 'c> {
     /// Locals an E0381 was reported for: once each, as rustc's
     /// `uninitialized_error_reported`.
     uninit_reported: BitSet,
+    /// Scratch state reused by [`Checker::operands_in_order`].
+    tmp: BitSet,
 }
 
 impl Checker<'_, '_> {
@@ -717,12 +719,18 @@ impl Checker<'_, '_> {
     /// copy of the state (only statements with a move and another place
     /// operand come here).
     fn operands_in_order(&mut self, s: &BitSet, ops: &[&Operand], sp: Sp) {
-        let mut t = s.clone();
+        let mut t = core::mem::take(&mut self.tmp);
+        if t.raw().len() != s.raw().len() {
+            t = s.clone();
+        } else {
+            t.copy_from(s);
+        }
         let a = InitAnalysis { cx: self.cx, mp: self.mp, n: self.n };
         for o in ops {
             self.operand(&t, o, sp);
             a.operand(o, &mut t);
         }
+        self.tmp = t;
     }
 
     /// E0507/E0508/E0509: moves out of a borrow, out of an array or slice
@@ -970,7 +978,7 @@ pub fn check(cx: &Cx, rep: &mut Report, cfg: &Config) -> DropElab {
     super::lap(6, &mut t);
     rep.stats.note_bytes(flow + mp.bytes());
     let mut state = BitSet::new(4 * n);
-    let mut ck = Checker { cx, rep, mp: &mp, n, at: (0, 0), uninit_reported: BitSet::new(cx.body.locals.len()) };
+    let mut ck = Checker { cx, rep, mp: &mp, n, at: (0, 0), uninit_reported: BitSet::new(cx.body.locals.len()), tmp: BitSet::default() };
     for bb in 0..cx.body.blocks.len() {
         dataflow::visit_forward(&a, cx.body, &res, bb, &mut state, |idx, s| ck.point(s, bb, idx, &mut out));
     }

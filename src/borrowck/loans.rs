@@ -623,13 +623,15 @@ pub fn check(mut cx: Cx, rep: &mut Report, cfg: &Config, drops: &[super::moves::
         off[i + 1] += off[i];
     }
     let mut by_local = alloc::vec![0u32; n];
-    let mut fill = off.clone();
     for (i, l) in c.loans.iter().enumerate() {
         let x = l.place.local.0 as usize;
-        by_local[fill[x] as usize] = i as u32;
-        fill[x] += 1;
+        by_local[off[x] as usize] = i as u32;
+        off[x] += 1;
     }
-    drop(fill);
+    for i in (1..=nlocals).rev() {
+        off[i] = off[i - 1];
+    }
+    off[0] = 0;
     let mut marked = BitSet::new(cx.cfg.points());
     for &(p, _) in scopes.exits.iter().chain(acts.iter()) {
         marked.insert(p as usize);

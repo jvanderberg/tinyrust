@@ -550,10 +550,10 @@ impl<'a> Gen<'_, 'a> {
         let Some(f) = &callee else {
             // Fn pointer types have no region slots: nothing is related,
             // which matters (and is noted) only if references go through.
-            let refs = args.iter().chain([&Operand::Move(dest.clone())]).any(|o| match o {
+            let refs = args.iter().any(|o| match o {
                 Operand::Copy(p) | Operand::Move(p) => self.cx.place_ty(p).is_some_and(|t| places::nregions(tcx, t.r.ty) > 0),
                 Operand::Const(_) => false,
-            });
+            }) || self.cx.place_ty(dest).is_some_and(|t| places::nregions(tcx, t.r.ty) > 0);
             if refs {
                 // a call through a fn pointer; its lifetimes are not related
                 self.rep.unchecked(super::UNCHECKED_FNPTR, self.cx.body.span);
@@ -582,10 +582,11 @@ impl<'a> Gen<'_, 'a> {
         // return type).
         let (count, refs, ptys, rty);
         let inst;
+        let ctys_buf;
         let mut fresh: &[Option<(u32, u32)>] = &[];
         if generic {
-            let mut ctys = Vec::with_capacity(args.len() + 1);
-            for o in args.iter().chain([&Operand::Move(dest.clone())]) {
+            let mut ctys = Vec::with_capacity(args.len());
+            for o in args {
                 match o {
                     Operand::Copy(p) | Operand::Move(p) => match self.cx.place_ty(p) {
                         Some(t) => ctys.push(t.r.ty),
@@ -594,9 +595,11 @@ impl<'a> Gen<'_, 'a> {
                     Operand::Const(c) => ctys.push(c.ty),
                 }
             }
-            let mut gtys = fd.params.clone();
-            gtys.push(fd.ret);
-            let Some(s) = places::subst_sig(tcx, sig.count, &sig.refs, &gtys, &ctys) else {
+            let Some(dt) = self.cx.place_ty(dest) else {
+                return;
+            };
+            let cret = dt.r.ty;
+            let Some(s) = places::subst_sig(tcx, sig.count, &sig.refs, &fd.params, fd.ret, &ctys, cret) else {
                 // a generic call whose types borrowck can't line up
                 self.rep.unchecked(UNCHECKED_SIG, self.cx.body.span);
                 return;
@@ -605,12 +608,13 @@ impl<'a> Gen<'_, 'a> {
             count = inst.count;
             refs = &inst.refs[..];
             fresh = &inst.params[..];
-            rty = ctys.pop().unwrap();
-            ptys = ctys;
+            rty = cret;
+            ctys_buf = ctys;
+            ptys = &ctys_buf[..];
         } else {
-            (count, refs, ptys, rty) = (sig.count, &sig.refs[..], fd.params.clone(), fd.ret);
+            (count, refs, ptys, rty) = (sig.count, &sig.refs[..], &fd.params[..], fd.ret);
         }
-        let nparams = slots_of(tcx, &ptys);
+        let nparams = slots_of(tcx, ptys);
         // Instantiate the signature's lifetimes with fresh regions.
         let base = self.cx.nregions;
         self.cx.nregions += count;
@@ -824,11 +828,15 @@ impl Graph {
             off[i + 1] += off[i];
         }
         let mut adj = vec![0u32; cons.len()];
-        let mut fill = off.clone();
         for &(a, b) in cons {
-            adj[fill[a as usize] as usize] = b;
-            fill[a as usize] += 1;
+            let idx = a as usize;
+            adj[off[idx] as usize] = b;
+            off[idx] += 1;
         }
+        for i in (1..=n).rev() {
+            off[i] = off[i - 1];
+        }
+        off[0] = 0;
         Graph { off, adj }
     }
     /// Every region reachable from `from` (itself included), once each.
@@ -1055,35 +1063,31 @@ pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[
         }
     }
     super::lap(9, &mut t);
-    if !useful.is_empty() {
+    if !useful.is_empty() || !dl.ev.is_empty() {
         // One local at a time: its live points, ORed into the rows of
         // the loans whose regions reach it, a word at a time.
         let mut live = BitSet::new(points);
         let mut dead = BitSet::new(points);
         let mut busy = BitSet::new(body.blocks.len());
         let mut stack = Vec::new();
-        rep.stats.note_bytes(bytes + c.ev.bytes() + live.bytes() * 2);
-        for &l in &useful {
-            let row = lrow[l as usize] as usize;
-            live.clear();
-            liveness::walk(body, &cx.cfg, c.ev.of(row), &mut live, &mut dead, &mut busy, &mut stack);
-            for (w, &bits) in reach.row(row).iter().enumerate() {
-                let mut b = bits;
-                while b != 0 {
-                    let i = w * 32 + b.trailing_zeros() as usize;
-                    b &= b - 1;
-                    m.union_row_prefix(i, live.raw());
+        if !useful.is_empty() {
+            rep.stats.note_bytes(bytes + c.ev.bytes() + live.bytes() * 2);
+            for &l in &useful {
+                let row = lrow[l as usize] as usize;
+                live.clear();
+                liveness::walk(body, &cx.cfg, c.ev.of(row), &mut live, &mut dead, &mut busy, &mut stack);
+                for (w, &bits) in reach.row(row).iter().enumerate() {
+                    let mut b = bits;
+                    while b != 0 {
+                        let i = w * 32 + b.trailing_zeros() as usize;
+                        b &= b - 1;
+                        m.union_row_prefix(i, live.raw());
+                    }
                 }
             }
         }
-    }
-    // Drop-liveness: where a local is drop-live, the loans reaching the
-    // regions its drop can see.
-    if !dl.ev.is_empty() {
-        let mut live = BitSet::new(points);
-        let mut dead = BitSet::new(points);
-        let mut busy = BitSet::new(body.blocks.len());
-        let mut stack = Vec::new();
+        // Drop-liveness: where a local is drop-live, the loans reaching the
+        // regions its drop can see.
         for (k, ev) in dl.ev.iter().enumerate() {
             if dreach.row(k).iter().all(|&w| w == 0) {
                 continue;

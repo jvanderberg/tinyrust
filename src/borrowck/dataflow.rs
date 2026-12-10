@@ -62,13 +62,16 @@ impl Cfg {
             npred[i + 1] += npred[i];
         }
         let mut preds = vec![0u32; npred[n] as usize];
-        let mut fill = npred.clone();
         for (i, b) in body.blocks.iter().enumerate() {
             for_each_succ(&b.term, |s| {
-                preds[fill[s] as usize] = i as u32;
-                fill[s] += 1;
+                preds[npred[s] as usize] = i as u32;
+                npred[s] += 1;
             });
         }
+        for i in (1..=n).rev() {
+            npred[i] = npred[i - 1];
+        }
+        npred[0] = 0;
         Cfg { start, pred_off: npred, preds }
     }
     pub fn points(&self) -> usize {

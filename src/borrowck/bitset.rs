@@ -13,7 +13,7 @@ pub fn words(bits: usize) -> usize {
     (bits + 31) / 32
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct BitSet {
     w: Vec<u32>,
 }
