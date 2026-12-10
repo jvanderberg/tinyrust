@@ -375,7 +375,7 @@ impl Sema {
         }
         if fold || calls.len() < n {
             for _ in 0..4 {
-                if !fold_branches(&mut self.tcx, b) {
+                if !fold_branches(&mut self.tcx, &mut self.layouts, b) {
                     break;
                 }
                 let Some(map) = drop_dead_blocks(b) else { break };
@@ -510,7 +510,7 @@ impl Sema {
                 match &s.kind {
                     StmtKind::Assign(p, rv) if p.proj.is_empty() => {
                         let t = self.tcx.subst(b.locals[p.local.0 as usize].ty, &a);
-                        vals[p.local.0 as usize] = Some(rvalue_val(&mut self.tcx, &b, &vals, &a, rv, t)?);
+                        vals[p.local.0 as usize] = Some(rvalue_val(&mut self.tcx, &mut self.layouts, &b, &vals, &a, rv, t)?);
                     }
                     StmtKind::StorageLive(_) | StmtKind::StorageDead(_) | StmtKind::FakeRead(_) => {}
                     _ => return None,
@@ -729,7 +729,15 @@ fn operand_val(tcx: &mut Tcx, b: &Body, vals: &[Option<u64>], a: &[TyId], o: &Op
 
 /// The value of `rv`, of type `t` (bool or an unsigned int), when its
 /// operands' values are known.
-fn rvalue_val(tcx: &mut Tcx, b: &Body, vals: &[Option<u64>], a: &[TyId], rv: &Rvalue, t: TyId) -> Option<u64> {
+fn rvalue_val(
+    tcx: &mut Tcx,
+    ls: &mut crate::codegen::layout::Layouts,
+    b: &Body,
+    vals: &[Option<u64>],
+    a: &[TyId],
+    rv: &Rvalue,
+    t: TyId,
+) -> Option<u64> {
     use crate::ir::{BinOp as O, NullOp};
     let w = uint_bits(tcx, t)?;
     let v = match rv {
@@ -759,7 +767,6 @@ fn rvalue_val(tcx: &mut Tcx, b: &Body, vals: &[Option<u64>], a: &[TyId], rv: &Rv
             } else if *op == NullOp::NeedsDrop {
                 tcx.needs_drop(x)? as u64
             } else {
-                let mut ls = crate::codegen::layout::Layouts::new();
                 let l = ls.of(tcx, x);
                 let un = l.class == crate::codegen::layout::Class::Unsized;
                 match op {
@@ -780,7 +787,7 @@ fn rvalue_val(tcx: &mut Tcx, b: &Body, vals: &[Option<u64>], a: &[TyId], rv: &Rv
 /// The branches of `b` on a value known at instantiation (a local of bool
 /// or unsigned type assigned once, from constants), made gotos. Whether
 /// any was.
-fn fold_branches(tcx: &mut Tcx, b: &mut Body) -> bool {
+fn fold_branches(tcx: &mut Tcx, ls: &mut crate::codegen::layout::Layouts, b: &mut Body) -> bool {
     // how often each local is assigned (2: more, or borrowed, an argument)
     let mut defs = alloc::vec![0u8; b.locals.len()];
     for d in defs.iter_mut().take(b.arg_count as usize + 1) {
@@ -816,7 +823,7 @@ fn fold_branches(tcx: &mut Tcx, b: &mut Body) -> bool {
                 let StmtKind::Assign(p, rv) = &s.kind else { continue };
                 let l = p.local.0 as usize;
                 if defs[l] == 1 && vals[l].is_none() {
-                    vals[l] = rvalue_val(tcx, b, &vals, &[], rv, b.locals[l].ty);
+                    vals[l] = rvalue_val(tcx, ls, b, &vals, &[], rv, b.locals[l].ty);
                     more |= vals[l].is_some();
                 }
             }

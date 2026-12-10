@@ -1059,6 +1059,8 @@ pub struct Sema {
     pub std_lib: Option<crate::meta::StdLib>,
     /// Reusable buffers for `instantiate_ready` (dropped with `Sema` before codegen).
     pub body_scratch: crate::meta::BodyScratch,
+    /// Cached layouts for mono constant folding (`size_of`/`align_of`/`is_sized`).
+    pub layouts: crate::codegen::layout::Layouts,
     /// Instances whose bodies are still to be built, with their depth.
     pub inst_queue: Vec<(FnId, u32)>,
     /// The depth of the instance being built (0: none).
@@ -1200,6 +1202,7 @@ impl Sema {
             generic_store: crate::meta::BodyStore::new(),
             std_lib: None,
             body_scratch: Default::default(),
+            layouts: Default::default(),
             inst_queue: Vec::new(),
             inst_depth: 0,
             inst_overflow: false,
