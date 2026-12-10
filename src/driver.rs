@@ -652,10 +652,39 @@ fn front_end(sys: &mut dyn Sys, opts: &Options, input: &str, src: Vec<u8>, codeg
     // each chunk of the spill freed once lowered
     if let Some(s) = &mut session {
         let t0 = sys.now_us();
+        let remap = crate::meta::Remap::default();
+        let mut body = crate::ir::Body {
+            func: crate::ty::FnId(0),
+            file: crate::diag::FileId(0),
+            span: crate::syntax::ast::Sp { lo: 0, hi: 0 },
+            arg_count: 0,
+            locals: Vec::new(),
+            blocks: Vec::new(),
+            box_frees: Vec::new(),
+        };
         let mut lower = |chunk: &[u8], cg_err: &mut Option<String>| {
             let mut rd = crate::meta::leb::Rd::new(chunk);
             while cg_err.is_none() && !rd.at_end() {
-                let r = rd.bytes().and_then(|b| crate::meta::decode_body(b, &Default::default())).map_err(|e| String::from(e.msg())).and_then(|b| s.add_body(&mut krate.tcx, &b, &[&keep]));
+                let r = rd
+                    .bytes()
+                    .and_then(|b| crate::meta::decode_body_into(b, &remap, &mut body))
+                    .map_err(|e| String::from(e.msg()))
+                    .and_then(|()| s.add_body(&mut krate.tcx, &body, &[&keep]));
+                if body.locals.capacity() > 256 {
+                    body.locals = Vec::new();
+                }
+                if body.blocks.capacity() > 128 {
+                    body.blocks = Vec::new();
+                } else {
+                    for bl in &mut body.blocks {
+                        if bl.stmts.capacity() > 64 {
+                            bl.stmts = Vec::new();
+                        }
+                    }
+                }
+                if body.box_frees.capacity() > 32 {
+                    body.box_frees = Vec::new();
+                }
                 if let Err(e) = r {
                     *cg_err = Some(e);
                 }

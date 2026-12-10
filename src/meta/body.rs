@@ -420,14 +420,32 @@ impl Enc<'_> {
 /// Read a body written by [`encode_body`], its ids through `m`. The whole
 /// of `blob` must be the one body.
 pub fn decode_body(blob: &[u8], m: &Remap) -> R<Body> {
+    let mut out = Body {
+        func: crate::ty::FnId(0),
+        file: crate::diag::FileId(0),
+        span: Sp { lo: 0, hi: 0 },
+        arg_count: 0,
+        locals: Vec::new(),
+        blocks: Vec::new(),
+        box_frees: Vec::new(),
+    };
+    decode_body_into(blob, m, &mut out)?;
+    Ok(out)
+}
+
+/// Read a body written by [`encode_body`] into `out`, reusing its `locals`,
+/// `blocks` (and per-block `stmts`), and `box_frees` buffers. The whole of
+/// `blob` must be the one body.
+pub fn decode_body_into(blob: &[u8], m: &Remap, out: &mut Body) -> R<()> {
     let mut d = Dec { r: Rd::new(blob), m, lo: 0 };
-    let func = m.func(d.r.u32()?)?;
-    let file = m.file(d.r.u32()?)?;
-    let arg_count = d.r.u32()?;
-    let span = d.span()?;
+    out.func = m.func(d.r.u32()?)?;
+    out.file = m.file(d.r.u32()?)?;
+    out.arg_count = d.r.u32()?;
+    out.span = d.span()?;
     let nl = d.r.count()?;
     let nb = d.r.count()?;
-    let mut locals = Vec::with_capacity(nl);
+    out.locals.clear();
+    out.locals.reserve(nl);
     for _ in 0..nl {
         let ty = m.ty(d.r.u32()?)?;
         let f = d.r.byte()?;
@@ -436,29 +454,47 @@ pub fn decode_body(blob: &[u8], m: &Remap) -> R<Body> {
         if f >> 4 != 0 {
             return Err(bad(Error::Corrupt));
         }
-        locals.push(LocalDecl { ty, kind: KINDS[(f & 3) as usize], mutable: f & 4 != 0, name, span });
+        out.locals.push(LocalDecl { ty, kind: KINDS[(f & 3) as usize], mutable: f & 4 != 0, name, span });
     }
-    let mut blocks = Vec::with_capacity(nb);
-    for _ in 0..nb {
+    let old_blocks = out.blocks.len();
+    if nb > old_blocks {
+        out.blocks.reserve(nb - old_blocks);
+    }
+    for bi in 0..nb {
         let ns = d.r.count()?;
-        let mut stmts = Vec::with_capacity(ns);
+        let mut stmts = if bi < old_blocks {
+            let mut v = core::mem::take(&mut out.blocks[bi].stmts);
+            v.clear();
+            v.reserve(ns);
+            v
+        } else {
+            Vec::with_capacity(ns)
+        };
         for _ in 0..ns {
             let kind = d.stmt()?;
             stmts.push(Stmt { kind, span: d.span()? });
         }
         let kind = d.term()?;
-        blocks.push(Block { stmts, term: Terminator { kind, span: d.span()? } });
+        let term = Terminator { kind, span: d.span()? };
+        if bi < old_blocks {
+            out.blocks[bi].stmts = stmts;
+            out.blocks[bi].term = term;
+        } else {
+            out.blocks.push(Block { stmts, term });
+        }
     }
+    out.blocks.truncate(nb);
     let nf = d.r.count()?;
-    let mut box_frees = Vec::with_capacity(nf);
+    out.box_frees.clear();
+    out.box_frees.reserve(nf);
     for _ in 0..nf {
         let t = d.ty()?;
-        box_frees.push((t, d.callee()?));
+        out.box_frees.push((t, d.callee()?));
     }
     if !d.r.at_end() {
         return Err(bad(Error::Corrupt));
     }
-    Ok(Body { func, file, span, arg_count, locals, blocks, box_frees })
+    Ok(())
 }
 
 struct Dec<'a, 'm> {

@@ -32,7 +32,7 @@ pub mod store;
 #[cfg(test)]
 mod tests;
 
-pub use body::{decode_body, encode_body};
+pub use body::{decode_body, decode_body_into, encode_body};
 pub use rmeta::{Bytes, Pread, Rmeta, RmetaWriter, Sec};
 pub use stdlib::StdLib;
 pub use store::BodyStore;
