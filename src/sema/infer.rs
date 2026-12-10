@@ -297,19 +297,66 @@ impl Infer {
         if !Self::mentions_var(tcx, t) {
             return t;
         }
+        match tcx.kind(t) {
+            TyKind::Ref(m, x) => {
+                let (m, x) = (*m, *x);
+                let x = self.resolve(tcx, x, fallback);
+                return tcx.intern(TyKind::Ref(m, x));
+            }
+            TyKind::RawPtr(m, x) => {
+                let (m, x) = (*m, *x);
+                let x = self.resolve(tcx, x, fallback);
+                return tcx.intern(TyKind::RawPtr(m, x));
+            }
+            TyKind::Array(x, n) => {
+                let (x, n) = (*x, *n);
+                let x = self.resolve(tcx, x, fallback);
+                let n = self.len(tcx, n).unwrap_or(n);
+                return tcx.intern(TyKind::Array(x, n));
+            }
+            TyKind::Slice(x) => {
+                let x = *x;
+                let x = self.resolve(tcx, x, fallback);
+                return tcx.intern(TyKind::Slice(x));
+            }
+            _ => {}
+        }
         let k = tcx.kind(t).clone();
         let k = match k {
-            TyKind::Tuple(xs) => TyKind::Tuple(xs.iter().map(|&x| self.resolve(tcx, x, fallback)).collect()),
-            TyKind::Adt(a, xs) => TyKind::Adt(a, xs.iter().map(|&x| self.resolve(tcx, x, fallback)).collect()),
-            TyKind::Dyn(a, xs) => TyKind::Dyn(a, xs.iter().map(|&x| self.resolve(tcx, x, fallback)).collect()),
-            TyKind::FnDef(f, xs) => TyKind::FnDef(f, xs.iter().map(|&x| self.resolve(tcx, x, fallback)).collect()),
-            TyKind::Closure(c, xs) => TyKind::Closure(c, xs.iter().map(|&x| self.resolve(tcx, x, fallback)).collect()),
-            TyKind::Ref(m, x) => TyKind::Ref(m, self.resolve(tcx, x, fallback)),
-            TyKind::RawPtr(m, x) => TyKind::RawPtr(m, self.resolve(tcx, x, fallback)),
-            TyKind::Array(x, n) => TyKind::Array(self.resolve(tcx, x, fallback), self.len(tcx, n).unwrap_or(n)),
-            TyKind::Slice(x) => TyKind::Slice(self.resolve(tcx, x, fallback)),
-            TyKind::FnPtr(xs, r) => {
-                let xs = xs.iter().map(|&x| self.resolve(tcx, x, fallback)).collect();
+            TyKind::Tuple(mut xs) => {
+                for x in &mut xs {
+                    *x = self.resolve(tcx, *x, fallback);
+                }
+                TyKind::Tuple(xs)
+            }
+            TyKind::Adt(a, mut xs) => {
+                for x in &mut xs {
+                    *x = self.resolve(tcx, *x, fallback);
+                }
+                TyKind::Adt(a, xs)
+            }
+            TyKind::Dyn(a, mut xs) => {
+                for x in &mut xs {
+                    *x = self.resolve(tcx, *x, fallback);
+                }
+                TyKind::Dyn(a, xs)
+            }
+            TyKind::FnDef(f, mut xs) => {
+                for x in &mut xs {
+                    *x = self.resolve(tcx, *x, fallback);
+                }
+                TyKind::FnDef(f, xs)
+            }
+            TyKind::Closure(c, mut xs) => {
+                for x in &mut xs {
+                    *x = self.resolve(tcx, *x, fallback);
+                }
+                TyKind::Closure(c, xs)
+            }
+            TyKind::FnPtr(mut xs, r) => {
+                for x in &mut xs {
+                    *x = self.resolve(tcx, *x, fallback);
+                }
                 TyKind::FnPtr(xs, self.resolve(tcx, r, fallback))
             }
             other => other,

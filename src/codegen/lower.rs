@@ -532,22 +532,41 @@ impl<'t> Cx<'t> {
 
     /// The type of field `n` of `t` (of variant `v` for an enum).
     fn field_ty(&mut self, t: TyId, v: Option<u32>, n: u32) -> R<TyId> {
-        match self.tcx.kind(t).clone() {
+        match self.tcx.kind(t) {
             TyKind::Tuple(ts) => ts.get(n as usize).copied().ok_or_else(|| err("tuple field out of range")),
             // a closure's environment: the tuple of its upvars
             TyKind::Closure(c, args) => {
                 let u = self.tcx.closures.get(c.0 as usize).and_then(|d| d.upvars.get(n as usize)).map(|u| u.ty);
                 let u = u.ok_or_else(|| err("upvar out of range"))?;
-                Ok(self.tcx.subst(u, &args))
+                if args.is_empty() {
+                    Ok(u)
+                } else {
+                    let args = args.clone();
+                    Ok(self.tcx.subst(u, &args))
+                }
             }
             TyKind::Adt(a, args) => {
+                let a = *a;
                 let v = v.unwrap_or(0);
-                let def = self.tcx.adt(a);
-                let ok = def.variants.get(v as usize).map_or(false, |vd| (n as usize) < vd.fields.len());
-                if !ok {
-                    return Err(err("field out of range"));
+                let fty = self
+                    .tcx
+                    .adt(a)
+                    .variants
+                    .get(v as usize)
+                    .and_then(|vd| vd.fields.get(n as usize))
+                    .map(|f| f.ty)
+                    .ok_or_else(|| err("field out of range"))?;
+                if args.is_empty()
+                    || matches!(
+                        self.tcx.kind(fty),
+                        TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char | TyKind::Str | TyKind::Never
+                    )
+                {
+                    Ok(fty)
+                } else {
+                    let args = args.clone();
+                    Ok(self.tcx.subst(fty, &args))
                 }
-                Ok(self.tcx.field_ty(a, &args, v, n))
             }
             _ => Err(err("field of a type without fields")),
         }

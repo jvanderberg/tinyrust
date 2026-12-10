@@ -213,13 +213,13 @@ pub fn match_ty(tcx: &Tcx, pat: TyId, t: TyId, binds: &mut [Option<TyId>]) -> bo
             same && match_ty(tcx, *x, *y, binds)
         }
         (TyKind::Slice(x), TyKind::Slice(y)) => match_ty(tcx, *x, *y, binds),
-        (TyKind::Tuple(xs), TyKind::Tuple(ys)) => xs.len() == ys.len() && match_all(tcx, &xs.clone(), &ys.clone(), binds),
+        (TyKind::Tuple(xs), TyKind::Tuple(ys)) => xs.len() == ys.len() && match_all(tcx, xs, ys, binds),
         // (G208: and a dyn's arguments, `impl<T> Tr for dyn It<Item = T>`)
-        (TyKind::Adt(a, xs), TyKind::Adt(b, ys)) => a == b && match_all(tcx, &xs.clone(), &ys.clone(), binds),
-        (TyKind::Dyn(a, xs), TyKind::Dyn(b, ys)) => a == b && match_all(tcx, &xs.clone(), &ys.clone(), binds),
+        (TyKind::Adt(a, xs), TyKind::Adt(b, ys)) => a == b && match_all(tcx, xs, ys, binds),
+        (TyKind::Dyn(a, xs), TyKind::Dyn(b, ys)) => a == b && match_all(tcx, xs, ys, binds),
         (TyKind::FnPtr(xs, r), TyKind::FnPtr(ys, s)) => {
             let (r, s) = (*r, *s);
-            xs.len() == ys.len() && match_all(tcx, &xs.clone(), &ys.clone(), binds) && match_ty(tcx, r, s, binds)
+            xs.len() == ys.len() && match_all(tcx, xs, ys, binds) && match_ty(tcx, r, s, binds)
         }
         _ => pat == t,
     }
@@ -320,11 +320,11 @@ fn ov(tcx: &Tcx, a: TyId, b: TyId, ba: &mut [Option<TyId>], bb: &mut [Option<TyI
         (TyKind::Ref(m, x), TyKind::Ref(n, y)) | (TyKind::RawPtr(m, x), TyKind::RawPtr(n, y)) => m == n && ov(tcx, *x, *y, ba, bb),
         (TyKind::Array(x, n), TyKind::Array(y, k)) => n == k && ov(tcx, *x, *y, ba, bb),
         (TyKind::Slice(x), TyKind::Slice(y)) => ov(tcx, *x, *y, ba, bb),
-        (TyKind::Tuple(xs), TyKind::Tuple(ys)) => all(&xs.clone(), &ys.clone(), ba, bb),
-        (TyKind::Adt(p, xs), TyKind::Adt(q, ys)) => p == q && all(&xs.clone(), &ys.clone(), ba, bb),
+        (TyKind::Tuple(xs), TyKind::Tuple(ys)) => all(xs, ys, ba, bb),
+        (TyKind::Adt(p, xs), TyKind::Adt(q, ys)) => p == q && all(xs, ys, ba, bb),
         (TyKind::FnPtr(xs, r), TyKind::FnPtr(ys, s)) => {
             let (r, s) = (*r, *s);
-            all(&xs.clone(), &ys.clone(), ba, bb) && ov(tcx, r, s, ba, bb)
+            all(xs, ys, ba, bb) && ov(tcx, r, s, ba, bb)
         }
         _ => false,
     }
@@ -698,8 +698,9 @@ impl Sema {
     /// Fn) and `&mut F` (F: FnMut; not as Fn), std's blanket impls.
     fn fn_sig(&mut self, ty: TyId, b: crate::ty::ClosureKind, env: &[Bound], copy: u64, depth: u32) -> Option<(Vec<TyId>, TyId)> {
         use crate::ty::ClosureKind as K;
-        match self.tcx.kind(ty).clone() {
+        match self.tcx.kind(ty) {
             TyKind::Closure(c, xs) => {
+                let (c, xs) = (*c, xs.clone());
                 let cd = &self.tcx.closures[c.0 as usize];
                 if cd.pending || cd.kind as u8 > b as u8 {
                     return None;
@@ -708,9 +709,13 @@ impl Sema {
                 ps.remove(0);
                 Some((ps, r))
             }
-            TyKind::FnDef(f, xs) => Some(self.sig_of(f, &xs)),
-            TyKind::FnPtr(ps, r) => Some((ps, r)),
+            TyKind::FnDef(f, xs) => {
+                let (f, xs) = (*f, xs.clone());
+                Some(self.sig_of(f, &xs))
+            }
+            TyKind::FnPtr(ps, r) => Some((ps.clone(), *r)),
             TyKind::Ref(m, x) => {
+                let (m, x) = (*m, *x);
                 if m == Mutbl::Mut && b == K::Fn {
                     return None;
                 }
@@ -719,8 +724,8 @@ impl Sema {
                 let tr = self.fn_trait(need);
                 if let Some(bd) = env.iter().find(|bd| bd.ty == x && bd.tr == tr) {
                     let tup = bd.args[0];
-                    let TyKind::Tuple(ps) = self.tcx.kind(tup).clone() else { return None };
-                    return Some((ps, bd.args[1]));
+                    let TyKind::Tuple(ps) = self.tcx.kind(tup) else { return None };
+                    return Some((ps.clone(), bd.args[1]));
                 }
                 if depth > 32 || matches!(self.tcx.kind(x), TyKind::Param(_)) {
                     return None;
@@ -852,12 +857,22 @@ impl Sema {
             let a: Vec<TyId> = if total { Vec::new() } else { alloc::vec![t] };
             s.select_depth(t, tr, &a, env, copy, depth + 1).is_some()
         };
-        match self.tcx.kind(ty).clone() {
+        match self.tcx.kind(ty) {
             TyKind::Int(_) | TyKind::Bool | TyKind::Char | TyKind::Str | TyKind::Never | TyKind::RawPtr(..) | TyKind::FnPtr(..) => true,
             TyKind::Float(_) => !total,
-            TyKind::Tuple(ts) => ts.iter().all(|&t| sub(self, t)),
-            TyKind::Array(e, _) | TyKind::Slice(e) | TyKind::Ref(_, e) => sub(self, e),
+            TyKind::Tuple(ts) => {
+                if ts.is_empty() {
+                    return true;
+                }
+                let ts = ts.clone();
+                ts.iter().all(|&t| sub(self, t))
+            }
+            TyKind::Array(e, _) | TyKind::Slice(e) | TyKind::Ref(_, e) => {
+                let e = *e;
+                sub(self, e)
+            }
             TyKind::Adt(a, args) => {
+                let a = *a;
                 let info = &self.adtinfo[a.0 as usize];
                 let derived = if Some(tr) == self.peq_trait {
                     info.derive_eq
@@ -868,7 +883,14 @@ impl Sema {
                 } else {
                     info.derive_ord
                 };
-                derived && args.iter().all(|&t| sub(self, t))
+                if !derived {
+                    return false;
+                }
+                if args.is_empty() {
+                    return true;
+                }
+                let args = args.clone();
+                args.iter().all(|&t| sub(self, t))
             }
             _ => false,
         }
@@ -891,13 +913,34 @@ impl Sema {
         }
         let Some(tr) = self.clone_trait else { return false };
         let sub = |s: &mut Sema, t: TyId| s.select_depth(t, tr, &[], env, copy, depth + 1).is_some();
-        match self.tcx.kind(ty).clone() {
-            TyKind::Tuple(ts) => ts.iter().all(|&t| sub(self, t)),
-            TyKind::Array(e, _) => sub(self, e),
-            TyKind::Adt(a, args) => self.adtinfo[a.0 as usize].derive_clone && args.iter().all(|&t| sub(self, t)),
+        match self.tcx.kind(ty) {
+            TyKind::Tuple(ts) => {
+                if ts.is_empty() {
+                    return true;
+                }
+                let ts = ts.clone();
+                ts.iter().all(|&t| sub(self, t))
+            }
+            TyKind::Array(e, _) => {
+                let e = *e;
+                sub(self, e)
+            }
+            TyKind::Adt(a, args) => {
+                if !self.adtinfo[a.0 as usize].derive_clone {
+                    return false;
+                }
+                if args.is_empty() {
+                    return true;
+                }
+                let args = args.clone();
+                args.iter().all(|&t| sub(self, t))
+            }
             // (G217: a closure whose captures are Clone, rustc's: a `&mut`
             // or unique one's `&mut T` isn't)
-            TyKind::Closure(c, xs) => self.tcx.upvar_tys(c, &xs).iter().all(|&t| sub(self, t)),
+            TyKind::Closure(c, xs) => {
+                let (c, xs) = (*c, xs.clone());
+                self.tcx.upvar_tys(c, &xs).iter().all(|&t| sub(self, t))
+            }
             _ => false,
         }
     }
@@ -907,15 +950,32 @@ impl Sema {
     /// arguments Default; an enum's unbounded).
     fn default_builtin(&mut self, ty: TyId, tr: u32, env: &[Bound], copy: u64, depth: u32) -> bool {
         let sub = |s: &mut Sema, t: TyId| s.select_depth(t, tr, &[], env, copy, depth + 1).is_some();
-        match self.tcx.kind(ty).clone() {
+        match self.tcx.kind(ty) {
             TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char => true,
-            TyKind::Ref(Mutbl::Not, x) => *self.tcx.kind(x) == TyKind::Str,
-            TyKind::Tuple(ts) => ts.iter().all(|&t| sub(self, t)),
-            TyKind::Array(e, n) => n == 0 || n <= 32 && sub(self, e),
-            TyKind::Adt(a, _) if Some(a) == self.tcx.lang.option => true,
+            TyKind::Ref(Mutbl::Not, x) => *self.tcx.kind(*x) == TyKind::Str,
+            TyKind::Tuple(ts) => {
+                if ts.is_empty() {
+                    return true;
+                }
+                let ts = ts.clone();
+                ts.iter().all(|&t| sub(self, t))
+            }
+            TyKind::Array(e, n) => {
+                let (e, n) = (*e, *n);
+                n == 0 || n <= 32 && sub(self, e)
+            }
+            TyKind::Adt(a, _) if Some(*a) == self.tcx.lang.option => true,
             TyKind::Adt(a, args) => {
+                let a = *a;
                 let enm = self.tcx.adt(a).kind == crate::ty::AdtKind::Enum;
-                self.adtinfo[a.0 as usize].derive_default.is_some() && (enm || args.iter().all(|&t| sub(self, t)))
+                if self.adtinfo[a.0 as usize].derive_default.is_none() {
+                    return false;
+                }
+                if enm || args.is_empty() {
+                    return true;
+                }
+                let args = args.clone();
+                args.iter().all(|&t| sub(self, t))
             }
             _ => false,
         }
@@ -927,17 +987,47 @@ impl Sema {
     fn fmt_builtin(&mut self, ty: TyId, debug: bool, env: &[Bound], copy: u64, depth: u32) -> bool {
         let tr = if debug { self.debug_trait } else { self.display_trait };
         let sub = |s: &mut Sema, t: TyId| s.select_depth(t, tr, &[], env, copy, depth + 1).is_some();
-        match self.tcx.kind(ty).clone() {
+        match self.tcx.kind(ty) {
             TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char | TyKind::Str | TyKind::Never => true,
-            TyKind::Ref(_, x) => sub(self, x),
-            TyKind::Tuple(ts) => debug && ts.iter().all(|&x| sub(self, x)),
-            TyKind::Array(x, _) | TyKind::Slice(x) => debug && sub(self, x),
+            TyKind::Ref(_, x) => {
+                let x = *x;
+                sub(self, x)
+            }
+            TyKind::Tuple(ts) => {
+                if !debug {
+                    return false;
+                }
+                if ts.is_empty() {
+                    return true;
+                }
+                let ts = ts.clone();
+                ts.iter().all(|&x| sub(self, x))
+            }
+            TyKind::Array(x, _) | TyKind::Slice(x) => {
+                let x = *x;
+                debug && sub(self, x)
+            }
             // std-lite's String (as str), Vec<T> (Debug, as [T]) and Box<T> (as T)
             // fmt::Error's Display is core's text (G135)
-            TyKind::Adt(a, _) if Some(a) == self.lang_string || Some(a) == self.fmt_error => true,
-            TyKind::Adt(a, args) if Some(a) == self.lang_vec => debug && sub(self, args[0]),
-            TyKind::Adt(a, args) if Some(a) == self.lang_box => sub(self, args[0]),
-            TyKind::Adt(a, args) => debug && self.adtinfo[a.0 as usize].derive_debug && args.iter().all(|&x| sub(self, x)),
+            TyKind::Adt(a, _) if Some(*a) == self.lang_string || Some(*a) == self.fmt_error => true,
+            TyKind::Adt(a, args) if Some(*a) == self.lang_vec => {
+                let a0 = args[0];
+                debug && sub(self, a0)
+            }
+            TyKind::Adt(a, args) if Some(*a) == self.lang_box => {
+                let a0 = args[0];
+                sub(self, a0)
+            }
+            TyKind::Adt(a, args) => {
+                if !debug || !self.adtinfo[a.0 as usize].derive_debug {
+                    return false;
+                }
+                if args.is_empty() {
+                    return true;
+                }
+                let args = args.clone();
+                args.iter().all(|&x| sub(self, x))
+            }
             _ => false,
         }
     }
@@ -1002,8 +1092,11 @@ impl Sema {
 impl Sema {
     /// `Dyn(tr, args)`'s bound and its supertraits' (contract 3.4.6).
     pub fn dyn_bounds(&mut self, ty: TyId) -> Vec<Bound> {
-        match self.tcx.kind(ty).clone() {
-            TyKind::Dyn(tr, args) => self.bound_closure(&[Bound { ty, tr, args }]),
+        match self.tcx.kind(ty) {
+            TyKind::Dyn(tr, args) => {
+                let (tr, args) = (*tr, args.clone());
+                self.bound_closure(&[Bound { ty, tr, args }])
+            }
             _ => Vec::new(),
         }
     }

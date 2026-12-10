@@ -928,44 +928,47 @@ impl Tcx {
         }
         let k = self.kind(t).clone();
         let k = match k {
-            TyKind::Tuple(ts) => {
-                let ts2 = self.subst_all(&ts, args);
-                if ts2 == ts { return t; }
-                TyKind::Tuple(ts2)
+            TyKind::Tuple(mut ts) => {
+                if !self.subst_in_place(&mut ts, args) { return t; }
+                TyKind::Tuple(ts)
             }
-            TyKind::Adt(a, ts) => {
-                let ts2 = self.subst_all(&ts, args);
-                if ts2 == ts { return t; }
-                TyKind::Adt(a, ts2)
+            TyKind::Adt(a, mut ts) => {
+                if !self.subst_in_place(&mut ts, args) { return t; }
+                TyKind::Adt(a, ts)
             }
             // (G208: a generic dyn impl's `dyn It<Item = T>`)
-            TyKind::Dyn(tr, ts) => {
-                let ts2 = self.subst_all(&ts, args);
-                if ts2 == ts { return t; }
-                TyKind::Dyn(tr, ts2)
+            TyKind::Dyn(tr, mut ts) => {
+                if !self.subst_in_place(&mut ts, args) { return t; }
+                TyKind::Dyn(tr, ts)
             }
-            TyKind::FnDef(f, ts) => {
-                let ts2 = self.subst_all(&ts, args);
-                if ts2 == ts { return t; }
-                TyKind::FnDef(f, ts2)
+            TyKind::FnDef(f, mut ts) => {
+                if !self.subst_in_place(&mut ts, args) { return t; }
+                TyKind::FnDef(f, ts)
             }
-            TyKind::FnPtr(ps, r) => {
-                let ps2 = self.subst_all(&ps, args);
+            TyKind::FnPtr(mut ps, r) => {
+                let ch = self.subst_in_place(&mut ps, args);
                 let r2 = self.subst(r, args);
-                if ps2 == ps && r2 == r { return t; }
-                TyKind::FnPtr(ps2, r2)
+                if !ch && r2 == r { return t; }
+                TyKind::FnPtr(ps, r2)
             }
-            TyKind::Closure(c, ts) => {
-                let ts2 = self.subst_all(&ts, args);
-                if ts2 == ts { return t; }
-                TyKind::Closure(c, ts2)
+            TyKind::Closure(c, mut ts) => {
+                if !self.subst_in_place(&mut ts, args) { return t; }
+                TyKind::Closure(c, ts)
             }
             _ => return t,
         };
         self.intern(k)
     }
-    fn subst_all(&mut self, ts: &[TyId], args: &[TyId]) -> Vec<TyId> {
-        ts.iter().map(|&t| self.subst(t, args)).collect()
+    fn subst_in_place(&mut self, ts: &mut [TyId], args: &[TyId]) -> bool {
+        let mut changed = false;
+        for x in ts.iter_mut() {
+            let x2 = self.subst(*x, args);
+            if x2 != *x {
+                *x = x2;
+                changed = true;
+            }
+        }
+        changed
     }
     /// The type of field `field` of variant `variant` of `Adt(a, args)`.
     pub fn field_ty(&mut self, a: AdtId, args: &[TyId], variant: u32, field: u32) -> TyId {
@@ -1072,14 +1075,14 @@ impl Tcx {
     /// Drop`, or something holding one. None when that depends on a
     /// `Param` (in a generic body; known after instantiation).
     pub fn needs_drop(&self, t: TyId) -> Option<bool> {
-        let mut frames: Vec<(Vec<TyId>, usize)> = Vec::new();
-        self.needs_drop_in(t, &mut frames, usize::MAX)
+        let mut frames: [(&[TyId], usize); 65] = [(&[], 0); 65];
+        self.needs_drop_in(t, &mut frames, 0, usize::MAX)
     }
     /// `needs_drop` of `t` in context `cx`: `frames[cx]` holds the
     /// arguments of the ADT whose field `t` is (its `Param(n)`), each a type
     /// in context `frames[cx].1` (usize::MAX: the outermost, whose `Param`s
     /// are unknown).
-    fn needs_drop_in(&self, t: TyId, frames: &mut Vec<(Vec<TyId>, usize)>, cx: usize) -> Option<bool> {
+    fn needs_drop_in<'a>(&'a self, t: TyId, frames: &mut [(&'a [TyId], usize); 65], nframes: usize, cx: usize) -> Option<bool> {
         match self.kind(t) {
             TyKind::Param(n) => {
                 if cx == usize::MAX {
@@ -1089,13 +1092,12 @@ impl Tcx {
                     Some(&a) => (a, frames[cx].1),
                     None => return None,
                 };
-                self.needs_drop_in(a, frames, up)
+                self.needs_drop_in(a, frames, nframes, up)
             }
             TyKind::Tuple(ts) => {
-                let ts = ts.clone();
                 let mut r = Some(false);
-                for x in ts {
-                    match self.needs_drop_in(x, frames, cx) {
+                for &x in ts {
+                    match self.needs_drop_in(x, frames, nframes, cx) {
                         Some(true) => return Some(true),
                         None => r = None,
                         Some(false) => {}
@@ -1104,23 +1106,22 @@ impl Tcx {
                 r
             }
             TyKind::Array(_, 0) => Some(false),
-            TyKind::Array(x, _) => self.needs_drop_in(*x, frames, cx),
+            TyKind::Array(x, _) => self.needs_drop_in(*x, frames, nframes, cx),
             TyKind::Adt(a, xs) => {
                 let d = self.adt(*a);
                 if d.has_drop {
                     return Some(true);
                 }
-                if frames.len() > 64 {
+                if nframes > 64 {
                     // deeper than any real type: say yes (a Drop too many is
                     // elaborated away; one too few would leak)
                     return Some(true);
                 }
-                frames.push((xs.clone(), cx));
-                let k = frames.len() - 1;
+                frames[nframes] = (xs.as_slice(), cx);
                 let mut r = Some(false);
                 'v: for v in d.variants.iter() {
                     for f in v.fields.iter() {
-                        match self.needs_drop_in(f.ty, frames, k) {
+                        match self.needs_drop_in(f.ty, frames, nframes + 1, nframes) {
                             Some(true) => {
                                 r = Some(true);
                                 break 'v;
@@ -1130,17 +1131,18 @@ impl Tcx {
                         }
                     }
                 }
-                frames.truncate(k);
                 r
             }
             // A closure's drop is its upvars' (a tuple's of them).
             TyKind::Closure(c, xs) => {
                 debug_assert!(!self.closures[c.0 as usize].pending, "needs_drop of a closure before its capture analysis");
-                frames.push((xs.clone(), cx));
-                let k = frames.len() - 1;
+                if nframes > 64 {
+                    return Some(true);
+                }
+                frames[nframes] = (xs.as_slice(), cx);
                 let mut r = Some(false);
                 for u in self.closures[c.0 as usize].upvars.iter() {
-                    match self.needs_drop_in(u.ty, frames, k) {
+                    match self.needs_drop_in(u.ty, frames, nframes + 1, nframes) {
                         Some(true) => {
                             r = Some(true);
                             break;
@@ -1149,7 +1151,6 @@ impl Tcx {
                         Some(false) => {}
                     }
                 }
-                frames.truncate(k);
                 r
             }
             _ => Some(false),

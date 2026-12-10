@@ -106,15 +106,18 @@ impl Sema {
             _ => self.trait_decls.get(&f).copied(),
         };
         // (another trait's, a blanket impl's at the dyn: as for any type)
-        if let (TyKind::Dyn(dt, _), Some((t, i))) = (self.tcx.kind(args[0]).clone(), ti) {
-            if let Some(k) = self.vtable_methods(dt).iter().position(|&y| y == (t, i)) {
-                if self.dispatchable(t, i) {
-                    return Callee::Virtual(k as u32, f);
+        if let Some((t, i)) = ti {
+            if let TyKind::Dyn(dt, _) = self.tcx.kind(args[0]) {
+                let dt = *dt;
+                if let Some(k) = self.vtable_methods(dt).iter().position(|&y| y == (t, i)) {
+                    if self.dispatchable(t, i) {
+                        return Callee::Virtual(k as u32, f);
+                    }
+                    let fd = self.tcx.func(f);
+                    let (file, sp) = (fd.file, fd.span);
+                    self.unsupported(file, sp, "this use of a `dyn`");
+                    return Callee::Fn(f);
                 }
-                let fd = self.tcx.func(f);
-                let (file, sp) = (fd.file, fd.span);
-                self.unsupported(file, sp, "this use of a `dyn`");
-                return Callee::Fn(f);
             }
         }
         let generic = args.iter().any(|&t| has_param(&self.tcx, t));
@@ -235,14 +238,16 @@ impl Sema {
         let mut i = 0;
         while i < self.inst_queue.len() && self.errors == 0 {
             let (f, depth) = self.inst_queue[i];
-            let Some((g, args)) = self.tcx.func(f).instance_of.clone() else {
+            let Some((g, _)) = &self.tcx.func(f).instance_of else {
                 i += 1;
                 continue;
             };
+            let g = *g;
             if !self.generic_store.contains(g) && (self.lazy.contains(&g) || !self.std_lib.as_ref().is_some_and(|l| l.std_fn(g).is_some())) {
                 i += 1;
                 continue;
             }
+            let args = self.tcx.func(f).instance_of.as_ref().unwrap().1.clone();
             self.inst_queue.swap_remove(i);
             self.inst_depth = depth;
             let ok = self.instantiate_into(g, f, &args, &mut sc);
@@ -658,18 +663,37 @@ pub fn place_ty(tcx: &mut Tcx, b: &Body, p: &crate::ir::Place) -> TyId {
     let mut t = b.locals[p.local.0 as usize].ty;
     let mut variant = 0u32;
     for x in p.proj.iter() {
-        t = match (*x, tcx.kind(t).clone()) {
-            (Proj::Deref, TyKind::Ref(_, i)) | (Proj::Deref, TyKind::RawPtr(_, i)) => i,
-            (Proj::Deref, TyKind::Adt(a, args)) if Some(a) == tcx.lang.boxed => args[0],
+        t = match (*x, tcx.kind(t)) {
+            (Proj::Deref, TyKind::Ref(_, i)) | (Proj::Deref, TyKind::RawPtr(_, i)) => *i,
+            (Proj::Deref, TyKind::Adt(a, args)) if Some(*a) == tcx.lang.boxed => args[0],
             (Proj::Field(n), TyKind::Tuple(ts)) => ts[n as usize],
-            (Proj::Field(n), TyKind::Adt(a, args)) => tcx.field_ty(a, &args, variant, n),
+            (Proj::Field(n), TyKind::Adt(a, args)) => {
+                let a = *a;
+                if args.is_empty() {
+                    tcx.adts[a.0 as usize].variants[variant as usize].fields[n as usize].ty
+                } else {
+                    let args = args.clone();
+                    tcx.field_ty(a, &args, variant, n)
+                }
+            }
             (Proj::Field(n), TyKind::Closure(c, args)) => {
-                let t = tcx.closures[c.0 as usize].upvars[n as usize].ty;
-                tcx.subst(t, &args)
-            },
-            (Proj::Index(_) | Proj::ConstIndex { .. }, TyKind::Array(e, _) | TyKind::Slice(e)) => e,
-            (Proj::Subslice { from, to, from_end: false }, TyKind::Array(e, _)) => tcx.intern(TyKind::Array(e, to.saturating_sub(from))),
-            (Proj::Subslice { .. }, TyKind::Slice(e)) => tcx.intern(TyKind::Slice(e)),
+                let fty = tcx.closures[c.0 as usize].upvars[n as usize].ty;
+                if args.is_empty() {
+                    fty
+                } else {
+                    let args = args.clone();
+                    tcx.subst(fty, &args)
+                }
+            }
+            (Proj::Index(_) | Proj::ConstIndex { .. }, TyKind::Array(e, _) | TyKind::Slice(e)) => *e,
+            (Proj::Subslice { from, to, from_end: false }, TyKind::Array(e, _)) => {
+                let e = *e;
+                tcx.intern(TyKind::Array(e, to.saturating_sub(from)))
+            }
+            (Proj::Subslice { .. }, TyKind::Slice(e)) => {
+                let e = *e;
+                tcx.intern(TyKind::Slice(e))
+            }
             (Proj::Downcast(v), _) => {
                 variant = v;
                 continue;
