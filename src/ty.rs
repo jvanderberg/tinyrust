@@ -892,20 +892,74 @@ impl Tcx {
             {
                 return t;
             }
+            TyKind::Adt(a, ref ts) if ts.len() == 1 => {
+                let x = ts[0];
+                let x2 = self.subst(x, args);
+                return if x2 == x { t } else { self.intern(TyKind::Adt(a, alloc::vec![x2])) };
+            }
+            TyKind::Adt(a, ref ts) if ts.len() == 2 => {
+                let (x, y) = (ts[0], ts[1]);
+                let x2 = self.subst(x, args);
+                let y2 = self.subst(y, args);
+                return if x2 == x && y2 == y { t } else { self.intern(TyKind::Adt(a, alloc::vec![x2, y2])) };
+            }
+            TyKind::Tuple(ref ts) if ts.len() == 2 => {
+                let (x, y) = (ts[0], ts[1]);
+                let x2 = self.subst(x, args);
+                let y2 = self.subst(y, args);
+                return if x2 == x && y2 == y { t } else { self.intern(TyKind::Tuple(alloc::vec![x2, y2])) };
+            }
+            TyKind::FnDef(f, ref ts) if ts.len() == 1 => {
+                let x = ts[0];
+                let x2 = self.subst(x, args);
+                return if x2 == x { t } else { self.intern(TyKind::FnDef(f, alloc::vec![x2])) };
+            }
+            TyKind::Dyn(tr, ref ts) if ts.len() == 1 => {
+                let x = ts[0];
+                let x2 = self.subst(x, args);
+                return if x2 == x { t } else { self.intern(TyKind::Dyn(tr, alloc::vec![x2])) };
+            }
+            TyKind::Closure(c, ref ts) if ts.len() == 1 => {
+                let x = ts[0];
+                let x2 = self.subst(x, args);
+                return if x2 == x { t } else { self.intern(TyKind::Closure(c, alloc::vec![x2])) };
+            }
             _ => {}
         }
         let k = self.kind(t).clone();
         let k = match k {
-            TyKind::Tuple(ts) => TyKind::Tuple(self.subst_all(&ts, args)),
-            TyKind::Adt(a, ts) => TyKind::Adt(a, self.subst_all(&ts, args)),
-            // (G208: a generic dyn impl's `dyn It<Item = T>`)
-            TyKind::Dyn(tr, ts) => TyKind::Dyn(tr, self.subst_all(&ts, args)),
-            TyKind::FnDef(f, ts) => TyKind::FnDef(f, self.subst_all(&ts, args)),
-            TyKind::FnPtr(ps, r) => {
-                let ps = self.subst_all(&ps, args);
-                TyKind::FnPtr(ps, self.subst(r, args))
+            TyKind::Tuple(ts) => {
+                let ts2 = self.subst_all(&ts, args);
+                if ts2 == ts { return t; }
+                TyKind::Tuple(ts2)
             }
-            TyKind::Closure(c, ts) => TyKind::Closure(c, self.subst_all(&ts, args)),
+            TyKind::Adt(a, ts) => {
+                let ts2 = self.subst_all(&ts, args);
+                if ts2 == ts { return t; }
+                TyKind::Adt(a, ts2)
+            }
+            // (G208: a generic dyn impl's `dyn It<Item = T>`)
+            TyKind::Dyn(tr, ts) => {
+                let ts2 = self.subst_all(&ts, args);
+                if ts2 == ts { return t; }
+                TyKind::Dyn(tr, ts2)
+            }
+            TyKind::FnDef(f, ts) => {
+                let ts2 = self.subst_all(&ts, args);
+                if ts2 == ts { return t; }
+                TyKind::FnDef(f, ts2)
+            }
+            TyKind::FnPtr(ps, r) => {
+                let ps2 = self.subst_all(&ps, args);
+                let r2 = self.subst(r, args);
+                if ps2 == ps && r2 == r { return t; }
+                TyKind::FnPtr(ps2, r2)
+            }
+            TyKind::Closure(c, ts) => {
+                let ts2 = self.subst_all(&ts, args);
+                if ts2 == ts { return t; }
+                TyKind::Closure(c, ts2)
+            }
             _ => return t,
         };
         self.intern(k)
@@ -918,6 +972,22 @@ impl Tcx {
         let t = self.adts[a.0 as usize].variants[variant as usize].fields[field as usize].ty;
         self.subst(t, args)
     }
+    /// Whether struct `a`'s last-field chain can ever end in an unsized type
+    /// (`str`, `[T]`, `dyn`, or a type parameter). Pure read, zero allocations.
+    fn adt_maybe_unsized(&self, a: AdtId, depth: u32) -> bool {
+        if depth > 16 || self.adt(a).kind != AdtKind::Struct {
+            return false;
+        }
+        let Some(f) = self.adt(a).variants.first().and_then(|v| v.fields.last()).map(|f| f.ty) else {
+            return false;
+        };
+        match *self.kind(f) {
+            TyKind::Str | TyKind::Slice(_) | TyKind::Dyn(..) | TyKind::Param(_) => true,
+            TyKind::Adt(b, _) => self.adt_maybe_unsized(b, depth + 1),
+            _ => false,
+        }
+    }
+
     /// The unsized type `t` ends in, if it is unsized: `t` itself for str, a
     /// slice or a dyn; a struct's last field's, recursively (G234:
     /// `struct Path { inner: OsStr }`, and `&Path` a fat pointer). None for
@@ -930,8 +1000,22 @@ impl Tcx {
             TyKind::Str | TyKind::Slice(_) | TyKind::Dyn(..) => Some(t),
             TyKind::Adt(a, _) if self.adt(a).kind == AdtKind::Struct => {
                 let f = self.adt(a).variants.first()?.fields.last()?.ty;
-                if !matches!(self.kind(f), TyKind::Str | TyKind::Slice(_) | TyKind::Dyn(..) | TyKind::Adt(..) | TyKind::Param(_)) {
-                    return None;
+                match *self.kind(f) {
+                    TyKind::Str => return Some(f),
+                    TyKind::Slice(_) | TyKind::Dyn(..) => {}
+                    TyKind::Param(n) => {
+                        let next = match self.kind(t) {
+                            TyKind::Adt(_, xs) => xs.get(n as usize).copied(),
+                            _ => None,
+                        }?;
+                        return self.unsized_tail(next);
+                    }
+                    TyKind::Adt(b, _) => {
+                        if !self.adt_maybe_unsized(b, 0) {
+                            return None;
+                        }
+                    }
+                    _ => return None,
                 }
                 let TyKind::Adt(_, xs) = self.kind(t) else { return None };
                 let f = if xs.is_empty() {

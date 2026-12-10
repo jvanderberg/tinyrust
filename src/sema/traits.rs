@@ -413,6 +413,7 @@ impl Sema {
         };
         let mut try_exact = exact;
         let mut cur = self.impls.first_for(tr);
+        let mut ty_unsized: Option<bool> = None;
         loop {
             let i = if let Some(ex) = try_exact.take() {
                 ex
@@ -426,7 +427,7 @@ impl Sema {
             } else {
                 break;
             };
-            if self.sized_self(i, ty) {
+            if self.sized_self_cached(i, ty, &mut ty_unsized) {
                 continue;
             }
             let n = self.impls.generics(i) as usize;
@@ -549,8 +550,24 @@ impl Sema {
     /// `ty` is a dyn: rustc's implicit `Sized` bound, so it doesn't apply
     /// (`impl<I: It> Tr for I` beside `impl<T> Tr for dyn It<Item = T>`).
     fn sized_self(&mut self, i: usize, ty: TyId) -> bool {
-        // (G219: a slice and str too; G234: a struct ending in one)
-        self.tcx.unsized_tail(ty).is_some() && matches!(*self.tcx.kind(self.impls.self_ty(i)), TyKind::Param(k) if k >= 64 || self.impls[i].unsized_ok & (1u64 << k) == 0)
+        // Check whether impl `i`'s self type is a Sized-bounded Param first
+        // (O(1)) before computing `unsized_tail(ty)`.
+        matches!(*self.tcx.kind(self.impls.self_ty(i)), TyKind::Param(k) if k >= 64 || self.impls[i].unsized_ok & (1u64 << k) == 0)
+            && self.tcx.unsized_tail(ty).is_some()
+    }
+
+    fn sized_self_cached(&mut self, i: usize, ty: TyId, ty_unsized: &mut Option<bool>) -> bool {
+        if !matches!(*self.tcx.kind(self.impls.self_ty(i)), TyKind::Param(k) if k >= 64 || self.impls[i].unsized_ok & (1u64 << k) == 0) {
+            return false;
+        }
+        match *ty_unsized {
+            Some(u) => u,
+            None => {
+                let u = self.tcx.unsized_tail(ty).is_some();
+                *ty_unsized = Some(u);
+                u
+            }
+        }
     }
 
     /// Whether `tr` has compiler-known impls (beside any written).
@@ -788,10 +805,11 @@ impl Sema {
     pub fn project_header(&mut self, ty: TyId, tr: u32, pre: &[TyId], pos: usize) -> Option<TyId> {
         let mut hit = None;
         let mut cur = self.impls.first_for(tr);
+        let mut ty_unsized: Option<bool> = None;
         while cur != u32::MAX {
             let i = cur as usize;
             cur = self.impls.next_for(i);
-            if self.sized_self(i, ty) {
+            if self.sized_self_cached(i, ty, &mut ty_unsized) {
                 continue;
             }
             let n = self.impls.generics(i) as usize;
