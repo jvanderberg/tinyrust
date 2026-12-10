@@ -2236,17 +2236,25 @@ impl<'a> Ck<'a> {
     /// trait arguments with `args` (as many as there are). The variables,
     /// the trait arguments, and whether all unified.
     fn impl_at(&mut self, i: usize, t: TyId, args: &[TyId]) -> (Vec<TyId>, Vec<TyId>, bool) {
-        let mut iv: Vec<TyId> = (0..self.s.impls[i].generics).map(|_| self.inf.new_var(VarKind::Gen)).collect();
+        let ng = self.s.impls[i].generics as usize;
+        let mut iv: Vec<TyId> = (0..ng).map(|_| self.inf.new_var(VarKind::Gen)).collect();
         // its const parameters first (plan 3.9: a length is no variable)
-        let mut lens = alloc::vec![None; iv.len()];
-        self.bind_lens(self.s.impls[i].self_ty, t, &mut lens);
-        for (&p, &a) in self.s.impls[i].trait_args.clone().iter().zip(args) {
-            self.bind_lens(p, a, &mut lens);
+        let mut slens = [None; 8];
+        let mut hlens = Vec::new();
+        let lens: &mut [Option<TyId>] = if ng <= 8 {
+            &mut slens[..ng]
+        } else {
+            hlens.resize(ng, None);
+            &mut hlens
+        };
+        self.bind_lens(self.s.impls[i].self_ty, t, lens);
+        for (&p, &a) in self.s.impls[i].trait_args.iter().zip(args) {
+            self.bind_lens(p, a, lens);
         }
         // a const parameter whose array is still a variable: the types
         // with its length are left to that variable
         let mut open = 0u64;
-        for (j, (v, l)) in iv.iter_mut().zip(lens).enumerate() {
+        for (j, (v, &l)) in iv.iter_mut().zip(lens.iter()).enumerate() {
             match l {
                 Some(c) => *v = c,
                 None => open |= 1u64 << j.min(63),
@@ -2259,8 +2267,10 @@ impl<'a> Ck<'a> {
             let st = self.s.tcx.subst(pat, &iv);
             self.unify(st, t)
         };
-        let mut ta = Vec::new();
-        for (j, x) in self.s.impls[i].trait_args.clone().into_iter().enumerate() {
+        let nta = self.s.impls[i].trait_args.len();
+        let mut ta = Vec::with_capacity(nta);
+        for j in 0..nta {
+            let x = self.s.impls[i].trait_args[j];
             let a = args.get(j).copied().unwrap_or_else(|| self.inf.new_var(VarKind::Gen));
             if super::traits::any_marker(&self.s.tcx, x, open) {
                 ok &= self.may_match(x, a);
@@ -2307,7 +2317,7 @@ impl<'a> Ck<'a> {
             }
             (&TyKind::Ref(_, x) | &TyKind::RawPtr(_, x) | &TyKind::Slice(x), &TyKind::Ref(_, y) | &TyKind::RawPtr(_, y) | &TyKind::Slice(y)) => self.bind_lens(x, y, out),
             (TyKind::Adt(_, xs) | TyKind::Tuple(xs), TyKind::Adt(_, ys) | TyKind::Tuple(ys)) => {
-                for (&x, &y) in xs.clone().iter().zip(ys.clone().iter()) {
+                for (&x, &y) in xs.iter().zip(ys.iter()) {
                     self.bind_lens(x, y, out);
                 }
             }

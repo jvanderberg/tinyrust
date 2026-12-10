@@ -741,47 +741,104 @@ pub struct Tcx {
     pub static_inits: Vec<(DataId, FnId)>,
 }
 
-/// FNV-1a over the bytes `Hash` feeds it (no_std has no default hasher).
-struct Fnv(u32);
+/// Borrowed mirror of the slice-bearing `TyKind` variants, so `Tcx::intern_ref`
+/// can probe `ty_table` without allocating a `Vec<TyId>` on hits.
+pub enum TyRef<'a> {
+    Tuple(&'a [TyId]),
+    Adt(AdtId, &'a [TyId]),
+    FnDef(FnId, &'a [TyId]),
+    FnPtr(&'a [TyId], TyId),
+    Closure(ClosureId, &'a [TyId]),
+    Dyn(u32, &'a [TyId]),
+}
 
-impl core::hash::Hasher for Fnv {
-    fn finish(&self) -> u64 {
-        self.0 as u64
+#[inline]
+fn mix(h: u32, x: u32) -> u32 {
+    (h ^ x).wrapping_mul(0x9e37_79b1)
+}
+
+#[inline]
+fn mix_tys(mut h: u32, ts: &[TyId]) -> u32 {
+    h = mix(h, ts.len() as u32);
+    for &t in ts {
+        h = mix(h, t.0);
     }
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 ^= b as u32;
-            self.0 = self.0.wrapping_mul(0x0100_0193);
-        }
-    }
+    h
 }
 
 fn ty_hash(k: &TyKind) -> u32 {
-    use core::hash::{Hash, Hasher};
-    let mut h = Fnv(0x811c_9dc5);
-    k.hash(&mut h);
-    h.finish() as u32
+    let h = 0x811c_9dc5u32;
+    let h = match k {
+        TyKind::Bool => mix(h, 0),
+        TyKind::Char => mix(h, 1),
+        TyKind::Int(i) => mix(mix(h, 2), *i as u32),
+        TyKind::Float(f) => mix(mix(h, 3), *f as u32),
+        TyKind::Str => mix(h, 4),
+        TyKind::Never => mix(h, 5),
+        TyKind::Tuple(ts) => mix_tys(mix(h, 6), ts),
+        TyKind::Ref(m, t) => mix(mix(mix(h, 7), *m as u32), t.0),
+        TyKind::RawPtr(m, t) => mix(mix(mix(h, 8), *m as u32), t.0),
+        TyKind::Array(t, n) => mix(mix(mix(h, 9), t.0), *n),
+        TyKind::Slice(t) => mix(mix(h, 10), t.0),
+        TyKind::Adt(a, ts) => mix_tys(mix(mix(h, 11), a.0), ts),
+        TyKind::FnDef(f, ts) => mix_tys(mix(mix(h, 12), f.0), ts),
+        TyKind::FnPtr(ps, r) => mix(mix_tys(mix(h, 13), ps), r.0),
+        TyKind::Param(n) => mix(mix(h, 14), *n),
+        TyKind::Closure(c, ts) => mix_tys(mix(mix(h, 15), c.0), ts),
+        TyKind::Dyn(d, ts) => mix_tys(mix(mix(h, 16), *d), ts),
+    };
+    h ^ (h >> 16)
+}
+
+fn ty_hash_ref(k: &TyRef<'_>) -> u32 {
+    let h = 0x811c_9dc5u32;
+    let h = match *k {
+        TyRef::Tuple(ts) => mix_tys(mix(h, 6), ts),
+        TyRef::Adt(a, ts) => mix_tys(mix(mix(h, 11), a.0), ts),
+        TyRef::FnDef(f, ts) => mix_tys(mix(mix(h, 12), f.0), ts),
+        TyRef::FnPtr(ps, r) => mix(mix_tys(mix(h, 13), ps), r.0),
+        TyRef::Closure(c, ts) => mix_tys(mix(mix(h, 15), c.0), ts),
+        TyRef::Dyn(d, ts) => mix_tys(mix(mix(h, 16), d), ts),
+    };
+    h ^ (h >> 16)
+}
+
+fn ty_eq_ref(k: &TyKind, r: &TyRef<'_>) -> bool {
+    match (k, r) {
+        (TyKind::Tuple(a), TyRef::Tuple(b)) => a.as_slice() == *b,
+        (TyKind::Adt(id, a), TyRef::Adt(id2, b)) => id == id2 && a.as_slice() == *b,
+        (TyKind::FnDef(id, a), TyRef::FnDef(id2, b)) => id == id2 && a.as_slice() == *b,
+        (TyKind::FnPtr(a, r1), TyRef::FnPtr(b, r2)) => r1 == r2 && a.as_slice() == *b,
+        (TyKind::Closure(id, a), TyRef::Closure(id2, b)) => id == id2 && a.as_slice() == *b,
+        (TyKind::Dyn(id, a), TyRef::Dyn(id2, b)) => id == id2 && a.as_slice() == *b,
+        _ => false,
+    }
 }
 
 impl Tcx {
     pub fn new() -> Tcx {
         Tcx::default()
     }
+    #[cold]
+    #[inline(never)]
+    fn grow_ty_table(&mut self) {
+        let n = if self.ty_table.is_empty() { 256 } else { self.ty_table.len() * 2 };
+        let mut t = Vec::new();
+        t.resize(n, 0u32);
+        for (i, x) in self.tys.iter().enumerate() {
+            let mut slot = ty_hash(x) as usize & (n - 1);
+            while t[slot] != 0 {
+                slot = (slot + 1) & (n - 1);
+            }
+            t[slot] = i as u32 + 1;
+        }
+        self.ty_table = t;
+    }
     /// The id of `k`, interning it if new (a hash table over `tys`, linear
     /// probing, grown at 3/4 load: T1, −8 KB at std's size).
     pub fn intern(&mut self, k: TyKind) -> TyId {
         if self.tys.len() * 4 >= self.ty_table.len() * 3 {
-            let n = if self.ty_table.is_empty() { 256 } else { self.ty_table.len() * 2 };
-            let mut t = Vec::new();
-            t.resize(n, 0u32);
-            for (i, x) in self.tys.iter().enumerate() {
-                let mut slot = ty_hash(x) as usize & (n - 1);
-                while t[slot] != 0 {
-                    slot = (slot + 1) & (n - 1);
-                }
-                t[slot] = i as u32 + 1;
-            }
-            self.ty_table = t;
+            self.grow_ty_table();
         }
         let mask = self.ty_table.len() - 1;
         let mut slot = ty_hash(&k) as usize & mask;
@@ -796,6 +853,35 @@ impl Tcx {
             slot = (slot + 1) & mask;
         }
         self.tys.push(k);
+        self.ty_table[slot] = self.tys.len() as u32;
+        TyId(self.tys.len() as u32 - 1)
+    }
+    /// Intern a slice-bearing type without allocating a `Vec<TyId>` on hits.
+    pub fn intern_ref(&mut self, k: TyRef<'_>) -> TyId {
+        if self.tys.len() * 4 >= self.ty_table.len() * 3 {
+            self.grow_ty_table();
+        }
+        let mask = self.ty_table.len() - 1;
+        let mut slot = ty_hash_ref(&k) as usize & mask;
+        loop {
+            let e = self.ty_table[slot];
+            if e == 0 {
+                break;
+            }
+            if ty_eq_ref(&self.tys[e as usize - 1], &k) {
+                return TyId(e - 1);
+            }
+            slot = (slot + 1) & mask;
+        }
+        let owned = match k {
+            TyRef::Tuple(ts) => TyKind::Tuple(ts.to_vec()),
+            TyRef::Adt(a, ts) => TyKind::Adt(a, ts.to_vec()),
+            TyRef::FnDef(f, ts) => TyKind::FnDef(f, ts.to_vec()),
+            TyRef::FnPtr(ps, r) => TyKind::FnPtr(ps.to_vec(), r),
+            TyRef::Closure(c, ts) => TyKind::Closure(c, ts.to_vec()),
+            TyRef::Dyn(d, ts) => TyKind::Dyn(d, ts.to_vec()),
+        };
+        self.tys.push(owned);
         self.ty_table[slot] = self.tys.len() as u32;
         TyId(self.tys.len() as u32 - 1)
     }
@@ -892,39 +978,63 @@ impl Tcx {
             {
                 return t;
             }
-            TyKind::Adt(a, ref ts) if ts.len() == 1 => {
-                let x = ts[0];
-                let x2 = self.subst(x, args);
-                return if x2 == x { t } else { self.intern(TyKind::Adt(a, alloc::vec![x2])) };
-            }
-            TyKind::Adt(a, ref ts) if ts.len() == 2 => {
-                let (x, y) = (ts[0], ts[1]);
-                let x2 = self.subst(x, args);
-                let y2 = self.subst(y, args);
-                return if x2 == x && y2 == y { t } else { self.intern(TyKind::Adt(a, alloc::vec![x2, y2])) };
-            }
-            TyKind::Tuple(ref ts) if ts.len() == 2 => {
-                let (x, y) = (ts[0], ts[1]);
-                let x2 = self.subst(x, args);
-                let y2 = self.subst(y, args);
-                return if x2 == x && y2 == y { t } else { self.intern(TyKind::Tuple(alloc::vec![x2, y2])) };
-            }
-            TyKind::FnDef(f, ref ts) if ts.len() == 1 => {
-                let x = ts[0];
-                let x2 = self.subst(x, args);
-                return if x2 == x { t } else { self.intern(TyKind::FnDef(f, alloc::vec![x2])) };
-            }
-            TyKind::Dyn(tr, ref ts) if ts.len() == 1 => {
-                let x = ts[0];
-                let x2 = self.subst(x, args);
-                return if x2 == x { t } else { self.intern(TyKind::Dyn(tr, alloc::vec![x2])) };
-            }
-            TyKind::Closure(c, ref ts) if ts.len() == 1 => {
-                let x = ts[0];
-                let x2 = self.subst(x, args);
-                return if x2 == x { t } else { self.intern(TyKind::Closure(c, alloc::vec![x2])) };
-            }
             _ => {}
+        }
+        // Stack-buffer up to 8 type arguments and probe via `intern_ref`,
+        // avoiding any `Vec<TyId>` allocation when unchanged or already interned.
+        let mut stack = [TyId(0); 8];
+        let (tag, id, ret, n) = match *self.kind(t) {
+            TyKind::Tuple(ref ts) if ts.len() <= 8 => {
+                let n = ts.len();
+                stack[..n].copy_from_slice(ts);
+                (0u8, 0u32, TyId(0), n)
+            }
+            TyKind::Adt(a, ref ts) if ts.len() <= 8 => {
+                let n = ts.len();
+                stack[..n].copy_from_slice(ts);
+                (1, a.0, TyId(0), n)
+            }
+            TyKind::Dyn(tr, ref ts) if ts.len() <= 8 => {
+                let n = ts.len();
+                stack[..n].copy_from_slice(ts);
+                (2, tr, TyId(0), n)
+            }
+            TyKind::FnDef(f, ref ts) if ts.len() <= 8 => {
+                let n = ts.len();
+                stack[..n].copy_from_slice(ts);
+                (3, f.0, TyId(0), n)
+            }
+            TyKind::Closure(c, ref ts) if ts.len() <= 8 => {
+                let n = ts.len();
+                stack[..n].copy_from_slice(ts);
+                (4, c.0, TyId(0), n)
+            }
+            TyKind::FnPtr(ref ps, r) if ps.len() <= 8 => {
+                let n = ps.len();
+                stack[..n].copy_from_slice(ps);
+                (5, 0, r, n)
+            }
+            _ => (255, 0, TyId(0), 0),
+        };
+        if tag != 255 {
+            let ch = self.subst_in_place(&mut stack[..n], args);
+            if tag == 5 {
+                let r2 = self.subst(ret, args);
+                if !ch && r2 == ret {
+                    return t;
+                }
+                return self.intern_ref(TyRef::FnPtr(&stack[..n], r2));
+            }
+            if !ch {
+                return t;
+            }
+            return self.intern_ref(match tag {
+                0 => TyRef::Tuple(&stack[..n]),
+                1 => TyRef::Adt(AdtId(id), &stack[..n]),
+                2 => TyRef::Dyn(id, &stack[..n]),
+                3 => TyRef::FnDef(FnId(id), &stack[..n]),
+                _ => TyRef::Closure(ClosureId(id), &stack[..n]),
+            });
         }
         let k = self.kind(t).clone();
         let k = match k {

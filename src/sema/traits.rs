@@ -285,9 +285,27 @@ fn occurs(tcx: &Tcx, k: u32, t: TyId, b: &[Option<TyId>], d: u32) -> bool {
 /// each side's `Param`s (impl `a`'s below `na`, `b`'s below `nb`) bound
 /// consistently (`impl<T> From<T> for T` and `impl From<f64> for M` don't).
 pub fn overlap(tcx: &Tcx, xs: &[TyId], ys: &[TyId], na: u32, nb: u32) -> bool {
-    let mut ba = alloc::vec![None; na as usize];
-    let mut bb = alloc::vec![None; nb as usize];
-    xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(&x, &y)| ov(tcx, x, y, &mut ba, &mut bb))
+    if xs.len() != ys.len() {
+        return false;
+    }
+    let (na, nb) = (na as usize, nb as usize);
+    let mut sba = [None; 8];
+    let mut sbb = [None; 8];
+    let mut hba = Vec::new();
+    let mut hbb = Vec::new();
+    let ba: &mut [Option<TyId>] = if na <= 8 {
+        &mut sba[..na]
+    } else {
+        hba.resize(na, None);
+        &mut hba
+    };
+    let bb: &mut [Option<TyId>] = if nb <= 8 {
+        &mut sbb[..nb]
+    } else {
+        hbb.resize(nb, None);
+        &mut hbb
+    };
+    xs.iter().zip(ys.iter()).all(|(&x, &y)| ov(tcx, x, y, ba, bb))
 }
 
 fn ov(tcx: &Tcx, a: TyId, b: TyId, ba: &mut [Option<TyId>], bb: &mut [Option<TyId>]) -> bool {
@@ -380,7 +398,12 @@ impl Sema {
         }
         // (`args` may stop before the associated types: any value matches;
         // a dyn's trait and supertraits too, 3.4.6)
-        if env.iter().chain(&self.dyn_bounds(ty)).any(|b| b.ty == ty && b.tr == tr && b.args.get(..args.len()) == Some(args)) {
+        if env.iter().any(|b| b.ty == ty && b.tr == tr && b.args.get(..args.len()) == Some(args)) {
+            return Some(Sel::Bound);
+        }
+        if matches!(self.tcx.kind(ty), TyKind::Dyn(..))
+            && self.dyn_bounds(ty).iter().any(|b| b.ty == ty && b.tr == tr && b.args.get(..args.len()) == Some(args))
+        {
             return Some(Sel::Bound);
         }
         // the Fn traits: compiler-known only
@@ -448,36 +471,85 @@ impl Sema {
                     continue;
                 }
             }
-            let bounds = self.impls[i].bounds.clone();
             // (G181: the bounds bind_projections proved, not selected again:
             // Map's `I: Iterator<Item = A>` twice a level was 2^N in a chain)
             let mut proved = 0u64;
             if binds.iter().any(|b| b.is_none()) {
                 // a parameter only an associated type binds (`impl<T: Deref>
                 // .. for W<T>`'s Target): its bound's projection
+                let bounds = self.impls[i].bounds.clone();
                 proved = self.bind_projections(&bounds, binds, env, copy, depth);
             }
-            let Some(iargs) = binds.iter().copied().collect::<Option<Vec<TyId>>>() else { continue };
+            let mut stack_iargs = [TyId(0); 8];
+            let mut heap_iargs = Vec::new();
+            let iargs: &[TyId] = if n <= 8 {
+                let mut complete = true;
+                for (k, &b) in binds.iter().enumerate() {
+                    if let Some(t) = b {
+                        stack_iargs[k] = t;
+                    } else {
+                        complete = false;
+                        break;
+                    }
+                }
+                if !complete {
+                    continue;
+                }
+                &stack_iargs[..n]
+            } else {
+                let Some(v) = binds.iter().copied().collect::<Option<Vec<TyId>>>() else { continue };
+                heap_iargs = v;
+                &heap_iargs
+            };
             let icopy = self.impls[i].copy_params;
             let mut ok = true;
-            for (bi, b) in bounds.into_iter().enumerate() {
+            if icopy != 0 {
+                for (k, &a) in iargs.iter().enumerate() {
+                    if k < 64 && icopy & (1u64 << k) != 0 && (self.mentions_pending(a) || !self.tcx.is_copy_in(a, copy)) {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            let nb = self.impls[i].bounds.len();
+            for bi in 0..nb {
                 if bi < 64 && proved & (1u64 << bi) != 0 {
                     continue;
                 }
-                let bt = self.tcx.subst(b.ty, &iargs);
-                let ba: Vec<TyId> = b.args.iter().map(|&t| self.tcx.subst(t, &iargs)).collect();
-                if self.select_depth(bt, b.tr, &ba, env, copy, depth + 1).is_none() {
+                let (bty, btr, n_ba) = {
+                    let b = &self.impls[i].bounds[bi];
+                    (b.ty, b.tr, b.args.len())
+                };
+                let bt = self.tcx.subst(bty, iargs);
+                let mut sba = [TyId(0); 4];
+                let mut hba = Vec::new();
+                let ba: &[TyId] = if n_ba <= 4 {
+                    for k in 0..n_ba {
+                        sba[k] = self.impls[i].bounds[bi].args[k];
+                    }
+                    for x in &mut sba[..n_ba] {
+                        *x = self.tcx.subst(*x, iargs);
+                    }
+                    &sba[..n_ba]
+                } else {
+                    hba.reserve(n_ba);
+                    for k in 0..n_ba {
+                        let a = self.impls[i].bounds[bi].args[k];
+                        hba.push(self.tcx.subst(a, iargs));
+                    }
+                    &hba
+                };
+                if self.select_depth(bt, btr, ba, env, copy, depth + 1).is_none() {
                     ok = false;
                     break;
                 }
             }
-            for (k, &a) in iargs.iter().enumerate() {
-                if ok && k < 64 && icopy & (1u64 << k) != 0 && (self.mentions_pending(a) || !self.tcx.is_copy_in(a, copy)) {
-                    ok = false;
-                }
-            }
             if ok {
-                return Some(Sel::Impl(i as u32, iargs));
+                let out = if n <= 8 { iargs.to_vec() } else { heap_iargs };
+                return Some(Sel::Impl(i as u32, out));
             }
         }
         // `#[derive(Hash)]`: its arguments Hash (derive's bounds)
@@ -579,24 +651,70 @@ impl Sema {
         if self.sized_self(i, ty) {
             return true;
         }
-        let mut binds = alloc::vec![None; self.impls.generics(i) as usize];
-        if !match_ty(&self.tcx, self.impls.self_ty(i), ty, &mut binds) {
+        let n = self.impls.generics(i) as usize;
+        let mut sbinds = [None; 8];
+        let mut hbinds = Vec::new();
+        let binds: &mut [Option<TyId>] = if n <= 8 {
+            &mut sbinds[..n]
+        } else {
+            hbinds.resize(n, None);
+            &mut hbinds
+        };
+        if !match_ty(&self.tcx, self.impls.self_ty(i), ty, binds) {
             return true;
         }
         for (&p, a) in self.impls[i].trait_args.iter().zip(args) {
-            if a.is_some_and(|a| !match_ty(&self.tcx, p, a, &mut binds)) {
+            if a.is_some_and(|a| !match_ty(&self.tcx, p, a, binds)) {
                 return true;
             }
         }
-        let iargs: Vec<TyId> = binds.iter().enumerate().map(|(k, b)| b.unwrap_or_else(|| self.tcx.intern(TyKind::Param(HOLE + k as u32)))).collect();
-        for b in self.impls[i].bounds.clone() {
-            let d = self.traits[b.tr as usize].declared as usize;
-            let bt = self.tcx.subst(b.ty, &iargs);
-            let ba: Vec<TyId> = b.args[..d.min(b.args.len())].iter().map(|&t| self.tcx.subst(t, &iargs)).collect();
+        let nb = self.impls[i].bounds.len();
+        if nb == 0 {
+            return false;
+        }
+        let mut siargs = [TyId(0); 8];
+        let mut hiargs = Vec::new();
+        let iargs: &[TyId] = if n <= 8 {
+            for (k, &b) in binds.iter().enumerate() {
+                siargs[k] = b.unwrap_or_else(|| self.tcx.intern(TyKind::Param(HOLE + k as u32)));
+            }
+            &siargs[..n]
+        } else {
+            hiargs.reserve(n);
+            for (k, &b) in binds.iter().enumerate() {
+                hiargs.push(b.unwrap_or_else(|| self.tcx.intern(TyKind::Param(HOLE + k as u32))));
+            }
+            &hiargs
+        };
+        for bi in 0..nb {
+            let (bty, btr, n_ba) = {
+                let b = &self.impls[i].bounds[bi];
+                let d = self.traits[b.tr as usize].declared as usize;
+                (b.ty, b.tr, d.min(b.args.len()))
+            };
+            let bt = self.tcx.subst(bty, iargs);
             // (unknown yet: a closure not analyzed, its kind not known)
             if has_hole(&self.tcx, bt) || self.mentions_pending(bt) {
                 continue;
             }
+            let mut sba = [TyId(0); 4];
+            let mut hba = Vec::new();
+            let ba: &[TyId] = if n_ba <= 4 {
+                for k in 0..n_ba {
+                    sba[k] = self.impls[i].bounds[bi].args[k];
+                }
+                for x in &mut sba[..n_ba] {
+                    *x = self.tcx.subst(*x, iargs);
+                }
+                &sba[..n_ba]
+            } else {
+                hba.reserve(n_ba);
+                for k in 0..n_ba {
+                    let a = self.impls[i].bounds[bi].args[k];
+                    hba.push(self.tcx.subst(a, iargs));
+                }
+                &hba
+            };
             if ba.iter().any(|&t| has_hole(&self.tcx, t)) {
                 // a parameter only this bound fixes (G101, `V: Bor<[T]>` at
                 // `String`): no impl's header may match, holes as any type,
@@ -604,20 +722,44 @@ impl Sema {
                 // (a bare parameter may be anything; `Option<T>` only what
                 // an impl's header or a bound gives: G121, a body's own
                 // parameters unify with any type in `overlap`)
-                if matches!(self.tcx.kind(bt), TyKind::Param(_)) || env.iter().any(|e| e.ty == bt && e.tr == b.tr) || self.compiler_known(b.tr) {
+                if matches!(self.tcx.kind(bt), TyKind::Param(_)) || env.iter().any(|e| e.ty == bt && e.tr == btr) || self.compiler_known(btr) {
                     continue;
                 }
-                let mut ys = alloc::vec![bt];
-                ys.extend_from_slice(&ba);
+                let mut sys = [TyId(0); 8];
+                let mut hys = Vec::new();
+                let ys: &[TyId] = if 1 + ba.len() <= 8 {
+                    sys[0] = bt;
+                    sys[1..1 + ba.len()].copy_from_slice(ba);
+                    &sys[..1 + ba.len()]
+                } else {
+                    hys.reserve(1 + ba.len());
+                    hys.push(bt);
+                    hys.extend_from_slice(ba);
+                    &hys
+                };
                 let mut any_fits = false;
-                let mut c = self.impls.first_for(b.tr);
+                let mut c = self.impls.first_for(btr);
+                let mut sxs = [TyId(0); 8];
+                let mut hxs = Vec::new();
                 while c != u32::MAX {
                     let k = c as usize;
                     c = self.impls.next_for(k);
                     let im = &self.impls[k];
-                    let mut xs = alloc::vec![im.self_ty];
-                    xs.extend_from_slice(&im.trait_args[..ba.len().min(im.trait_args.len())]);
-                    if im.tr == b.tr && overlap(&self.tcx, &xs, &ys[..xs.len()], im.generics, 0) {
+                    if im.tr != btr {
+                        continue;
+                    }
+                    let nx = 1 + ba.len().min(im.trait_args.len());
+                    let xs: &[TyId] = if nx <= 8 {
+                        sxs[0] = im.self_ty;
+                        sxs[1..nx].copy_from_slice(&im.trait_args[..nx - 1]);
+                        &sxs[..nx]
+                    } else {
+                        hxs.clear();
+                        hxs.push(im.self_ty);
+                        hxs.extend_from_slice(&im.trait_args[..nx - 1]);
+                        &hxs
+                    };
+                    if overlap(&self.tcx, xs, &ys[..nx], im.generics, 0) {
                         any_fits = true;
                         break;
                     }
@@ -627,7 +769,7 @@ impl Sema {
                 }
                 continue;
             }
-            if self.select(bt, b.tr, &ba, env, copy).is_none() {
+            if self.select(bt, btr, ba, env, copy).is_none() {
                 return true;
             }
         }

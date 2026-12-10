@@ -162,10 +162,7 @@ impl Infer {
             (None, None) => {
                 let (ka, kb) = (tcx.kind(a), tcx.kind(b));
                 match (ka, kb) {
-                    (TyKind::Tuple(x), TyKind::Tuple(y)) if x.len() == y.len() => {
-                        let pairs: Vec<(TyId, TyId)> = x.iter().copied().zip(y.iter().copied()).collect();
-                        pairs.into_iter().all(|(p, q)| self.unify(tcx, p, q))
-                    }
+                    (TyKind::Tuple(x), TyKind::Tuple(y)) if x.len() == y.len() => x.iter().zip(y.iter()).all(|(&p, &q)| self.unify(tcx, p, q)),
                     (TyKind::Ref(m, x), TyKind::Ref(n, y)) | (TyKind::RawPtr(m, x), TyKind::RawPtr(n, y)) if m == n => {
                         let (x, y) = (*x, *y);
                         self.unify(tcx, x, y)
@@ -185,28 +182,15 @@ impl Infer {
                         let (x, y) = (*x, *y);
                         self.unify(tcx, x, y)
                     }
-                    (TyKind::FnDef(p, x), TyKind::FnDef(q, y)) if p == q && x.len() == y.len() => {
-                        let pairs: Vec<(TyId, TyId)> = x.iter().copied().zip(y.iter().copied()).collect();
-                        pairs.into_iter().all(|(p, q)| self.unify(tcx, p, q))
-                    }
+                    (TyKind::FnDef(p, x), TyKind::FnDef(q, y)) if p == q && x.len() == y.len() => x.iter().zip(y.iter()).all(|(&p, &q)| self.unify(tcx, p, q)),
                     // (G35: another body's closure, at a caller's variables)
-                    (TyKind::Closure(p, x), TyKind::Closure(q, y)) if p == q && x.len() == y.len() => {
-                        let pairs: Vec<(TyId, TyId)> = x.iter().copied().zip(y.iter().copied()).collect();
-                        pairs.into_iter().all(|(p, q)| self.unify(tcx, p, q))
-                    }
-                    (TyKind::Adt(p, x), TyKind::Adt(q, y)) if p == q && x.len() == y.len() => {
-                        let pairs: Vec<(TyId, TyId)> = x.iter().copied().zip(y.iter().copied()).collect();
-                        pairs.into_iter().all(|(p, q)| self.unify(tcx, p, q))
-                    }
+                    (TyKind::Closure(p, x), TyKind::Closure(q, y)) if p == q && x.len() == y.len() => x.iter().zip(y.iter()).all(|(&p, &q)| self.unify(tcx, p, q)),
+                    (TyKind::Adt(p, x), TyKind::Adt(q, y)) if p == q && x.len() == y.len() => x.iter().zip(y.iter()).all(|(&p, &q)| self.unify(tcx, p, q)),
                     // (G208: `dyn It<Item = ?T>`, a generic dyn impl's)
-                    (TyKind::Dyn(p, x), TyKind::Dyn(q, y)) if p == q && x.len() == y.len() => {
-                        let pairs: Vec<(TyId, TyId)> = x.iter().copied().zip(y.iter().copied()).collect();
-                        pairs.into_iter().all(|(p, q)| self.unify(tcx, p, q))
-                    }
+                    (TyKind::Dyn(p, x), TyKind::Dyn(q, y)) if p == q && x.len() == y.len() => x.iter().zip(y.iter()).all(|(&p, &q)| self.unify(tcx, p, q)),
                     (TyKind::FnPtr(x, r), TyKind::FnPtr(y, s)) if x.len() == y.len() => {
-                        let mut pairs: Vec<(TyId, TyId)> = x.iter().copied().zip(y.iter().copied()).collect();
-                        pairs.push((*r, *s));
-                        pairs.into_iter().all(|(p, q)| self.unify(tcx, p, q))
+                        let (r, s) = (*r, *s);
+                        x.iter().zip(y.iter()).all(|(&p, &q)| self.unify(tcx, p, q)) && self.unify(tcx, r, s)
                     }
                     _ => false,
                 }
@@ -320,6 +304,56 @@ impl Infer {
                 return tcx.intern(TyKind::Slice(x));
             }
             _ => {}
+        }
+        let mut stack = [TyId(0); 8];
+        let (tag, id, ret, n) = match *tcx.kind(t) {
+            TyKind::Tuple(ref xs) if xs.len() <= 8 => {
+                let n = xs.len();
+                stack[..n].copy_from_slice(xs);
+                (0u8, 0u32, TyId(0), n)
+            }
+            TyKind::Adt(a, ref xs) if xs.len() <= 8 => {
+                let n = xs.len();
+                stack[..n].copy_from_slice(xs);
+                (1, a.0, TyId(0), n)
+            }
+            TyKind::Dyn(a, ref xs) if xs.len() <= 8 => {
+                let n = xs.len();
+                stack[..n].copy_from_slice(xs);
+                (2, a, TyId(0), n)
+            }
+            TyKind::FnDef(f, ref xs) if xs.len() <= 8 => {
+                let n = xs.len();
+                stack[..n].copy_from_slice(xs);
+                (3, f.0, TyId(0), n)
+            }
+            TyKind::Closure(c, ref xs) if xs.len() <= 8 => {
+                let n = xs.len();
+                stack[..n].copy_from_slice(xs);
+                (4, c.0, TyId(0), n)
+            }
+            TyKind::FnPtr(ref xs, r) if xs.len() <= 8 => {
+                let n = xs.len();
+                stack[..n].copy_from_slice(xs);
+                (5, 0, r, n)
+            }
+            _ => (255, 0, TyId(0), 0),
+        };
+        if tag != 255 {
+            for x in &mut stack[..n] {
+                *x = self.resolve(tcx, *x, fallback);
+            }
+            if tag == 5 {
+                let r = self.resolve(tcx, ret, fallback);
+                return tcx.intern_ref(crate::ty::TyRef::FnPtr(&stack[..n], r));
+            }
+            return tcx.intern_ref(match tag {
+                0 => crate::ty::TyRef::Tuple(&stack[..n]),
+                1 => crate::ty::TyRef::Adt(crate::ty::AdtId(id), &stack[..n]),
+                2 => crate::ty::TyRef::Dyn(id, &stack[..n]),
+                3 => crate::ty::TyRef::FnDef(crate::ty::FnId(id), &stack[..n]),
+                _ => crate::ty::TyRef::Closure(crate::ty::ClosureId(id), &stack[..n]),
+            });
         }
         let k = tcx.kind(t).clone();
         let k = match k {
