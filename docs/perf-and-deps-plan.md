@@ -128,22 +128,23 @@ Every change in this plan must respect:
 
 ---
 
-## Verified Results (Before → Wave 1 → Wave 2+3 → Wave 4 → Wave 5)
+## Verified Results (Original Baseline → Wave 5 → Wave 6 → Wave 7 → Wave 8 → Wave 9)
 
-| Metric | Original Baseline | After Wave 1 | After Wave 2+3 | After Wave 4 | After Wave 5 | Total Delta |
-|---|---:|---:|---:|---:|---:|---:|
-| Host `-Oz` LTO self-host (`src/selfhost.rs`) total | 2,911 ms | 1,839 ms | 1,540 ms | 1,461 ms | **1,419 ms** | **-51.3% (2.05×)** |
-| — `analysis` | 1,722 ms | 902 ms | 651 ms | 651 ms | **623 ms** | **-63.8% (2.76×)** |
-| — `borrowck` | 424 ms | 193 ms | 189 ms | 190 ms | **190 ms** | **-55.2% (2.23×)** |
-| — `codegen` | 765 ms | 744 ms | 700 ms | 620 ms | **606 ms** | **-20.8% (1.26×)** |
-| 40-run mixed `codeviz` CPU samples (1 kHz Mach) | 2,700 | 1,660 | 1,333 | 1,264 | **1,237** | **-54.2% (2.18×)** |
-| 40-run mixed `codeviz` heap allocations | 12,781,958 | 7,718,285 | 4,130,395 | 3,868,895 | **2,965,932** | **-76.8% (-9.82M)** |
-| 40-run mixed `codeviz` heap bytes | 658.8 MB | 591.4 MB | 484.8 MB | 458.5 MB | **429.4 MB** | **-34.8% (-229.4 MB)** |
-| RP2350 `bench-compile.sh` (`std_iter_closures.rs`) | — | 163.22M insns | 135.47M insns | 127.28M insns | **122.67M insns** | **-24.8% (-40.55M vs W1)** |
-| RP2350 `.text` (`build.sh --rp2350-linux`, budget 768 KiB) | 691,992 B (675 KiB) | 692,188 B (675 KiB) | 697,916 B (681 KiB) | 700,932 B (684 KiB) | **701,636 B (685 KiB)** | +9.6 KiB (83 KiB headroom) |
-| RP2350 `memcheck` (`std_btree`, budget 2,560 KiB) | 2,408 KiB | 2,408 KiB | 2,436 KiB | 2,360 KiB | **2,372 KiB** | **-36 KiB (188 KiB headroom)** |
-| `harness/gate.sh full` (all 12 suites) | — | 12/12 PASS (733 s) | 12/12 PASS (623 s) | 12/12 PASS (612 s) | **12/12 PASS (619 s)** | **-114 s (-15.6% vs W1)** |
-| `harness/bootstrap.sh` (3-stage self-hosting) | — | `stage1.o == stage2.o` | `stage1.o == stage2.o` | `stage1.o == stage2.o` | **`stage1.o == stage2.o`** | byte-for-byte identical |
+| Metric | Original Baseline | After Wave 5 | After Wave 6 | After Wave 7 | After Wave 8 | After Wave 9 | Total Delta |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Host `-Oz` LTO self-host (`src/selfhost.rs`) total | 2,911 ms | 1,419 ms | 1,386 ms | 1,351 ms | 1,255 ms | **1,245 ms** | **-57.2% (2.34×)** |
+| — `analysis` | 1,722 ms | 623 ms | 606 ms | 599 ms | 505 ms | **493 ms** | **-71.4% (3.49×)** |
+| — `borrowck` | 424 ms | 190 ms | 188 ms | 184 ms | 185 ms | **184 ms** | **-56.6% (2.30×)** |
+| — `codegen` | 765 ms | 606 ms | 592 ms | 567 ms | 563 ms | **568 ms** | **-25.8% (1.35×)** |
+| 40-run mixed `codeviz` CPU samples (1 kHz) | 2,700 | 1,237 | 1,204 | 1,176 | 1,084 | **1,085** | **-59.8% (2.49×)** |
+| 40-run mixed `codeviz` heap allocations | 12,781,958 | 2,965,932 | 2,529,801 | 2,154,453 | 2,082,592 | **2,084,734** | **-83.7% (-10.70M)** |
+| 40-run mixed `codeviz` heap bytes | 658.8 MB | 429.4 MB | 411.8 MB | 408.6 MB | 409.7 MB | **411.2 MB** | **-37.6% (-247.6 MB)** |
+| RP2350 `bench-compile.sh` (`std_iter_closures.rs`) | 163.22M (W1) | 122.67M | 119.30M | 115.56M | 101.96M | **101.21M insns** | **-38.0% (-62.0M vs W1)** |
+| RP2350 `bench-compile.sh` (`empty.rs`) | — | 10.20M (W6) | 10.20M | 9.12M | 9.17M | **9.17M insns** | **-10.2% vs W6** |
+| RP2350 `.text` (budget 768 KiB) | 691,992 B (675 KiB) | 701,636 B (685 KiB) | 704,368 B (688 KiB) | 710,268 B (694 KiB) | 713,512 B (697 KiB) | **714,408 B (697 KiB)** | +22.4 KiB (70 KiB headroom) |
+| RP2350 `memcheck` (`std_btree`, budget 2,560 KiB) | 2,408 KiB | 2,372 KiB | 2,376 KiB | 2,440 KiB | 2,436 KiB | **2,448 KiB** | +40 KiB (112 KiB headroom) |
+| `harness/gate.sh full` (all 12 suites) | 12/12 PASS (733 s, W1) | 12/12 PASS (619 s) | — | — | — | **12/12 PASS (598 s)** | **-135 s (-18.4% vs W1)** |
+| `harness/bootstrap.sh` (3-stage self-hosting) | `stage1.o == stage2.o` (W1) | `stage1.o == stage2.o` | — | — | — | **`stage1.o == stage2.o`** (24m27s) | byte-for-byte identical |
 
 ### Wave 2 & Wave 3 Follow-Up Optimizations (Commits `a59b8a57`..`2e25fce1`)
 - [x] **W2.1 `sized_self` short-circuit + zero-alloc `unsized_tail` + `subst` fast paths** (`a59b8a57`): eliminated `Sema::sized_self` (11.6% CPU) and ~4.5M `TyId::to_vec`/`subst_all` allocs.
@@ -165,11 +166,28 @@ Every change in this plan must respect:
 - [x] **W5.3 Speed up `lir::allocate_into` hot loops** (`6bbbd3a7`): monomorphized `I::targets`/`targets_mut`, skipped `s.dep` when no backward branch exists, skipped sparse global liveness for single-block acyclic functions (`nb == 1 && succ.is_empty()`), fast-pathed 1-segment heap pops, and added a monotonic `[usize; 16]` cursor `pcur` for O(1) physical-register interference checks.
 - [x] **W5.4 Pool `ir::build::B` scratch vectors + skip small-block `shrink_to_fit` reallocs** (`49fc9b1c`): reused `var_local`/`scope_locals`/`scope_marks`/`seen`/`stack`/`map`/`keep` (4 KiB trim cap each) in `ir::build::Scratch` and avoided `shrink_to_fit()` reallocs when `stmts.capacity() <= stmts.len() + 2`, cutting `B::finish` from `38.1 MB / 78k allocs` to `25.2 MB / 19.3k allocs`.
 
-### Remaining Top Hotspots (Potential Wave 6 Candidates)
-- `lir::allocate_into`: **13.4% self / 20.6% incl CPU** (`8.45M` insns on `std_iter_closures.rs`).
-- `<TyId as [_]::to_vec>::to_vec`: **484.6k allocs** (`2.92 MB`) — remaining `TyId` slice clones in `sema` / `typeck`.
-- `borrowck::loans::check` + `check_and_elaborate_cached`: **238k allocs / 17.1 MB / 11.5% incl CPU** — pooling `borrowck` `BitSet`/`BitMatrix`/`Cfg` buffers across bodies.
-- `ir::build::B::{seal, new_block}` + `RawVec<Stmt>::grow_one`: **69.1 MB** (`69k` allocs).
+### Wave 6 Optimizations (Commits `86782917`..`796dda1d`)
+- [x] **W6.1 Cache `Layouts` on `Sema` across mono constant folding** (`86782917`): eliminated repeated `Layouts::new()` allocations (~12.2 MB) in `rvalue_val`.
+- [x] **W6.2 Flatten/reuse `Abi`, stack-allocate `isel::pack` and `lir::spill_rewrite`, avoid `Cx::sig` clones** (`a8882ae7`): flattened `Abi` (`locs: Vec<WLoc>`, `off: Vec<u32>`) and pooled call/pack buffers in `isel::Scratch`, stack-allocated `[Leaf; 4]` in `Sel::pack_into` and `[_; 12]` in `lir::spill_rewrite`, and removed `tcx.kind(t).clone()` in `Sel::flat`.
+- [x] **W6.3 Fast-path `Rd::i` and `nregions`, avoid `select_pending`/`sig_of`/`instance` clones** (`5405fe14`): `< 0x80` 1-byte fast path in `Rd::i`, lazy stack frames in `places::nregions`, `v.len() <= 1` short-circuit in `sort_pairs`, deferred clone + `take` in `Ck::select_pending`, and in-place `subst` in `sig_of`/`instance`.
+- [x] **W6.4 Pool `borrowck::dataflow::FlowScratch` + short-circuit trivial `regions::solve`** (`796dda1d`): added 16 KiB-capped `FlowScratch` shared across `moves` and `loans`, short-circuited `check_universal` and `solve` when `nl == 0`, lazily allocated `live_drop`, and saved/restored `nregions_in` closure frames.
+
+### Wave 7 Optimizations (Commits `fd520bf2`..`de4a3c48`)
+- [x] **W7.1 `lir::allocate_into` 1-segment fast path, lazy spill weights, single-pass `ranges`, `IdMap::slot` inline** (`fd520bf2`): bypassed `BinaryHeap` for single-segment active intervals via `act_one`/`act_end` bitmask, deferred `u64 / u64` weight normalization to the cold `spill_choice` path, reversed `ranges` inner loop into one pass, checked pre-sorted `order`, inlined `IdMap::slot`, and switched `sort_u64` to hole-sift.
+- [x] **W7.2 Word-level `ty_hash`, zero-alloc `Tcx::intern_ref`, clone-free `select_depth`/`impl_fails_at`/`bind_lens`** (`74c0bd51`): replaced byte-by-byte FNV `Hasher::write` with word-level `ty_hash` (eliminating `Fnv::write` from top RP2350 functions), added `TyRef` + `Tcx::intern_ref` eliminating hit-path `Vec<TyId>` allocs in `Tcx::subst` and `Infer::resolve`, removed all 6 `pairs` Vec allocs in `Infer::unify`, and eliminated `Bound`/`iargs`/`trait_args`/`lens` clones in `select_depth`, `impl_fails_at`, `overlap`, `impl_at`, and `bind_lens`.
+- [x] **W7.3 `meta`: `skip_data` on lazy import, `intern_tys` buffer reuse, `alloc_zeroed` `read_in_into`, `Win::skip` reuse** (`c47ccec6`): eliminated 13.8k discarded `get_data` allocs on lazy std import, reused a scratch buffer + `intern_ref` in `intern_tys`, used `alloc::vec![0u8; n]` (`alloc_zeroed`) when growing `read_in_into`/`body_blob_into` (eliminating `Vec<bool>::resize` 1.26M insns on RP2350), and kept `Win::buf` across `Win::skip` — cutting `empty.rs` by `-10.6%`.
+- [x] **W7.4 `borrowck`/`ty`: `Tcx::lookup_ref`, zero-alloc `subst_ro`, pooled `SolveScratch`** (`de4a3c48`): added `Tcx::lookup_ref` for zero-alloc `places::subst_ro`, pooled `SolveScratch` across `constraints`/`solve`/`scopes`/`loans::check` (trimmed before `dataflow` to protect board peak RAM), lazily allocated `captures`, and fast-pathed `drop_slots`/`walk_drop`.
+
+### Wave 8 Optimizations (Commits `bffb5e6c`..`d316d850`)
+- [x] **W8.1 Packed `ty_head_key` pre-filtering in `Impls::tr_link`** (`bffb5e6c`): stored `(next, head_key)` in one cache-line pair per impl and filtered all 6 hot trait loops (`select_depth`, `project_header`, `impl_fails_at`, `impls_for`, `may_hold`, `trait_cands`) in a single integer compare — cutting `std_iter_closures.rs` `sema` instructions by **-40.6%** (`32.87M → 19.53M`), `select_depth` by **4.0×**, `Paged64::index` by **4.9×**, and `-Oz` self-host `analysis` by **-94 ms (-15.7%)**; tightened `select_depth` stack frame and `SolveScratch` cap.
+- [x] **W8.2 Single-alloc `unique_symbol_buf` + stack-buffered `Cx::field_ty`** (`d316d850`): formatted `prefix + ".inst" + ".N"` into a single `String` in `Sema::instance` (eliminating ~58k `sema::cat` allocs) and stack-buffered `args` in `Cx::field_ty`.
+
+### Wave 9 Optimizations (Commits `6b122028`..`1fd8c251`)
+- [x] **W9.1 Lazy `trait_item_head` O(1) method index for `Ck::trait_cands`** (`6b122028`): replaced O(traits × items) linear scans on every method call with an O(1) `IdMap`-indexed intrusive list in ascending trait order, bringing `-Oz` self-host `analysis` below 500 ms (`493 ms`).
+- [x] **W9.2 `lir` `nlab == 0` fast paths, direct `pred` CSR, `u32` `act` + `phys_mask`, lazy `nx`/`tiny`** (`1fd8c251`): bypassed `tidy`/`depths`/`cfg` label scans on straight-line functions, skipped `code.swap(i, i)` in `tidy`, built `pred` CSR directly without `pairs`, compacted `act` to `[u32; 16]`, added `phys_mask` early-out, and deferred `nx`/`f.tiny` resizing.
+
+### Diminishing-Returns Assessment
+After 9 waves (39 optimization commits across `sema`, `ty`, `borrowck`, `meta`, `ir/build`, `codegen/isel`, `codegen/lir`, `util`, and `main`), `selfhost.rs` `-Oz` LTO is **2.34× faster** (`analysis` **3.49× faster**), 40-run mixed CPU samples are down **59.8% (2.49×)**, heap allocations are down **83.7% (-10.70M)**, and RP2350 `std_iter_closures.rs` ARM instructions are down **38.0% (-62.0M)**. Wave 9 moved total time by `<1%`, confirming the diminishing-returns knee; remaining CPU/memory is now dominated by core structural representations (`lir::I` / `ir::Stmt` sizes and `allocate_into` linear scan).
 
 ### Per-Hotspot & Dependency Edge Verification (`codeviz`)
 - `Sema::unique_symbol`: CPU incl `295 → 11` (-96.3%), self mem `67.2 MB (2.01M allocs) → 0.0 MB (0 allocs)`
