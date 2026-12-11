@@ -4872,11 +4872,15 @@ impl<'a> Ck<'a> {
                 }
             }
         }
-        for tr in 0..self.s.traits.len() as u32 {
+        self.s.ensure_trait_item_index();
+        let mut node = self.s.first_trait_item(name);
+        while node != u32::MAX {
+            let (tr, i, next_node) = self.s.trait_item_nodes[node as usize];
+            node = next_node;
+            let i = i as usize;
             if out.iter().any(|c| c.0 == tr) {
                 continue;
             }
-            let Some(i) = self.s.traits[tr as usize].items.iter().position(|x| x.name == name) else { continue };
             let tname = self.s.traits[tr as usize].name;
             if self.own_trait != Some(tr) && self.s.lookup(self.scope, tname, Ns::Type) != Some(Def::Trait(tr)) {
                 continue;

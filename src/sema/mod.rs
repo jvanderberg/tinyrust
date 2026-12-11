@@ -1083,6 +1083,11 @@ pub struct Sema {
     /// Instance bodies built.
     pub instances_built: u32,
     pub traits: Vec<traits::TraitInfo>,
+    /// Lazy intrusive index `method Sym -> (tr, item_idx, next)` in ascending
+    /// `tr` order, invalidated whenever a trait or trait item is added.
+    pub trait_item_head: crate::util::IdMap,
+    pub trait_item_nodes: Vec<(u32, u32, u32)>,
+    pub trait_item_built: usize,
     pub impls: Impls,
     /// Trait method declarations: (trait, item).
     pub trait_decls: DeclMap,
@@ -1220,6 +1225,9 @@ impl Sema {
             inst_wait: false,
             instances_built: 0,
             traits: Vec::new(),
+            trait_item_head: crate::util::IdMap::default(),
+            trait_item_nodes: Vec::new(),
+            trait_item_built: usize::MAX,
             impls: Impls::default(),
             trait_decls: Default::default(),
             display_trait: 0,
@@ -1613,6 +1621,40 @@ impl Sema {
             }
         }
         s.push_str(core::str::from_utf8(&buf[i..20]).unwrap());
+    }
+
+    /// Build or refresh the `Sym -> (tr, item_idx)` index used by `Ck::trait_cands`.
+    #[inline]
+    pub fn ensure_trait_item_index(&mut self) {
+        if self.trait_item_built == self.traits.len() {
+            return;
+        }
+        self.rebuild_trait_item_index();
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn rebuild_trait_item_index(&mut self) {
+        self.trait_item_head = crate::util::IdMap::default();
+        self.trait_item_nodes.clear();
+        // Iterate traits in reverse so prepending yields ascending `tr` order.
+        for tr in (0..self.traits.len()).rev() {
+            let items = &self.traits[tr].items;
+            for (i, it) in items.iter().enumerate().rev() {
+                let k = it.name.index() as u32;
+                let prev = self.trait_item_head.get(k).unwrap_or(u32::MAX);
+                let node = self.trait_item_nodes.len() as u32;
+                self.trait_item_nodes.push((tr as u32, i as u32, prev));
+                self.trait_item_head.insert(k, node);
+            }
+        }
+        self.trait_item_built = self.traits.len();
+    }
+
+    /// First trait-item node for method `name`, or `u32::MAX` if no trait has it.
+    #[inline]
+    pub fn first_trait_item(&self, name: Sym) -> u32 {
+        self.trait_item_head.get(name.index() as u32).unwrap_or(u32::MAX)
     }
 
     pub fn unique_symbol(&mut self, base: &str) -> String {

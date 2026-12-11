@@ -336,6 +336,7 @@ impl Sema {
             self.fninfo.push(FnInfo { src: FnSrc::User, body: None, file: f, scope: fmt_sc, params: pinfo.to_vec(), self_ty: Some(self_t), lts: None, parent_generics: 1, bounds });
             let decl = FnId(self.tcx.fns.len() as u32 - 1);
             self.traits[t as usize].items.push(TraitItem { name: fmt, decl, has_default: false, self_kind: SelfKind::Ref, sized: false });
+            self.trait_item_built = usize::MAX;
             self.trait_decls.insert(decl, (t, 0));
             match w {
                 FmtTrait::Display => self.display_trait = t,
@@ -373,6 +374,7 @@ impl Sema {
         self.fninfo.push(FnInfo { src: FnSrc::User, body: None, file: f, scope: ops_sc, params: pinfo, self_ty: Some(self_t), lts: None, parent_generics: 1, bounds });
         let decl = FnId(self.tcx.fns.len() as u32 - 1);
         self.traits[t as usize].items.push(TraitItem { name: dropn, decl, has_default: false, self_kind: SelfKind::RefMut, sized: false });
+        self.trait_item_built = usize::MAX;
         self.trait_decls.insert(decl, (t, 0));
         // the compiler-bound traits, in the prelude (std-lite's own
         // headers name them too: `impl Clone for String`)
@@ -2226,6 +2228,7 @@ impl Sema {
                     let has_default = ast[fd].body.is_some();
                     let idx = self.traits[t as usize].items.len() as u32;
                     self.traits[t as usize].items.push(TraitItem { name, decl: f, has_default, self_kind, sized: self_sized(ast, ast[fd].generics, &self.sy) });
+                    self.trait_item_built = usize::MAX;
                     self.trait_decls.insert(f, (t, idx));
                     pend.fns.push(PendFn { it: sub, f, sc: tsc, self_ty: Some(self_t), il, ig: (1 + n, tcopy | scopy), bounds: bounds.clone(), decl: true });
                 }
@@ -2237,6 +2240,7 @@ impl Sema {
                     let f = self.const_fn(name, &pre, c, 1 + n, tcopy | scopy, file, tsc, Some(self_t), bounds.clone(), si.sp, false);
                     let idx = self.traits[t as usize].items.len() as u32;
                     self.traits[t as usize].items.push(TraitItem { name, decl: f, has_default: body.is_some(), self_kind: SelfKind::None, sized: false });
+                    self.trait_item_built = usize::MAX;
                     self.trait_decls.insert(f, (t, idx));
                     pend.consts.push((sub, c, tsc, Some(self_t)));
                     pend.const_fns.push((f, c, None));
