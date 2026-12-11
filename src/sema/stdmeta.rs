@@ -910,7 +910,7 @@ impl Sema {
             d.rd.skip(len as usize);
         }
         ix.push(d.rd.at());
-        self.impls.set_lib(heads, ix);
+        self.impls.set_lib(&self.tcx, heads, ix);
         let n = d.n();
         self.trait_decls.set_dense((0..n).map(|_| (d.u(), d.u())).collect());
         self.set_lang_ids(core::array::from_fn(|_| d.opt()));

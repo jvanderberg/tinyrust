@@ -765,7 +765,7 @@ pub struct SolveScratch {
     pub unwound: BitSet,
 }
 
-const SOLVE_SCRATCH_MAX: usize = 16 * 1024;
+const SOLVE_SCRATCH_MAX: usize = 4 * 1024;
 
 impl SolveScratch {
     /// Release large solve/scopes buffers before `dataflow::iterate_into` runs
@@ -784,7 +784,7 @@ impl SolveScratch {
             + self.dead.cap_bytes()
             + self.busy.cap_bytes()
             + self.live_stack.capacity() * 8;
-        if bytes > 12 * 1024 {
+        if bytes > 4 * 1024 {
             self.g_off = Vec::new();
             self.g_adj = Vec::new();
             self.owner = Vec::new();

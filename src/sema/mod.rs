@@ -603,11 +603,11 @@ pub struct Impls {
     heads: Vec<(u32, TyId, u32)>,
     /// Intrusive per-trait singly-linked list preserving `0..len()` order:
     /// `tr_head[tr]` is the first impl index for `tr` (or `u32::MAX`),
-    /// `tr_tail[tr]` is the last, and `tr_next[i]` is the next impl index
-    /// of the same trait (or `u32::MAX`).
+    /// `tr_tail[tr]` is the last, and `tr_link[i]` is `(next, head_key)`
+    /// where `head_key` is `crate::ty::ty_head_key(tcx, self_ty)` (`0` = Param).
     tr_head: Vec<u32>,
     tr_tail: Vec<u32>,
-    tr_next: Vec<u32>,
+    tr_link: Vec<(u32, u32)>,
     lib: crate::util::LazySlots<traits::ImplInfo>,
     /// The offset of every [`INFO_GROUP`]th library impl's record in the
     /// section, then the end
@@ -617,30 +617,30 @@ pub struct Impls {
 }
 
 impl Impls {
-    fn link(&mut self, tr: u32, idx: u32) {
+    fn link(&mut self, tr: u32, idx: u32, head_key: u32) {
         let t = tr as usize;
         if t >= self.tr_head.len() {
             self.tr_head.resize(t + 1, u32::MAX);
             self.tr_tail.resize(t + 1, u32::MAX);
         }
-        self.tr_next.push(u32::MAX);
+        self.tr_link.push((u32::MAX, head_key));
         let tail = self.tr_tail[t];
         if tail == u32::MAX {
             self.tr_head[t] = idx;
         } else {
-            self.tr_next[tail as usize] = idx;
+            self.tr_link[tail as usize].0 = idx;
         }
         self.tr_tail[t] = idx;
     }
     /// The library's impls: their heads, and their records from `ix`
     /// (one offset per [`INFO_GROUP`]), decoded once
     /// [`attach`](Impls::attach) gives the reader. The table must be empty.
-    pub fn set_lib(&mut self, heads: Vec<(u32, TyId, u32)>, ix: Vec<u32>) {
+    pub fn set_lib(&mut self, tcx: &Tcx, heads: Vec<(u32, TyId, u32)>, ix: Vec<u32>) {
         assert!(self.heads.is_empty());
         self.lib = crate::util::LazySlots::new(heads.len() as u32);
-        self.tr_next.reserve(heads.len());
-        for (i, &(tr, _, _)) in heads.iter().enumerate() {
-            self.link(tr, i as u32);
+        self.tr_link.reserve(heads.len());
+        for (i, &(tr, st, _)) in heads.iter().enumerate() {
+            self.link(tr, i as u32, crate::ty::ty_head_key(tcx, st));
         }
         self.heads = heads;
         self.ix = ix;
@@ -666,7 +666,17 @@ impl Impls {
     /// Next impl index for the same trait after `i`, or `u32::MAX` if none.
     #[inline]
     pub fn next_for(&self, i: usize) -> u32 {
-        self.tr_next[i]
+        self.tr_link[i].0
+    }
+    /// `(next_impl, head_key)` for impl `i` in one cache-line read.
+    #[inline]
+    pub fn link_of(&self, i: usize) -> (u32, u32) {
+        self.tr_link[i]
+    }
+    /// Cached `ty_head_key` of impl `i`'s self type (`0` = blanket Param).
+    #[inline]
+    pub fn head_key(&self, i: usize) -> u32 {
+        self.tr_link[i].1
     }
     /// Impl `i`'s trait, without decoding it.
     pub fn tr(&self, i: usize) -> u32 {
@@ -680,11 +690,12 @@ impl Impls {
     pub fn generics(&self, i: usize) -> u32 {
         self.heads[i].2
     }
-    pub fn push(&mut self, im: traits::ImplInfo) {
+    pub fn push(&mut self, tcx: &Tcx, im: traits::ImplInfo) {
         let idx = self.heads.len() as u32;
         let tr = im.tr;
+        let hk = crate::ty::ty_head_key(tcx, im.self_ty);
         self.heads.push((tr, im.self_ty, im.generics));
-        self.link(tr, idx);
+        self.link(tr, idx, hk);
         self.own.push(im)
     }
     pub fn get(&self, i: usize) -> Option<&traits::ImplInfo> {

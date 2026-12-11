@@ -419,16 +419,18 @@ impl Sema {
         }
         // (G133: at a dyn, an impl for exactly it first, before a blanket;
         // by the head first: a library impl decodes only if it matches)
+        let ty_key = crate::ty::ty_head_key(&self.tcx, ty);
         let exact = if matches!(self.tcx.kind(ty), TyKind::Dyn(..)) {
             let mut found = None;
             let mut c = self.impls.first_for(tr);
             while c != u32::MAX {
                 let i = c as usize;
-                if self.impls.self_ty(i) == ty {
+                let (next, hk) = self.impls.link_of(i);
+                c = next;
+                if hk == ty_key && self.impls.self_ty(i) == ty {
                     found = Some(i);
                     break;
                 }
-                c = self.impls.next_for(i);
             }
             found
         } else {
@@ -438,25 +440,30 @@ impl Sema {
         let mut cur = self.impls.first_for(tr);
         let mut ty_unsized: Option<bool> = None;
         loop {
-            let i = if let Some(ex) = try_exact.take() {
-                ex
+            let (i, hk) = if let Some(ex) = try_exact.take() {
+                (ex, self.impls.head_key(ex))
             } else if cur != u32::MAX {
                 let i = cur as usize;
-                cur = self.impls.next_for(i);
+                let (next, hk) = self.impls.link_of(i);
+                cur = next;
                 if exact == Some(i) {
                     continue;
                 }
-                i
+                (i, hk)
             } else {
                 break;
             };
-            if self.sized_self_cached(i, ty, &mut ty_unsized) {
+            if hk == 0 {
+                if self.sized_self_cached(i, ty, &mut ty_unsized) {
+                    continue;
+                }
+            } else if hk != ty_key {
                 continue;
             }
             let n = self.impls.generics(i) as usize;
-            let mut stack_binds = [None; 8];
+            let mut stack_binds = [None; 4];
             let mut heap_binds = Vec::new();
-            let binds: &mut [Option<TyId>] = if n <= 8 {
+            let binds: &mut [Option<TyId>] = if n <= 4 {
                 &mut stack_binds[..n]
             } else {
                 heap_binds.resize(n, None);
@@ -480,9 +487,9 @@ impl Sema {
                 let bounds = self.impls[i].bounds.clone();
                 proved = self.bind_projections(&bounds, binds, env, copy, depth);
             }
-            let mut stack_iargs = [TyId(0); 8];
+            let mut stack_iargs = [TyId(0); 4];
             let mut heap_iargs = Vec::new();
-            let iargs: &[TyId] = if n <= 8 {
+            let iargs: &[TyId] = if n <= 4 {
                 let mut complete = true;
                 for (k, &b) in binds.iter().enumerate() {
                     if let Some(t) = b {
@@ -548,7 +555,7 @@ impl Sema {
                 }
             }
             if ok {
-                let out = if n <= 8 { iargs.to_vec() } else { heap_iargs };
+                let out = if n <= 4 { iargs.to_vec() } else { heap_iargs };
                 return Some(Sel::Impl(i as u32, out));
             }
         }
@@ -737,13 +744,18 @@ impl Sema {
                     hys.extend_from_slice(ba);
                     &hys
                 };
+                let bt_key = crate::ty::ty_head_key(&self.tcx, bt);
                 let mut any_fits = false;
                 let mut c = self.impls.first_for(btr);
                 let mut sxs = [TyId(0); 8];
                 let mut hxs = Vec::new();
                 while c != u32::MAX {
                     let k = c as usize;
-                    c = self.impls.next_for(k);
+                    let (next, hk) = self.impls.link_of(k);
+                    c = next;
+                    if hk != 0 && hk != bt_key {
+                        continue;
+                    }
                     let im = &self.impls[k];
                     if im.tr != btr {
                         continue;
@@ -951,12 +963,18 @@ impl Sema {
     /// where it's used, `T: Clone` in `fn own<T: Clone>`).
     pub fn project_header(&mut self, ty: TyId, tr: u32, pre: &[TyId], pos: usize) -> Option<TyId> {
         let mut hit = None;
+        let ty_key = crate::ty::ty_head_key(&self.tcx, ty);
         let mut cur = self.impls.first_for(tr);
         let mut ty_unsized: Option<bool> = None;
         while cur != u32::MAX {
             let i = cur as usize;
-            cur = self.impls.next_for(i);
-            if self.sized_self_cached(i, ty, &mut ty_unsized) {
+            let (next, hk) = self.impls.link_of(i);
+            cur = next;
+            if hk == 0 {
+                if self.sized_self_cached(i, ty, &mut ty_unsized) {
+                    continue;
+                }
+            } else if hk != ty_key {
                 continue;
             }
             let n = self.impls.generics(i) as usize;

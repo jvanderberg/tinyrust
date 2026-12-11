@@ -2103,10 +2103,16 @@ impl<'a> Ck<'a> {
     /// arguments `args` (a prefix; none: any).
     fn impls_for(&mut self, tr: u32, t: TyId, args: &[TyId]) -> Vec<usize> {
         let mut v: Vec<usize> = Vec::new();
+        let st = self.sh(t);
+        let ty_key = if is_var(st) { u32::MAX } else { crate::ty::ty_head_key(&self.s.tcx, st) };
         let mut cur = self.s.impls.first_for(tr);
         while cur != u32::MAX {
             let i = cur as usize;
-            cur = self.s.impls.next_for(i);
+            let (next, hk) = self.s.impls.link_of(i);
+            cur = next;
+            if ty_key != u32::MAX && hk != 0 && hk != ty_key {
+                continue;
+            }
             // (the head first: a library impl decodes only if it may apply)
             if self.may_match(self.s.impls.self_ty(i), t) && self.s.impls[i].trait_args.iter().zip(args.iter()).all(|(&p, &a)| self.may_match(p, a)) {
                 v.push(i);
@@ -2167,10 +2173,16 @@ impl<'a> Ck<'a> {
         if tr == super::traits::COPY || s.compiler_known(tr) || self.env.iter().any(|e| e.tr == tr) {
             return true;
         }
+        let st = self.sh(t);
+        let ty_key = if is_var(st) { u32::MAX } else { crate::ty::ty_head_key(&s.tcx, st) };
         let mut cur = s.impls.first_for(tr);
         while cur != u32::MAX {
             let j = cur as usize;
-            cur = s.impls.next_for(j);
+            let (next, hk) = s.impls.link_of(j);
+            cur = next;
+            if ty_key != u32::MAX && hk != 0 && hk != ty_key {
+                continue;
+            }
             let n = s.impls.generics(j) as usize;
             let mut stack_binds = [None; 8];
             let mut heap_binds = Vec::new();
@@ -4872,11 +4884,16 @@ impl<'a> Ck<'a> {
             // (an impl whose bounds fail for a known `st` is no candidate:
             // `impl<I: Tr> Tr for &mut I` at `&mut [T]`)
             let known_st = (!self.inf.has_vars(&self.s.tcx, st)).then(|| self.inf.resolve(&mut self.s.tcx, st, st));
+            let ty_key = if is_var(st) { u32::MAX } else { crate::ty::ty_head_key(&self.s.tcx, st) };
             let mut hit = false;
             let mut cur = self.s.impls.first_for(tr);
             while cur != u32::MAX {
                 let k = cur as usize;
-                cur = self.s.impls.next_for(k);
+                let (next, hk) = self.s.impls.link_of(k);
+                cur = next;
+                if ty_key != u32::MAX && hk != 0 && hk != ty_key {
+                    continue;
+                }
                 if !self.may_match(self.s.impls.self_ty(k), st) {
                     continue;
                 }

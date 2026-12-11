@@ -2517,7 +2517,7 @@ impl Sema {
                 ad.drop_fn = Some(*f);
             }
         }
-        self.impls.push(ImplInfo { tr, trait_args: targs, self_ty, generics: k, copy_params: icopy, unsized_ok, bounds: ibounds, methods, file, sp: item.sp });
+        self.impls.push(&self.tcx, ImplInfo { tr, trait_args: targs, self_ty, generics: k, copy_params: icopy, unsized_ok, bounds: ibounds, methods, file, sp: item.sp });
     }
 
     /// `impl Drop` is for a struct or enum of the crate (E0120), for all

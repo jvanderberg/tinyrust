@@ -741,6 +741,36 @@ pub struct Tcx {
     pub static_inits: Vec<(DataId, FnId)>,
 }
 
+/// Compact outer-constructor tag of `t`, for fast pre-filtering of trait impl
+/// lists before `match_ty`/`may_match`. `0` means `TyKind::Param(_)` (blanket
+/// wildcard); any non-zero value uniquely identifies the outer type constructor
+/// (and arity for tuples/fn-ptrs), so `pat_key != 0 && pat_key != ty_key`
+/// guarantees one-way matching fails.
+#[inline]
+pub fn ty_head_key(tcx: &Tcx, t: TyId) -> u32 {
+    match tcx.kind(t) {
+        TyKind::Param(_) => 0,
+        TyKind::Bool => 1,
+        TyKind::Char => 2,
+        TyKind::Int(i) => 3 + *i as u32,
+        TyKind::Float(f) => 13 + *f as u32,
+        TyKind::Str => 15,
+        TyKind::Never => 16,
+        TyKind::Slice(_) => 17,
+        TyKind::Array(_, _) => 18,
+        TyKind::Tuple(ts) => 19 + ts.len().min(63) as u32,
+        TyKind::Ref(Mutbl::Not, _) => 83,
+        TyKind::Ref(Mutbl::Mut, _) => 84,
+        TyKind::RawPtr(Mutbl::Not, _) => 85,
+        TyKind::RawPtr(Mutbl::Mut, _) => 86,
+        TyKind::FnPtr(ps, _) => 87 + ps.len().min(31) as u32,
+        TyKind::FnDef(f, _) => (1u32 << 28) | f.0,
+        TyKind::Closure(c, _) => (2u32 << 28) | c.0,
+        TyKind::Dyn(d, _) => (3u32 << 28) | *d,
+        TyKind::Adt(a, _) => (4u32 << 28) | a.0,
+    }
+}
+
 /// Borrowed mirror of the slice-bearing `TyKind` variants, so `Tcx::intern_ref`
 /// can probe `ty_table` without allocating a `Vec<TyId>` on hits.
 pub enum TyRef<'a> {
