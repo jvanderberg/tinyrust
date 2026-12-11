@@ -444,10 +444,34 @@ impl Default for BodyScratch {
     }
 }
 
+/// Maximum aggregate backing storage retained across `BodyScratch::stmt_pool`.
+const STMT_POOL_BYTES: usize = 16 * 1024;
+
 impl BodyScratch {
-    /// Release oversized buffers after a huge function so one outlier never
-    /// pins peak memory on the board.
+    fn pool_slots(&self) -> usize {
+        self.stmt_pool.iter().map(|v| v.capacity()).sum()
+    }
+
+    fn recycle_blocks(&mut self) {
+        let max_slots = (STMT_POOL_BYTES / core::mem::size_of::<Stmt>()).max(1);
+        let mut used = self.pool_slots();
+        for bl in self.body.blocks.drain(..) {
+            let mut stmts = bl.stmts;
+            let c = stmts.capacity();
+            if c > 0 && c <= 64 && used + c <= max_slots {
+                stmts.clear();
+                self.stmt_pool.push(stmts);
+                used += c;
+            }
+        }
+    }
+
+    /// Release oversized buffers and drop completed body contents after a
+    /// function so one outlier never pins peak memory on the board.
     pub fn trim(&mut self) {
+        self.recycle_blocks();
+        self.body.locals.clear();
+        self.body.box_frees.clear();
         if self.body.locals.capacity() > 256 {
             self.body.locals = Vec::new();
         }
@@ -460,8 +484,11 @@ impl BodyScratch {
         if self.blob.capacity() > 4096 {
             self.blob = Vec::new();
         }
-        if self.stmt_pool.len() > 64 {
-            self.stmt_pool.truncate(64);
+        let max_slots = (STMT_POOL_BYTES / core::mem::size_of::<Stmt>()).max(1);
+        let mut used = self.pool_slots();
+        while used > max_slots {
+            let Some(v) = self.stmt_pool.pop() else { break };
+            used -= v.capacity();
         }
     }
 }
@@ -478,15 +505,9 @@ pub fn decode_body(blob: &[u8], m: &Remap) -> R<Body> {
 /// `Vec<Stmt>` allocations through `sc.stmt_pool` so small functions do not
 /// drop blocks needed by subsequent larger functions.
 pub fn decode_body_into_scratch(blob: &[u8], m: &Remap, sc: &mut BodyScratch) -> R<()> {
+    sc.recycle_blocks();
     let out = &mut sc.body;
     let pool = &mut sc.stmt_pool;
-    for bl in out.blocks.drain(..) {
-        let mut stmts = bl.stmts;
-        if pool.len() < 64 && stmts.capacity() > 0 && stmts.capacity() <= 64 {
-            stmts.clear();
-            pool.push(stmts);
-        }
-    }
     let mut d = Dec { r: Rd::new(blob), m, lo: 0 };
     out.func = m.func(d.r.u32()?)?;
     out.file = m.file(d.r.u32()?)?;

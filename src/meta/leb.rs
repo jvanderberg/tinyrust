@@ -195,9 +195,12 @@ impl<'f> Win<'f> {
         if let (Some(s), true) = (self.src, short) {
             let at = self.at().min(self.end);
             let want = (n.max(WIN) as u32).min(self.end - at);
+            // Invalidate the window before fill_into so a failed read never
+            // leaves a stale `len` larger than the resized/partial `buf`.
+            self.len = 0;
+            (self.base, self.pos) = (at, 0);
             s.fill_into(at, want, &mut self.buf)?;
             self.len = self.buf.len();
-            (self.base, self.pos) = (at, 0);
         }
         Ok(())
     }

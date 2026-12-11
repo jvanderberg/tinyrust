@@ -3095,12 +3095,13 @@ fn lower_body_lir(cx: &mut Cx, body: &Body) -> R<Option<crate::codegen::thumb::a
     loop {
         let alloc_res = lir::allocate_into(&mut f, reserve, &mut cx.scratch);
         if let Err(e) = alloc_res {
+            cx.scratch.trim();
             f.trim();
             cx.scratch.func = f;
-            cx.scratch.trim();
             return Err(e);
         }
         let regs = core::mem::take(&mut cx.scratch.reg);
+        cx.scratch.trim();
         let res = lir::emit(cx, &f, &regs, reserve);
         cx.scratch.reg = regs;
         match res {
@@ -3109,9 +3110,9 @@ fn lower_body_lir(cx: &mut Cx, body: &Body) -> R<Option<crate::codegen::thumb::a
                 reserve = true;
             }
             r => {
+                cx.scratch.trim();
                 f.trim();
                 cx.scratch.func = f;
-                cx.scratch.trim();
                 return r.map(Some);
             }
         }

@@ -3101,3 +3101,39 @@ fn send_sync_markers() {
     let ok = "use std::marker::Send;\ntrait J: Send + Sync {}\nstruct P(*mut u8);\nunsafe impl Send for P {}\nunsafe impl Sync for P {}\nimpl J for P {}\nfn f<T: Send + 'static>(t: T) -> T where T: Sync { t }\nfn main() { let _ = f(P(core::ptr::null_mut())); let _: Box<dyn J + Send> = Box::new(P(core::ptr::null_mut())); }";
     assert!(codes(ok).is_empty(), "{:?}", codes(ok));
 }
+
+/// Deeply wrapped DST chains (> 16 struct layers) must still classify as
+/// unsized with 8-byte fat references on 32-bit Thumb.
+#[test]
+fn deep_unsized_wrapper_fat_pointer() {
+    let mut defs = String::from("struct W0 { inner: [u8] }\n");
+    for i in 1..=18 {
+        defs.push_str(&std::format!("struct W{i} {{ inner: W{} }}\n", i - 1));
+    }
+    let ok = std::format!("{defs}fn probe(p: &W18) {{ let _ = p; }}\nfn main() {{}}");
+    let (c, diags) = run(&ok);
+    assert!(diags.is_empty(), "{:?}", diags);
+    let mut c = c.unwrap();
+    let probe = c.bodies.iter().find(|b| c.sy.str(c.tcx.func(b.func).name) == "probe").unwrap();
+    let ref_w18 = probe.locals[1].ty;
+    let w18 = match *c.tcx.kind(ref_w18) {
+        crate::ty::TyKind::Ref(_, inner) => inner,
+        _ => panic!("expected &W18"),
+    };
+    assert!(c.tcx.unsized_tail(w18).is_some(), "W18 should be unsized");
+    assert_eq!(crate::codegen::layout::Layouts::new().sa(&mut c.tcx, ref_w18), (8, 4));
+    let bad = std::format!("{defs}fn main() {{ let _ = 0usize as *const W18; }}");
+    assert_eq!(codes(&bad), ["E0606"]);
+}
+
+/// Closures nested more than 16 deep must still propagate their captured
+/// borrow regions to borrowck instead of silently dropping them.
+#[test]
+fn deep_nested_closure_borrowck() {
+    let mut src = String::from("fn main() {\n    let mut x = 7i32;\n    let r = &x;\n    let c0 = move || *r;\n");
+    for i in 1..=18 {
+        src.push_str(&std::format!("    let c{i} = move || c{}();\n", i - 1));
+    }
+    src.push_str("    x = 8;\n    let _y = c18();\n}\n");
+    assert_eq!(codes_bck(&src), ["E0506"]);
+}

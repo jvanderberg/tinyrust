@@ -37,7 +37,12 @@ pub fn nregions(tcx: &Tcx, t: TyId) -> u32 {
             let Some(d) = tcx.closures.get(c.0 as usize) else { return 0 };
             let mut frames: [&[TyId]; 16] = [&[]; 16];
             frames[0] = ts.as_slice();
-            d.upvars.iter().map(|u| nregions_in(tcx, u.ty, &mut frames, 1)).sum()
+            let mut extra: Vec<&[TyId]> = Vec::new();
+            let mut sum = 0;
+            for u in &d.upvars {
+                sum += nregions_in(tcx, u.ty, &mut frames, &mut extra, 1);
+            }
+            sum
         }
         _ => 0,
     }
@@ -48,28 +53,69 @@ pub fn nregions(tcx: &Tcx, t: TyId) -> u32 {
 /// parent's generics, given by the closure type's arguments): exact
 /// without interning the substituted types. A closure's slots are its
 /// upvar types', in order, as a tuple's.
-fn nregions_in<'a>(tcx: &'a Tcx, t: TyId, frames: &mut [&'a [TyId]; 16], nframes: usize) -> u32 {
+fn nregions_in<'a>(
+    tcx: &'a Tcx,
+    t: TyId,
+    frames: &mut [&'a [TyId]; 16],
+    extra: &mut Vec<&'a [TyId]>,
+    nframes: usize,
+) -> u32 {
     match tcx.kind(t) {
-        TyKind::Ref(_, x) => 1 + nregions_in(tcx, *x, frames, nframes),
-        TyKind::RawPtr(_, x) | TyKind::Array(x, _) | TyKind::Slice(x) => nregions_in(tcx, *x, frames, nframes),
-        TyKind::Tuple(ts) => ts.iter().map(|&x| nregions_in(tcx, x, frames, nframes)).sum(),
-        TyKind::Adt(a, ts) => lifetimes(tcx, *a) + ts.iter().map(|&x| nregions_in(tcx, x, frames, nframes)).sum::<u32>(),
+        TyKind::Ref(_, x) => 1 + nregions_in(tcx, *x, frames, extra, nframes),
+        TyKind::RawPtr(_, x) | TyKind::Array(x, _) | TyKind::Slice(x) => nregions_in(tcx, *x, frames, extra, nframes),
+        TyKind::Tuple(ts) => {
+            let mut sum = 0;
+            for &x in ts {
+                sum += nregions_in(tcx, x, frames, extra, nframes);
+            }
+            sum
+        }
+        TyKind::Adt(a, ts) => {
+            let mut sum = lifetimes(tcx, *a);
+            for &x in ts {
+                sum += nregions_in(tcx, x, frames, extra, nframes);
+            }
+            sum
+        }
         TyKind::Dyn(..) => 1,
         TyKind::Param(n) => {
             if nframes == 0 {
                 return 0;
             }
-            frames[nframes - 1].get(*n as usize).map_or(0, |&x| nregions_in(tcx, x, frames, nframes - 1))
+            let idx = nframes - 1;
+            let frame = if idx < frames.len() { frames[idx] } else { extra[idx - frames.len()] };
+            match frame.get(*n as usize) {
+                Some(&x) => nregions_in(tcx, x, frames, extra, idx),
+                None => 0,
+            }
         }
         TyKind::Closure(c, ts) => {
             let Some(d) = tcx.closures.get(c.0 as usize) else { return 0 };
-            if nframes >= frames.len() {
-                return 0;
+            let mut sum = 0;
+            if nframes < frames.len() {
+                let prev = frames[nframes];
+                frames[nframes] = ts.as_slice();
+                for u in &d.upvars {
+                    sum += nregions_in(tcx, u.ty, frames, extra, nframes + 1);
+                }
+                frames[nframes] = prev;
+            } else {
+                let k = nframes - frames.len();
+                if k < extra.len() {
+                    let prev = extra[k];
+                    extra[k] = ts.as_slice();
+                    for u in &d.upvars {
+                        sum += nregions_in(tcx, u.ty, frames, extra, nframes + 1);
+                    }
+                    extra[k] = prev;
+                } else {
+                    extra.push(ts.as_slice());
+                    for u in &d.upvars {
+                        sum += nregions_in(tcx, u.ty, frames, extra, nframes + 1);
+                    }
+                    extra.pop();
+                }
             }
-            let prev = frames[nframes];
-            frames[nframes] = ts.as_slice();
-            let sum = d.upvars.iter().map(|u| nregions_in(tcx, u.ty, frames, nframes + 1)).sum();
-            frames[nframes] = prev;
             sum
         }
         _ => 0,

@@ -1135,8 +1135,13 @@ impl Tcx {
     }
     /// Whether struct `a`'s last-field chain can ever end in an unsized type
     /// (`str`, `[T]`, `dyn`, or a type parameter). Pure read, zero allocations.
+    /// Conservative: returns `true` past the fast-path depth limit so the exact
+    /// `unsized_tail` walk decides deeply nested struct chains.
     fn adt_maybe_unsized(&self, a: AdtId, depth: u32) -> bool {
-        if depth > 16 || self.adt(a).kind != AdtKind::Struct {
+        if depth > 16 {
+            return true;
+        }
+        if self.adt(a).kind != AdtKind::Struct {
             return false;
         }
         let Some(f) = self.adt(a).variants.first().and_then(|v| v.fields.last()).map(|f| f.ty) else {
