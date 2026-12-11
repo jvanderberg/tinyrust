@@ -39,8 +39,10 @@ impl Sema {
         // the generic's lifetimes: borrowck substitutes them itself, from
         // `instance_of`
         let regions = fd.regions.clone();
-        let base = cat(&[&fd.symbol, ".inst"]);
-        let symbol = self.unique_symbol(&base);
+        let mut sym_buf = String::with_capacity(fd.symbol.len() + 12);
+        sym_buf.push_str(&fd.symbol);
+        sym_buf.push_str(".inst");
+        let symbol = self.unique_symbol_buf(sym_buf);
         for p in &mut params {
             *p = self.tcx.subst(*p, &args);
         }

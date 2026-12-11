@@ -579,6 +579,11 @@ impl<'t> Cx<'t> {
                 let u = u.ok_or_else(|| err("upvar out of range"))?;
                 if args.is_empty() {
                     Ok(u)
+                } else if args.len() <= 8 {
+                    let mut buf = [TyId(0); 8];
+                    let k = args.len();
+                    buf[..k].copy_from_slice(args);
+                    Ok(self.tcx.subst(u, &buf[..k]))
                 } else {
                     let args = args.clone();
                     Ok(self.tcx.subst(u, &args))
@@ -602,6 +607,11 @@ impl<'t> Cx<'t> {
                     )
                 {
                     Ok(fty)
+                } else if args.len() <= 8 {
+                    let mut buf = [TyId(0); 8];
+                    let k = args.len();
+                    buf[..k].copy_from_slice(args);
+                    Ok(self.tcx.subst(fty, &buf[..k]))
                 } else {
                     let args = args.clone();
                     Ok(self.tcx.subst(fty, &args))

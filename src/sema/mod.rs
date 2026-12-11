@@ -1601,16 +1601,39 @@ impl Sema {
     /// `syms_used` stores `1` for taken suffixed names and `next_n >= 2` on
     /// `base`'s own symbol so repeated collisions probe in O(1) instead of
     /// restarting from 2 every time.
+    fn push_u64(s: &mut String, mut n: u64) {
+        let mut buf = [0u8; 20];
+        let mut i = 20;
+        loop {
+            i -= 1;
+            buf[i] = b'0' + (n % 10) as u8;
+            n /= 10;
+            if n == 0 {
+                break;
+            }
+        }
+        s.push_str(core::str::from_utf8(&buf[i..20]).unwrap());
+    }
+
     pub fn unique_symbol(&mut self, base: &str) -> String {
-        let base_sym = self.sy.intern(base.as_bytes()).index() as u32;
+        let mut name = String::with_capacity(base.len() + 8);
+        name.push_str(base);
+        self.unique_symbol_buf(name)
+    }
+
+    pub fn unique_symbol_buf(&mut self, mut name: String) -> String {
+        let base_len = name.len();
+        let base_sym = self.sy.intern(name.as_bytes()).index() as u32;
         let prev = self.syms_used.get(base_sym);
-        if prev.is_none() && self.tcx.fns.lib_find(base).is_none() {
+        if prev.is_none() && self.tcx.fns.lib_find(&name).is_none() {
             self.syms_used.insert(base_sym, 2);
-            return String::from(base);
+            return name;
         }
         let mut n = prev.unwrap_or(2).max(2) as u64;
         loop {
-            let name = cat(&[base, ".", &num(n)]);
+            name.truncate(base_len);
+            name.push('.');
+            Self::push_u64(&mut name, n);
             let s = self.sy.intern(name.as_bytes()).index() as u32;
             // (a library's symbols are taken too)
             if self.syms_used.get(s).is_none() && self.tcx.fns.lib_find(&name).is_none() {
