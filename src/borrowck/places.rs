@@ -25,32 +25,103 @@ pub const STATIC: u32 = 0;
 /// which only makes the check more permissive).
 pub const NONE: u32 = u32::MAX;
 
+#[cfg(test)]
+const INLINE_FRAMES: usize = 2;
+#[cfg(not(test))]
+const INLINE_FRAMES: usize = 16;
+
 pub fn nregions(tcx: &Tcx, t: TyId) -> u32 {
-    nregions_in(tcx, t, &[])
+    match tcx.kind(t) {
+        TyKind::Ref(_, x) => 1 + nregions(tcx, *x),
+        TyKind::RawPtr(_, x) | TyKind::Array(x, _) | TyKind::Slice(x) => nregions(tcx, *x),
+        TyKind::Tuple(ts) => ts.iter().map(|&x| nregions(tcx, x)).sum(),
+        TyKind::Adt(a, ts) => lifetimes(tcx, *a) + ts.iter().map(|&x| nregions(tcx, x)).sum::<u32>(),
+        // 3.4.8: the object lifetime only (its arguments give none)
+        TyKind::Dyn(..) => 1,
+        TyKind::Closure(c, ts) => {
+            let Some(d) = tcx.closures.get(c.0 as usize) else { return 0 };
+            let mut frames: [&[TyId]; INLINE_FRAMES] = [&[]; INLINE_FRAMES];
+            frames[0] = ts.as_slice();
+            let mut extra: Vec<&[TyId]> = Vec::new();
+            let mut sum = 0;
+            for u in &d.upvars {
+                sum += nregions_in(tcx, u.ty, &mut frames, &mut extra, 1);
+            }
+            sum
+        }
+        _ => 0,
+    }
 }
 
-/// `nregions` of `t` where `Param(n)` stands for `frames.last()[n]`, a
+/// `nregions` of `t` where `Param(n)` stands for `frames[nframes - 1][n]`, a
 /// type of the frames before it (a closure's upvar types are in its
 /// parent's generics, given by the closure type's arguments): exact
 /// without interning the substituted types. A closure's slots are its
 /// upvar types', in order, as a tuple's.
-fn nregions_in(tcx: &Tcx, t: TyId, frames: &[&[TyId]]) -> u32 {
+fn nregions_in<'a>(
+    tcx: &'a Tcx,
+    t: TyId,
+    frames: &mut [&'a [TyId]; INLINE_FRAMES],
+    extra: &mut Vec<&'a [TyId]>,
+    nframes: usize,
+) -> u32 {
     match tcx.kind(t) {
-        TyKind::Ref(_, x) => 1 + nregions_in(tcx, *x, frames),
-        TyKind::RawPtr(_, x) | TyKind::Array(x, _) | TyKind::Slice(x) => nregions_in(tcx, *x, frames),
-        TyKind::Tuple(ts) => ts.iter().map(|&x| nregions_in(tcx, x, frames)).sum(),
-        TyKind::Adt(a, ts) => lifetimes(tcx, *a) + ts.iter().map(|&x| nregions_in(tcx, x, frames)).sum::<u32>(),
-        // 3.4.8: the object lifetime only (its arguments give none)
+        TyKind::Ref(_, x) => 1 + nregions_in(tcx, *x, frames, extra, nframes),
+        TyKind::RawPtr(_, x) | TyKind::Array(x, _) | TyKind::Slice(x) => nregions_in(tcx, *x, frames, extra, nframes),
+        TyKind::Tuple(ts) => {
+            let mut sum = 0;
+            for &x in ts {
+                sum += nregions_in(tcx, x, frames, extra, nframes);
+            }
+            sum
+        }
+        TyKind::Adt(a, ts) => {
+            let mut sum = lifetimes(tcx, *a);
+            for &x in ts {
+                sum += nregions_in(tcx, x, frames, extra, nframes);
+            }
+            sum
+        }
         TyKind::Dyn(..) => 1,
-        TyKind::Param(n) => match frames.split_last() {
-            Some((top, rest)) => top.get(*n as usize).map_or(0, |&x| nregions_in(tcx, x, rest)),
-            None => 0,
-        },
+        TyKind::Param(n) => {
+            if nframes == 0 {
+                return 0;
+            }
+            let idx = nframes - 1;
+            let frame = if idx < frames.len() { frames[idx] } else { extra[idx - frames.len()] };
+            match frame.get(*n as usize) {
+                Some(&x) => nregions_in(tcx, x, frames, extra, idx),
+                None => 0,
+            }
+        }
         TyKind::Closure(c, ts) => {
             let Some(d) = tcx.closures.get(c.0 as usize) else { return 0 };
-            let mut fs: Vec<&[TyId]> = frames.to_vec();
-            fs.push(ts);
-            d.upvars.iter().map(|u| nregions_in(tcx, u.ty, &fs)).sum()
+            let mut sum = 0;
+            if nframes < frames.len() {
+                let prev = frames[nframes];
+                frames[nframes] = ts.as_slice();
+                for u in &d.upvars {
+                    sum += nregions_in(tcx, u.ty, frames, extra, nframes + 1);
+                }
+                frames[nframes] = prev;
+            } else {
+                let k = nframes - frames.len();
+                if k < extra.len() {
+                    let prev = extra[k];
+                    extra[k] = ts.as_slice();
+                    for u in &d.upvars {
+                        sum += nregions_in(tcx, u.ty, frames, extra, nframes + 1);
+                    }
+                    extra[k] = prev;
+                } else {
+                    extra.push(ts.as_slice());
+                    for u in &d.upvars {
+                        sum += nregions_in(tcx, u.ty, frames, extra, nframes + 1);
+                    }
+                    extra.pop();
+                }
+            }
+            sum
         }
         _ => 0,
     }
@@ -88,9 +159,12 @@ pub fn ref_outlives(tcx: &Tcx, t: TyId, off: u32, out: &mut Vec<(u32, u32, u32)>
         }
         TyKind::Closure(c, args) => {
             let mut o = off;
-            for x in upvar_tys(tcx, *c, args).unwrap_or_default() {
-                ref_outlives(tcx, x, o, out);
-                o += nregions(tcx, x);
+            if let Some(tys) = upvar_tys(tcx, *c, args) {
+                for x in tys {
+                    ref_outlives(tcx, x, o, out);
+                    o += nregions(tcx, x);
+                }
+                debug_assert_eq!(o - off, nregions(tcx, t));
             }
         }
         TyKind::Adt(a, ts) => {
@@ -179,16 +253,26 @@ pub fn lifetimes(tcx: &Tcx, a: crate::ty::AdtId) -> u32 {
 /// types don't line up (a
 /// coercion, say: the call is then left unrelated, which can only miss
 /// errors).
-pub fn subst_sig(tcx: &Tcx, count: u32, refs: &[u32], gtys: &[TyId], ctys: &[TyId]) -> Option<SubstSig> {
-    struct W<'a> {
+pub fn subst_sig_into(
+    tcx: &Tcx,
+    count: u32,
+    refs: &[u32],
+    gparams: &[TyId],
+    gret: TyId,
+    cparams: &[TyId],
+    cret: TyId,
+    out: &mut Vec<u32>,
+    fresh: &mut Vec<Option<(u32, u32)>>,
+) -> Option<u32> {
+    struct W<'a, 'b> {
         tcx: &'a Tcx,
         refs: &'a [u32],
         k: usize,
-        fresh: Vec<Option<(u32, u32)>>,
+        fresh: &'b mut Vec<Option<(u32, u32)>>,
         next: u32,
-        out: Vec<u32>,
+        out: &'b mut Vec<u32>,
     }
-    impl W<'_> {
+    impl W<'_, '_> {
         fn sig(&mut self) -> Option<()> {
             let r = *self.refs.get(self.k)?;
             self.k += 1;
@@ -238,25 +322,17 @@ pub fn subst_sig(tcx: &Tcx, count: u32, refs: &[u32], gtys: &[TyId], ctys: &[TyI
             }
         }
     }
-    if gtys.len() != ctys.len() {
+    if gparams.len() != cparams.len() {
         return None;
     }
-    let mut w = W { tcx, refs, k: 0, fresh: Vec::new(), next: count + 1, out: Vec::new() };
-    for (&g, &c) in gtys.iter().zip(ctys) {
+    out.clear();
+    fresh.clear();
+    let mut w = W { tcx, refs, k: 0, fresh, next: count + 1, out };
+    for (&g, &c) in gparams.iter().zip(cparams) {
         w.walk(g, c)?;
     }
-    (w.k == refs.len()).then(|| SubstSig { count: w.next - 1, refs: w.out, params: w.fresh })
-}
-
-/// A generic signature as instantiated for one call (`subst_sig`).
-pub struct SubstSig {
-    /// Its lifetimes: the declared ones, then the fresh ones.
-    pub count: u32,
-    /// Each slot's lifetime.
-    pub refs: Vec<u32>,
-    /// Each type parameter's fresh lifetimes, (first, how many), if it
-    /// occurs in the signature.
-    pub params: Vec<Option<(u32, u32)>>,
+    w.walk(gret, cret)?;
+    (w.k == refs.len()).then_some(w.next - 1)
 }
 
 pub fn has_param(tcx: &Tcx, t: TyId) -> bool {
@@ -271,21 +347,83 @@ pub fn has_param(tcx: &Tcx, t: TyId) -> bool {
 /// `t` with `Param(n)` replaced by `args[n]`, as `Tcx::subst`, if that
 /// type is interned (borrowck can't intern one).
 fn subst_ro(tcx: &Tcx, t: TyId, args: &[TyId]) -> Option<TyId> {
-    let all = |ts: &[TyId]| ts.iter().map(|&x| subst_ro(tcx, x, args)).collect::<Option<Vec<TyId>>>();
-    let k = match tcx.kind(t) {
-        TyKind::Param(n) => return args.get(*n as usize).copied(),
-        TyKind::Tuple(ts) => TyKind::Tuple(all(ts)?),
-        TyKind::Ref(m, x) => TyKind::Ref(*m, subst_ro(tcx, *x, args)?),
-        TyKind::RawPtr(m, x) => TyKind::RawPtr(*m, subst_ro(tcx, *x, args)?),
-        TyKind::Array(x, n) => TyKind::Array(subst_ro(tcx, *x, args)?, *n),
-        TyKind::Slice(x) => TyKind::Slice(subst_ro(tcx, *x, args)?),
-        TyKind::Adt(a, ts) => TyKind::Adt(*a, all(ts)?),
-        TyKind::FnDef(f, ts) => TyKind::FnDef(*f, all(ts)?),
-        TyKind::FnPtr(ps, r) => TyKind::FnPtr(all(ps)?, subst_ro(tcx, *r, args)?),
-        TyKind::Closure(c, ts) => TyKind::Closure(*c, all(ts)?),
-        _ => return Some(t),
+    let sub_slice = |ts: &[TyId], stack: &mut [TyId; 8], heap: &mut Vec<TyId>| -> Option<bool> {
+        let mut ch = false;
+        if ts.len() <= 8 {
+            for (i, &x) in ts.iter().enumerate() {
+                let y = subst_ro(tcx, x, args)?;
+                stack[i] = y;
+                ch |= y != x;
+            }
+        } else {
+            heap.reserve(ts.len());
+            for &x in ts {
+                let y = subst_ro(tcx, x, args)?;
+                heap.push(y);
+                ch |= y != x;
+            }
+        }
+        Some(ch)
     };
-    tcx.lookup(&k)
+    let mut stack = [TyId(0); 8];
+    let mut heap = Vec::new();
+    match tcx.kind(t) {
+        TyKind::Param(n) => args.get(*n as usize).copied(),
+        TyKind::Ref(m, x) => {
+            let y = subst_ro(tcx, *x, args)?;
+            if y == *x { Some(t) } else { tcx.lookup(&TyKind::Ref(*m, y)) }
+        }
+        TyKind::RawPtr(m, x) => {
+            let y = subst_ro(tcx, *x, args)?;
+            if y == *x { Some(t) } else { tcx.lookup(&TyKind::RawPtr(*m, y)) }
+        }
+        TyKind::Array(x, n) => {
+            let y = subst_ro(tcx, *x, args)?;
+            if y == *x { Some(t) } else { tcx.lookup(&TyKind::Array(y, *n)) }
+        }
+        TyKind::Slice(x) => {
+            let y = subst_ro(tcx, *x, args)?;
+            if y == *x { Some(t) } else { tcx.lookup(&TyKind::Slice(y)) }
+        }
+        TyKind::Tuple(ts) => {
+            if !sub_slice(ts, &mut stack, &mut heap)? {
+                return Some(t);
+            }
+            let s: &[TyId] = if ts.len() <= 8 { &stack[..ts.len()] } else { heap.as_slice() };
+            tcx.lookup_ref(&crate::ty::TyRef::Tuple(s))
+        }
+        TyKind::Adt(a, ts) => {
+            if !sub_slice(ts, &mut stack, &mut heap)? {
+                return Some(t);
+            }
+            let s: &[TyId] = if ts.len() <= 8 { &stack[..ts.len()] } else { heap.as_slice() };
+            tcx.lookup_ref(&crate::ty::TyRef::Adt(*a, s))
+        }
+        TyKind::FnDef(f, ts) => {
+            if !sub_slice(ts, &mut stack, &mut heap)? {
+                return Some(t);
+            }
+            let s: &[TyId] = if ts.len() <= 8 { &stack[..ts.len()] } else { heap.as_slice() };
+            tcx.lookup_ref(&crate::ty::TyRef::FnDef(*f, s))
+        }
+        TyKind::FnPtr(ps, r) => {
+            let ch = sub_slice(ps, &mut stack, &mut heap)?;
+            let r2 = subst_ro(tcx, *r, args)?;
+            if !ch && r2 == *r {
+                return Some(t);
+            }
+            let s: &[TyId] = if ps.len() <= 8 { &stack[..ps.len()] } else { heap.as_slice() };
+            tcx.lookup_ref(&crate::ty::TyRef::FnPtr(s, r2))
+        }
+        TyKind::Closure(c, ts) => {
+            if !sub_slice(ts, &mut stack, &mut heap)? {
+                return Some(t);
+            }
+            let s: &[TyId] = if ts.len() <= 8 { &stack[..ts.len()] } else { heap.as_slice() };
+            tcx.lookup_ref(&crate::ty::TyRef::Closure(*c, s))
+        }
+        _ => Some(t),
+    }
 }
 
 /// The ADT slot (None: 'static) of each slot of field type `t` with
@@ -572,6 +710,7 @@ impl Var {
 /// variances; type arguments count as covariant (Option, Box and Vec are;
 /// user generics come with M5). A lifetime only in fn pointer types has no
 /// slot, so it stays bivariant: unconstrained, the permissive side.
+#[derive(Default)]
 pub struct AdtVariance(Vec<Vec<Var>>);
 
 impl AdtVariance {
@@ -1002,6 +1141,9 @@ fn may_dangle(tcx: &Tcx, a: crate::ty::AdtId) -> bool {
 pub fn drop_slots(tcx: &Tcx, t: TyId, out: &mut Vec<u32>) {
     let env = DEnv { slots: Slots::Pos(0), params: &[] };
     walk_drop(tcx, t, &env, &mut 0, Seen::Owned, 6, out);
+    if out.len() <= 1 {
+        return;
+    }
     // Through the shared u64 heapsort: core's u32 sort_unstable would be
     // ~2.5 KiB of board text for this one caller.
     let mut k: Vec<u64> = out.iter().map(|&x| x as u64).collect();
@@ -1055,11 +1197,22 @@ fn walk_drop(tcx: &Tcx, t: TyId, env: &DEnv, pos: &mut u32, seen: Seen, depth: u
             let lb = lifetimes(tcx, *b);
             let first = *pos;
             *pos += lb;
-            let mut starts = Vec::new();
-            for &x in args {
-                starts.push(*pos);
-                *pos += nregions(tcx, x);
-            }
+            let mut sstarts = [0u32; 8];
+            let mut hstarts = Vec::new();
+            let starts: &[u32] = if args.len() <= 8 {
+                for (i, &x) in args.iter().enumerate() {
+                    sstarts[i] = *pos;
+                    *pos += nregions(tcx, x);
+                }
+                &sstarts[..args.len()]
+            } else {
+                hstarts.reserve(args.len());
+                for &x in args {
+                    hstarts.push(*pos);
+                    *pos += nregions(tcx, x);
+                }
+                &hstarts
+            };
             if seen == Seen::No {
                 return;
             }
@@ -1091,7 +1244,7 @@ fn walk_drop(tcx: &Tcx, t: TyId, env: &DEnv, pos: &mut u32, seen: Seen, depth: u
             // No drop code of its own: what its fields' drops see, with
             // its lifetimes and parameters as here.
             let lts: Vec<Option<u32>> = (0..lb).map(|j| env.slot(first + j)).collect();
-            let params: Vec<(TyId, &DEnv, u32)> = args.iter().zip(&starts).map(|(&x, &s)| (x, env, s)).collect();
+            let params: Vec<(TyId, &DEnv, u32)> = args.iter().zip(starts).map(|(&x, &s)| (x, env, s)).collect();
             let regions = if lb > 0 { tcx.adt_regions(*b) } else { None };
             for (v, var) in d.variants.iter().enumerate() {
                 for (n, f) in var.fields.iter().enumerate() {

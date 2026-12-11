@@ -417,17 +417,106 @@ impl Enc<'_> {
     }
 }
 
+/// Reusable buffers for streaming [`decode_body_into_scratch`] calls
+/// (monomorphization and codegen), keeping per-block `Vec<Stmt>` allocations
+/// across functions while capping retained capacity for RP2350 peak RAM.
+pub struct BodyScratch {
+    pub body: Body,
+    pub stmt_pool: Vec<Vec<Stmt>>,
+    pub blob: Vec<u8>,
+}
+
+impl Default for BodyScratch {
+    fn default() -> Self {
+        BodyScratch {
+            body: Body {
+                func: crate::ty::FnId(0),
+                file: crate::diag::FileId(0),
+                span: Sp { lo: 0, hi: 0 },
+                arg_count: 0,
+                locals: Vec::new(),
+                blocks: Vec::new(),
+                box_frees: Vec::new(),
+            },
+            stmt_pool: Vec::new(),
+            blob: Vec::new(),
+        }
+    }
+}
+
+/// Maximum aggregate backing storage retained across `BodyScratch::stmt_pool`.
+const STMT_POOL_BYTES: usize = 16 * 1024;
+
+impl BodyScratch {
+    fn pool_slots(&self) -> usize {
+        self.stmt_pool.iter().map(|v| v.capacity()).sum()
+    }
+
+    fn recycle_blocks(&mut self) {
+        let max_slots = (STMT_POOL_BYTES / core::mem::size_of::<Stmt>()).max(1);
+        let mut used = self.pool_slots();
+        for bl in self.body.blocks.drain(..) {
+            let mut stmts = bl.stmts;
+            let c = stmts.capacity();
+            if c > 0 && c <= 64 && used + c <= max_slots {
+                stmts.clear();
+                self.stmt_pool.push(stmts);
+                used += c;
+            }
+        }
+    }
+
+    /// Release oversized buffers and drop completed body contents after a
+    /// function so one outlier never pins peak memory on the board.
+    pub fn trim(&mut self) {
+        self.recycle_blocks();
+        self.body.locals.clear();
+        self.body.box_frees.clear();
+        if self.body.locals.capacity() > 256 {
+            self.body.locals = Vec::new();
+        }
+        if self.body.blocks.capacity() > 128 {
+            self.body.blocks = Vec::new();
+        }
+        if self.body.box_frees.capacity() > 32 {
+            self.body.box_frees = Vec::new();
+        }
+        if self.blob.capacity() > 4096 {
+            self.blob = Vec::new();
+        }
+        let max_slots = (STMT_POOL_BYTES / core::mem::size_of::<Stmt>()).max(1);
+        let mut used = self.pool_slots();
+        while used > max_slots {
+            let Some(v) = self.stmt_pool.pop() else { break };
+            used -= v.capacity();
+        }
+    }
+}
+
 /// Read a body written by [`encode_body`], its ids through `m`. The whole
 /// of `blob` must be the one body.
 pub fn decode_body(blob: &[u8], m: &Remap) -> R<Body> {
+    let mut sc = BodyScratch::default();
+    decode_body_into_scratch(blob, m, &mut sc)?;
+    Ok(sc.body)
+}
+
+/// Read a body written by [`encode_body`] into `sc.body`, recycling cleared
+/// `Vec<Stmt>` allocations through `sc.stmt_pool` so small functions do not
+/// drop blocks needed by subsequent larger functions.
+pub fn decode_body_into_scratch(blob: &[u8], m: &Remap, sc: &mut BodyScratch) -> R<()> {
+    sc.recycle_blocks();
+    let out = &mut sc.body;
+    let pool = &mut sc.stmt_pool;
     let mut d = Dec { r: Rd::new(blob), m, lo: 0 };
-    let func = m.func(d.r.u32()?)?;
-    let file = m.file(d.r.u32()?)?;
-    let arg_count = d.r.u32()?;
-    let span = d.span()?;
+    out.func = m.func(d.r.u32()?)?;
+    out.file = m.file(d.r.u32()?)?;
+    out.arg_count = d.r.u32()?;
+    out.span = d.span()?;
     let nl = d.r.count()?;
     let nb = d.r.count()?;
-    let mut locals = Vec::with_capacity(nl);
+    out.locals.clear();
+    out.locals.reserve(nl);
     for _ in 0..nl {
         let ty = m.ty(d.r.u32()?)?;
         let f = d.r.byte()?;
@@ -436,29 +525,37 @@ pub fn decode_body(blob: &[u8], m: &Remap) -> R<Body> {
         if f >> 4 != 0 {
             return Err(bad(Error::Corrupt));
         }
-        locals.push(LocalDecl { ty, kind: KINDS[(f & 3) as usize], mutable: f & 4 != 0, name, span });
+        out.locals.push(LocalDecl { ty, kind: KINDS[(f & 3) as usize], mutable: f & 4 != 0, name, span });
     }
-    let mut blocks = Vec::with_capacity(nb);
+    out.blocks.reserve(nb);
     for _ in 0..nb {
         let ns = d.r.count()?;
-        let mut stmts = Vec::with_capacity(ns);
+        let mut stmts = if ns == 0 {
+            Vec::new()
+        } else if let Some(mut v) = pool.pop() {
+            v.reserve(ns);
+            v
+        } else {
+            Vec::with_capacity(ns)
+        };
         for _ in 0..ns {
             let kind = d.stmt()?;
             stmts.push(Stmt { kind, span: d.span()? });
         }
         let kind = d.term()?;
-        blocks.push(Block { stmts, term: Terminator { kind, span: d.span()? } });
+        out.blocks.push(Block { stmts, term: Terminator { kind, span: d.span()? } });
     }
     let nf = d.r.count()?;
-    let mut box_frees = Vec::with_capacity(nf);
+    out.box_frees.clear();
+    out.box_frees.reserve(nf);
     for _ in 0..nf {
         let t = d.ty()?;
-        box_frees.push((t, d.callee()?));
+        out.box_frees.push((t, d.callee()?));
     }
     if !d.r.at_end() {
         return Err(bad(Error::Corrupt));
     }
-    Ok(Body { func, file, span, arg_count, locals, blocks, box_frees })
+    Ok(())
 }
 
 struct Dec<'a, 'm> {

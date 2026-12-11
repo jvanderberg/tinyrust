@@ -9,20 +9,22 @@ use alloc::vec::Vec;
 /// `(a, b)`).
 pub fn sort_u64(v: &mut [u64]) {
     fn down(v: &mut [u64], mut i: usize, n: usize) {
+        let x = v[i];
         loop {
             let mut c = 2 * i + 1;
             if c >= n {
-                return;
+                break;
             }
             if c + 1 < n && v[c + 1] > v[c] {
                 c += 1;
             }
-            if v[i] >= v[c] {
-                return;
+            if x >= v[c] {
+                break;
             }
-            v.swap(i, c);
+            v[i] = v[c];
             i = c;
         }
+        v[i] = x;
     }
     let n = v.len();
     for i in (0..n / 2).rev() {
@@ -49,7 +51,7 @@ const EMPTY: u32 = u32::MAX;
 
 impl IdMap {
     /// The slot holding `key`, or the empty one where it goes (`t` not empty).
-    #[inline(never)]
+    #[inline]
     fn slot(&self, key: u32) -> usize {
         let m = self.t.len() - 1;
         let mut i = (key.wrapping_mul(0x9e37_79b1) >> (32 - self.t.len().trailing_zeros())) as usize;
@@ -163,6 +165,65 @@ impl<T> core::ops::Index<usize> for Paged<T> {
 impl<T> core::ops::IndexMut<usize> for Paged<T> {
     fn index_mut(&mut self, i: usize) -> &mut T {
         &mut self.pages[i / self.page][i % self.page]
+    }
+}
+
+/// Fixed 64-entry-per-page [`Paged`] variant using bit-shifts (`i >> 6`,
+/// `i & 63`) instead of runtime integer division on the hot `Tcx::kind` path.
+#[derive(Clone, Debug)]
+pub struct Paged64<T> {
+    pages: Vec<Vec<T>>,
+    n: usize,
+}
+
+impl<T> Default for Paged64<T> {
+    fn default() -> Self {
+        Paged64 { pages: Vec::new(), n: 0 }
+    }
+}
+
+impl<T> Paged64<T> {
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.n
+    }
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.n == 0
+    }
+    pub fn push(&mut self, x: T) {
+        if self.n & 63 == 0 {
+            self.pages.push(Vec::with_capacity(64));
+        }
+        let p = self.n >> 6;
+        self.pages[p].push(x);
+        self.n += 1;
+    }
+    #[inline]
+    pub fn get(&self, i: usize) -> Option<&T> {
+        self.pages.get(i >> 6).and_then(|p| p.get(i & 63))
+    }
+    #[inline]
+    pub fn get_mut(&mut self, i: usize) -> Option<&mut T> {
+        self.pages.get_mut(i >> 6).and_then(|p| p.get_mut(i & 63))
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &T> {
+        self.pages.iter().flatten()
+    }
+}
+
+impl<T> core::ops::Index<usize> for Paged64<T> {
+    type Output = T;
+    #[inline]
+    fn index(&self, i: usize) -> &T {
+        &self.pages[i >> 6][i & 63]
+    }
+}
+
+impl<T> core::ops::IndexMut<usize> for Paged64<T> {
+    #[inline]
+    fn index_mut(&mut self, i: usize) -> &mut T {
+        &mut self.pages[i >> 6][i & 63]
     }
 }
 

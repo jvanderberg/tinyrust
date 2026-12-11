@@ -336,6 +336,7 @@ impl Sema {
             self.fninfo.push(FnInfo { src: FnSrc::User, body: None, file: f, scope: fmt_sc, params: pinfo.to_vec(), self_ty: Some(self_t), lts: None, parent_generics: 1, bounds });
             let decl = FnId(self.tcx.fns.len() as u32 - 1);
             self.traits[t as usize].items.push(TraitItem { name: fmt, decl, has_default: false, self_kind: SelfKind::Ref, sized: false });
+            self.trait_item_built = usize::MAX;
             self.trait_decls.insert(decl, (t, 0));
             match w {
                 FmtTrait::Display => self.display_trait = t,
@@ -373,6 +374,7 @@ impl Sema {
         self.fninfo.push(FnInfo { src: FnSrc::User, body: None, file: f, scope: ops_sc, params: pinfo, self_ty: Some(self_t), lts: None, parent_generics: 1, bounds });
         let decl = FnId(self.tcx.fns.len() as u32 - 1);
         self.traits[t as usize].items.push(TraitItem { name: dropn, decl, has_default: false, self_kind: SelfKind::RefMut, sized: false });
+        self.trait_item_built = usize::MAX;
         self.trait_decls.insert(decl, (t, 0));
         // the compiler-bound traits, in the prelude (std-lite's own
         // headers name them too: `impl Clone for String`)
@@ -2226,6 +2228,7 @@ impl Sema {
                     let has_default = ast[fd].body.is_some();
                     let idx = self.traits[t as usize].items.len() as u32;
                     self.traits[t as usize].items.push(TraitItem { name, decl: f, has_default, self_kind, sized: self_sized(ast, ast[fd].generics, &self.sy) });
+                    self.trait_item_built = usize::MAX;
                     self.trait_decls.insert(f, (t, idx));
                     pend.fns.push(PendFn { it: sub, f, sc: tsc, self_ty: Some(self_t), il, ig: (1 + n, tcopy | scopy), bounds: bounds.clone(), decl: true });
                 }
@@ -2237,6 +2240,7 @@ impl Sema {
                     let f = self.const_fn(name, &pre, c, 1 + n, tcopy | scopy, file, tsc, Some(self_t), bounds.clone(), si.sp, false);
                     let idx = self.traits[t as usize].items.len() as u32;
                     self.traits[t as usize].items.push(TraitItem { name, decl: f, has_default: body.is_some(), self_kind: SelfKind::None, sized: false });
+                    self.trait_item_built = usize::MAX;
                     self.trait_decls.insert(f, (t, idx));
                     pend.consts.push((sub, c, tsc, Some(self_t)));
                     pend.const_fns.push((f, c, None));
@@ -2397,10 +2401,11 @@ impl Sema {
         let clash = derived
             || {
                 let mine: Vec<TyId> = core::iter::once(self_ty).chain(targs.iter().copied()).collect();
-                (0..self.impls.len()).any(|i| {
-                    if self.impls.tr(i) != tr {
-                        return false;
-                    }
+                let mut found = false;
+                let mut cur = self.impls.first_for(tr);
+                while cur != u32::MAX {
+                    let i = cur as usize;
+                    cur = self.impls.next_for(i);
                     let o = &self.impls[i];
                     let theirs: Vec<TyId> = core::iter::once(o.self_ty).chain(o.trait_args.iter().copied()).collect();
                     let n = theirs.len().min(mine.len());
@@ -2408,8 +2413,12 @@ impl Sema {
                     // (G133: `impl Tr for dyn X` beside a blanket over a
                     // bare parameter, Sized in rustc: no overlap)
                     let sized_split = matches!((self.kind(o.self_ty), self.kind(self_ty)), (TyKind::Dyn(..), TyKind::Param(_)) | (TyKind::Param(_), TyKind::Dyn(..)));
-                    o.tr == tr && !sized_split && super::traits::overlap(&self.tcx, &theirs, &mine[..n], og, k) && !self.excludes(&theirs, og, &ob, &mine[..n], k, &ibounds, std)
-                })
+                    if o.tr == tr && !sized_split && super::traits::overlap(&self.tcx, &theirs, &mine[..n], og, k) && !self.excludes(&theirs, og, &ob, &mine[..n], k, &ibounds, std) {
+                        found = true;
+                        break;
+                    }
+                }
+                found
             };
         if clash {
             let m = cat(&["conflicting implementations of trait `", &tname, "` for type `", &self.ty_str(self_ty), "`"]);
@@ -2512,7 +2521,7 @@ impl Sema {
                 ad.drop_fn = Some(*f);
             }
         }
-        self.impls.push(ImplInfo { tr, trait_args: targs, self_ty, generics: k, copy_params: icopy, unsized_ok, bounds: ibounds, methods, file, sp: item.sp });
+        self.impls.push(&self.tcx, ImplInfo { tr, trait_args: targs, self_ty, generics: k, copy_params: icopy, unsized_ok, bounds: ibounds, methods, file, sp: item.sp });
     }
 
     /// `impl Drop` is for a struct or enum of the crate (E0120), for all

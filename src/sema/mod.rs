@@ -86,6 +86,11 @@ impl Options {
 pub trait BodySink {
     /// `sy`: the names, for printing.
     fn body(&mut self, tcx: &mut Tcx, sy: &Interner, body: Body);
+    /// Like [`body`](BodySink::body), borrowing a reusable `Body` so callers
+    /// that immediately stream/encode it avoid reallocating its buffers.
+    fn body_ref(&mut self, tcx: &mut Tcx, sy: &Interner, body: &mut Body) {
+        self.body(tcx, sy, body.clone());
+    }
     /// Called once, when analysis reports its first error (bodies with no
     /// errors of their own still come, to be checked).
     fn failed(&mut self) {}
@@ -596,6 +601,13 @@ pub trait LazyImpls {
 #[derive(Default)]
 pub struct Impls {
     heads: Vec<(u32, TyId, u32)>,
+    /// Intrusive per-trait singly-linked list preserving `0..len()` order:
+    /// `tr_head[tr]` is the first impl index for `tr` (or `u32::MAX`),
+    /// `tr_tail[tr]` is the last, and `tr_link[i]` is `(next, head_key)`
+    /// where `head_key` is `crate::ty::ty_head_key(tcx, self_ty)` (`0` = Param).
+    tr_head: Vec<u32>,
+    tr_tail: Vec<u32>,
+    tr_link: Vec<(u32, u32)>,
     lib: crate::util::LazySlots<traits::ImplInfo>,
     /// The offset of every [`INFO_GROUP`]th library impl's record in the
     /// section, then the end
@@ -605,12 +617,31 @@ pub struct Impls {
 }
 
 impl Impls {
+    fn link(&mut self, tr: u32, idx: u32, head_key: u32) {
+        let t = tr as usize;
+        if t >= self.tr_head.len() {
+            self.tr_head.resize(t + 1, u32::MAX);
+            self.tr_tail.resize(t + 1, u32::MAX);
+        }
+        self.tr_link.push((u32::MAX, head_key));
+        let tail = self.tr_tail[t];
+        if tail == u32::MAX {
+            self.tr_head[t] = idx;
+        } else {
+            self.tr_link[tail as usize].0 = idx;
+        }
+        self.tr_tail[t] = idx;
+    }
     /// The library's impls: their heads, and their records from `ix`
     /// (one offset per [`INFO_GROUP`]), decoded once
     /// [`attach`](Impls::attach) gives the reader. The table must be empty.
-    pub fn set_lib(&mut self, heads: Vec<(u32, TyId, u32)>, ix: Vec<u32>) {
+    pub fn set_lib(&mut self, tcx: &Tcx, heads: Vec<(u32, TyId, u32)>, ix: Vec<u32>) {
         assert!(self.heads.is_empty());
         self.lib = crate::util::LazySlots::new(heads.len() as u32);
+        self.tr_link.reserve(heads.len());
+        for (i, &(tr, st, _)) in heads.iter().enumerate() {
+            self.link(tr, i as u32, crate::ty::ty_head_key(tcx, st));
+        }
         self.heads = heads;
         self.ix = ix;
     }
@@ -627,6 +658,26 @@ impl Impls {
     pub fn lib_len(&self) -> usize {
         self.lib.len()
     }
+    /// First impl index for trait `tr`, or `u32::MAX` if none.
+    #[inline]
+    pub fn first_for(&self, tr: u32) -> u32 {
+        self.tr_head.get(tr as usize).copied().unwrap_or(u32::MAX)
+    }
+    /// Next impl index for the same trait after `i`, or `u32::MAX` if none.
+    #[inline]
+    pub fn next_for(&self, i: usize) -> u32 {
+        self.tr_link[i].0
+    }
+    /// `(next_impl, head_key)` for impl `i` in one cache-line read.
+    #[inline]
+    pub fn link_of(&self, i: usize) -> (u32, u32) {
+        self.tr_link[i]
+    }
+    /// Cached `ty_head_key` of impl `i`'s self type (`0` = blanket Param).
+    #[inline]
+    pub fn head_key(&self, i: usize) -> u32 {
+        self.tr_link[i].1
+    }
     /// Impl `i`'s trait, without decoding it.
     pub fn tr(&self, i: usize) -> u32 {
         self.heads[i].0
@@ -639,8 +690,12 @@ impl Impls {
     pub fn generics(&self, i: usize) -> u32 {
         self.heads[i].2
     }
-    pub fn push(&mut self, im: traits::ImplInfo) {
-        self.heads.push((im.tr, im.self_ty, im.generics));
+    pub fn push(&mut self, tcx: &Tcx, im: traits::ImplInfo) {
+        let idx = self.heads.len() as u32;
+        let tr = im.tr;
+        let hk = crate::ty::ty_head_key(tcx, im.self_ty);
+        self.heads.push((tr, im.self_ty, im.generics));
+        self.link(tr, idx, hk);
         self.own.push(im)
     }
     pub fn get(&self, i: usize) -> Option<&traits::ImplInfo> {
@@ -682,6 +737,74 @@ impl core::ops::Index<usize> for Impls {
 impl core::ops::IndexMut<usize> for Impls {
     fn index_mut(&mut self, i: usize) -> &mut traits::ImplInfo {
         self.get_mut(i).expect("impl index out of range")
+    }
+}
+
+/// O(1) hash-indexed table of generic function instances `(generic, args) -> inst`.
+/// Uses an append-only entry Vec + intrusive power-of-2 bucket chains so lookups
+/// and inserts avoid both O(N^2) `Vec::insert` shifts and `BTreeMap` code bloat.
+#[derive(Default)]
+pub struct InstanceMap {
+    entries: Vec<(FnId, Vec<TyId>, FnId)>,
+    buckets: Vec<u32>,
+    next: Vec<u32>,
+}
+
+impl InstanceMap {
+    #[inline]
+    fn hash(f: FnId, args: &[TyId]) -> u32 {
+        let mut h = 0x811c_9dc5u32 ^ f.0;
+        h = h.wrapping_mul(0x0100_0193);
+        for &a in args {
+            h ^= a.0;
+            h = h.wrapping_mul(0x0100_0193);
+        }
+        h ^ (h >> 16)
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn iter(&self) -> core::slice::Iter<'_, (FnId, Vec<TyId>, FnId)> {
+        self.entries.iter()
+    }
+
+    pub fn get(&self, f: FnId, args: &[TyId]) -> Option<FnId> {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let m = self.buckets.len() - 1;
+        let mut cur = self.buckets[(Self::hash(f, args) as usize) & m];
+        while cur != u32::MAX {
+            let e = &self.entries[cur as usize];
+            if e.0 == f && e.1.as_slice() == args {
+                return Some(e.2);
+            }
+            cur = self.next[cur as usize];
+        }
+        None
+    }
+
+    pub fn insert(&mut self, f: FnId, args: Vec<TyId>, inst: FnId) {
+        if self.get(f, &args).is_some() {
+            return;
+        }
+        if (self.entries.len() + 1) * 4 > self.buckets.len() * 3 {
+            let new_len = (self.buckets.len() * 2).max(32);
+            self.buckets = alloc::vec![u32::MAX; new_len];
+            let m = new_len - 1;
+            for (idx, e) in self.entries.iter().enumerate() {
+                let b = (Self::hash(e.0, &e.1) as usize) & m;
+                self.next[idx] = self.buckets[b];
+                self.buckets[b] = idx as u32;
+            }
+        }
+        let idx = self.entries.len() as u32;
+        let b = (Self::hash(f, &args) as usize) & (self.buckets.len() - 1);
+        self.next.push(self.buckets[b]);
+        self.buckets[b] = idx;
+        self.entries.push((f, args, inst));
     }
 }
 
@@ -938,14 +1061,17 @@ pub struct Sema {
     pub synth: Vec<FnId>,
     pub synth_done: usize,
     /// Instances made, by (generic fn, type arguments).
-    /// (sorted by (generic, arguments): binary search, no BTreeMap)
-    pub instances: Vec<(FnId, Vec<TyId>, FnId)>,
+    pub instances: InstanceMap,
     /// The IR of each generic fn, borrow-checked, kept (encoded) to
     /// instantiate.
     pub generic_store: crate::meta::BodyStore,
     /// std, imported from `std.rmeta` (its generic bodies on demand), if
     /// not collected from embedded source.
     pub std_lib: Option<crate::meta::StdLib>,
+    /// Reusable buffers for `instantiate_ready` (dropped with `Sema` before codegen).
+    pub body_scratch: crate::meta::BodyScratch,
+    /// Cached layouts for mono constant folding (`size_of`/`align_of`/`is_sized`).
+    pub layouts: crate::codegen::layout::Layouts,
     /// Instances whose bodies are still to be built, with their depth.
     pub inst_queue: Vec<(FnId, u32)>,
     /// The depth of the instance being built (0: none).
@@ -957,6 +1083,11 @@ pub struct Sema {
     /// Instance bodies built.
     pub instances_built: u32,
     pub traits: Vec<traits::TraitInfo>,
+    /// Lazy intrusive index `method Sym -> (tr, item_idx, next)` in ascending
+    /// `tr` order, invalidated whenever a trait or trait item is added.
+    pub trait_item_head: crate::util::IdMap,
+    pub trait_item_nodes: Vec<(u32, u32, u32)>,
+    pub trait_item_built: usize,
     pub impls: Impls,
     /// Trait method declarations: (trait, item).
     pub trait_decls: DeclMap,
@@ -1086,12 +1217,17 @@ impl Sema {
             instances: Default::default(),
             generic_store: crate::meta::BodyStore::new(),
             std_lib: None,
+            body_scratch: Default::default(),
+            layouts: Default::default(),
             inst_queue: Vec::new(),
             inst_depth: 0,
             inst_overflow: false,
             inst_wait: false,
             instances_built: 0,
             traits: Vec::new(),
+            trait_item_head: crate::util::IdMap::default(),
+            trait_item_nodes: Vec::new(),
+            trait_item_built: usize::MAX,
             impls: Impls::default(),
             trait_decls: Default::default(),
             display_trait: 0,
@@ -1309,14 +1445,16 @@ impl Sema {
     /// `#[track_caller]` fn's location).
     /// The source signature of `f` (its params and result) under `args`.
     pub fn sig_of(&mut self, f: FnId, args: &[TyId]) -> (Vec<TyId>, TyId) {
-        let (ps, mut r) = (self.src_params(f).to_vec(), self.tcx.func(f).ret);
+        let (mut ps, mut r) = (self.src_params(f).to_vec(), self.tcx.func(f).ret);
         if let TyKind::Param(k @ traits::OPAQUE..traits::ALIAS) = *self.tcx.kind(r) {
             r = self.reveal(f, (k - traits::OPAQUE) as usize);
         }
         if args.is_empty() {
             return (ps, r);
         }
-        let ps = ps.iter().map(|&p| self.tcx.subst(p, args)).collect();
+        for p in &mut ps {
+            *p = self.tcx.subst(*p, args);
+        }
         (ps, self.tcx.subst(r, args))
     }
 
@@ -1418,7 +1556,7 @@ impl Sema {
                         },
                     };
                     let f = FileId(self.srcs.len() as u32);
-                    let (pf, src) = crate::syntax::parse_items(src, f, self.opts.edition, ast, &mut self.sy, &mut self.diags);
+                    let (pf, src) = crate::syntax::parse_items_cfg(src, f, self.opts.edition, ast, &mut self.sy, &mut self.diags, Some(target_cfg()));
                     self.tcx.files.push(crate::ty::SourceFile::new(p.clone(), &src));
                     self.srcs.push(src);
                     self.mod_files.push((it, pf.items, f));
@@ -1467,17 +1605,84 @@ impl Sema {
     }
 
     /// `base`, or `base.N` if `base` is taken.
-    pub fn unique_symbol(&mut self, base: &str) -> String {
-        let mut name = String::from(base);
-        let mut n = 2u64;
+    ///
+    /// `syms_used` stores `1` for taken suffixed names and `next_n >= 2` on
+    /// `base`'s own symbol so repeated collisions probe in O(1) instead of
+    /// restarting from 2 every time.
+    fn push_u64(s: &mut String, mut n: u64) {
+        let mut buf = [0u8; 20];
+        let mut i = 20;
         loop {
+            i -= 1;
+            buf[i] = b'0' + (n % 10) as u8;
+            n /= 10;
+            if n == 0 {
+                break;
+            }
+        }
+        s.push_str(core::str::from_utf8(&buf[i..20]).unwrap());
+    }
+
+    /// Build or refresh the `Sym -> (tr, item_idx)` index used by `Ck::trait_cands`.
+    #[inline]
+    pub fn ensure_trait_item_index(&mut self) {
+        if self.trait_item_built == self.traits.len() {
+            return;
+        }
+        self.rebuild_trait_item_index();
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn rebuild_trait_item_index(&mut self) {
+        self.trait_item_head = crate::util::IdMap::default();
+        self.trait_item_nodes.clear();
+        // Iterate traits in reverse so prepending yields ascending `tr` order.
+        for tr in (0..self.traits.len()).rev() {
+            let items = &self.traits[tr].items;
+            for (i, it) in items.iter().enumerate().rev() {
+                let k = it.name.index() as u32;
+                let prev = self.trait_item_head.get(k).unwrap_or(u32::MAX);
+                let node = self.trait_item_nodes.len() as u32;
+                self.trait_item_nodes.push((tr as u32, i as u32, prev));
+                self.trait_item_head.insert(k, node);
+            }
+        }
+        self.trait_item_built = self.traits.len();
+    }
+
+    /// First trait-item node for method `name`, or `u32::MAX` if no trait has it.
+    #[inline]
+    pub fn first_trait_item(&self, name: Sym) -> u32 {
+        self.trait_item_head.get(name.index() as u32).unwrap_or(u32::MAX)
+    }
+
+    pub fn unique_symbol(&mut self, base: &str) -> String {
+        let mut name = String::with_capacity(base.len() + 8);
+        name.push_str(base);
+        self.unique_symbol_buf(name)
+    }
+
+    pub fn unique_symbol_buf(&mut self, mut name: String) -> String {
+        let base_len = name.len();
+        let base_sym = self.sy.intern(name.as_bytes()).index() as u32;
+        let prev = self.syms_used.get(base_sym);
+        if prev.is_none() && self.tcx.fns.lib_find(&name).is_none() {
+            self.syms_used.insert(base_sym, 2);
+            return name;
+        }
+        let mut n = prev.unwrap_or(2).max(2) as u64;
+        loop {
+            name.truncate(base_len);
+            name.push('.');
+            Self::push_u64(&mut name, n);
             let s = self.sy.intern(name.as_bytes()).index() as u32;
             // (a library's symbols are taken too)
             if self.syms_used.get(s).is_none() && self.tcx.fns.lib_find(&name).is_none() {
                 self.syms_used.insert(s, 1);
+                self.syms_used.insert(base_sym, (n + 1) as u32);
                 return name;
             }
-            name = cat(&[base, ".", &num(n)]);
             n += 1;
         }
     }
@@ -1819,6 +2024,97 @@ impl Sema {
         self.std_src.iter().any(|x| x.2 == file)
     }
 
+    /// Pass 2 for one function: parse, check, build IR.
+    pub fn check_fn(&mut self, f: FnId, ast: &mut crate::syntax::ast::Ast) {
+        // G35: a fn returning `impl Tr` is checked once, maybe for a caller
+        if let Some(o) = self.opaques.iter_mut().find(|o| o.0 == f) {
+            if o.2 != 0 {
+                return;
+            }
+            o.2 = 1;
+        }
+        let cur = self.cur_fn.replace(f);
+        self.check_fn_in(f, ast);
+        self.cur_fn = cur;
+    }
+
+    fn check_fn_in(&mut self, f: FnId, ast: &mut crate::syntax::ast::Ast) {
+        let info = &self.fninfo[f.0 as usize];
+        let (Some(sp), file) = (info.body, info.file) else { return };
+        let ed = self.opts.edition;
+        let d0 = self.diags.len();
+        let e = crate::syntax::parse_body_cfg(&self.srcs[file.0 as usize], sp, file, ed, ast, &mut self.sy, &mut self.diags, Some(target_cfg()));
+        // G77: its parameters' patterns, into the body's Ast
+        let mut pats = Vec::new();
+        for (_, i, psp) in self.param_pats.iter().filter(|x| x.0 == f).copied().collect::<Vec<_>>() {
+            if let Some(p) = crate::syntax::parse_pat(&self.srcs[file.0 as usize], psp, file, ed, ast, &mut self.sy, &mut self.diags) {
+                pats.push((i, p));
+            }
+        }
+        // this body's parse errors (earlier bodies' errors don't stop it)
+        if crate::syntax::has_errors(&self.diags[d0..]) {
+            self.errors += 1;
+            return;
+        }
+        self.probe(Phase::BodyParsed(f));
+        // the tables and inference variables of the last body, reused
+        let mut tables = core::mem::take(&mut self.tables_scratch);
+        let errors0 = self.errors;
+        {
+            let mut ck = typeck::Ck::new(self, ast, &mut tables, f);
+            ck.t.param_pats = pats;
+            ck.check_body(f, e);
+            let mut inf = core::mem::take(&mut ck.inf);
+            inf.trim();
+            ck.s.infer_scratch = inf;
+        }
+        self.probe(Phase::BodyChecked(f));
+        if self.errors == errors0 {
+            let body = crate::ir::build::build_fn(self, ast, &tables, f, e);
+            if self.opaques.iter().any(|o| o.0 == f) {
+                self.hidden_regions(f);
+            }
+            // (G215: the closures' obligations before the body goes in: a
+            // `.clone()` of a closure that isn't Clone built a call to no
+            // impl)
+            if !self.closure_obligs.is_empty() {
+                self.check_closure_obligs(f);
+            }
+            if self.errors == errors0 {
+                self.push_body(body);
+            }
+            // (G199: or building its IR: its last expression)
+            self.overflow_err(file, ast.exprs.last().map_or(sp, |x| x.sp));
+        }
+        self.closure_obligs.clear();
+        tables.trim();
+        self.tables_scratch = tables;
+    }
+
+    pub fn prepare_body(&mut self, body: &mut Body) {
+        if !self.lazy.is_empty() {
+            self.need_refs(body);
+        }
+        // (G199: not a body whose selections overflowed, E0275)
+        #[cfg(debug_assertions)]
+        if !self.sel_overflow {
+            if let Err(m) = crate::ir::validate::validate(&self.tcx, body) {
+                let sym = self.tcx.func(body.func).symbol.clone();
+                let text = crate::ir::print::print_body(&self.tcx, &self.sy, body);
+                panic!("tinyrust: invalid IR for {}: {}\n{}", sym, m, text);
+            }
+        }
+    }
+
+    pub fn push_body(&mut self, mut body: Body) {
+        self.prepare_body(&mut body);
+        self.bodies.push(body);
+    }
+
+    pub(super) fn str_builtin_fn(&mut self, k: u8) -> FnId {
+        crate::ir::build::str_fn(self, k)
+    }
+
     /// `flush`, then the instances that can be built now.
     pub fn flush_all(&mut self, sink: &mut dyn BodySink) {
         self.flush(sink);
@@ -1831,7 +2127,7 @@ impl Sema {
         use crate::syntax::ast::Ast;
         let file = FileId(self.srcs.len() as u32);
         let mut hdr = Ast::new();
-        let (pf, src) = crate::syntax::parse_items(src, file, self.opts.edition, &mut hdr, &mut self.sy, &mut self.diags);
+        let (pf, src) = crate::syntax::parse_items_cfg(src, file, self.opts.edition, &mut hdr, &mut self.sy, &mut self.diags, Some(target_cfg()));
         self.tcx.files.push(crate::ty::SourceFile::new(String::from(name), &src));
         self.srcs.push(src);
         if crate::syntax::has_errors(&self.diags) {
@@ -1867,7 +2163,7 @@ impl Sema {
                 break;
             }
             let f = FileId(self.srcs.len() as u32);
-            let (spf, src) = crate::syntax::parse_items(text.to_vec(), f, self.opts.edition, &mut hdr, &mut self.sy, &mut self.diags);
+            let (spf, src) = crate::syntax::parse_items_cfg(text.to_vec(), f, self.opts.edition, &mut hdr, &mut self.sy, &mut self.diags, Some(target_cfg()));
             self.tcx.files.push(crate::ty::SourceFile::new(cat(&["std/", n, ".rs"]), &src));
             self.srcs.push(src);
             self.std_src.push((n, spf.items, f));
@@ -1899,4 +2195,16 @@ impl Sema {
         }
         self.errors == 0
     }
+}
+
+fn target_cfg_word(w: &[u8]) -> bool {
+    crate::target::current().cfg_word(w) || crate::target::extra_cfg_word(w)
+}
+
+fn target_cfg_value(n: &[u8], v: &[u8]) -> bool {
+    crate::target::current().cfg_value(n, v) || crate::target::extra_cfg_value(n, v)
+}
+
+pub(crate) fn target_cfg() -> crate::syntax::CfgEval {
+    crate::syntax::CfgEval { word: target_cfg_word, value: target_cfg_value }
 }

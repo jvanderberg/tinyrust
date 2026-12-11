@@ -21,9 +21,14 @@ use super::bitset::{words, BitMatrix, BitSet};
 use super::dataflow::{self, Cfg};
 use super::liveness;
 use super::places::{self, relate, Rty, Src, Variance, NONE, STATIC};
-use super::{Config, Cx, Report, UNCHECKED_SIG, UNCHECKED_TYPE};
+use super::{Config, Cx, Report, VarianceRef, UNCHECKED_SIG, UNCHECKED_TYPE};
 use crate::ir::{AggKind, Body, BorrowKind, Callee, CastKind, Local, Operand, Place, Proj, Rvalue, StmtKind, TermKind};
-use crate::ty::{Tcx, TyKind};
+use crate::ty::{Tcx, TyId, TyKind};
+
+#[cfg(test)]
+const INLINE_DEREFS: usize = 2;
+#[cfg(not(test))]
+const INLINE_DEREFS: usize = 8;
 
 fn slots_of(tcx: &Tcx, sig_tys: &[crate::ty::TyId]) -> u32 {
     sig_tys.iter().map(|&t| places::nregions(tcx, t)).sum()
@@ -31,6 +36,10 @@ fn slots_of(tcx: &Tcx, sig_tys: &[crate::ty::TyId]) -> u32 {
 
 /// Give every local's references their regions.
 pub fn renumber<'a>(tcx: &'a Tcx, body: &'a Body, use_sigs: bool, rep: &mut Report) -> Cx<'a> {
+    renumber_with(tcx, body, use_sigs, rep, VarianceRef::Owned(places::AdtVariance::compute(tcx)))
+}
+
+pub fn renumber_with<'a>(tcx: &'a Tcx, body: &'a Body, use_sigs: bool, rep: &mut Report, adt_var: VarianceRef<'a>) -> Cx<'a> {
     let mut cx = Cx {
         tcx,
         body,
@@ -44,7 +53,7 @@ pub fn renumber<'a>(tcx: &'a Tcx, body: &'a Body, use_sigs: bool, rep: &mut Repo
         nregions: 1,
         local_moves: BitSet::new(body.locals.len()),
         copy_params: tcx.fns.get(body.func.0 as usize).map_or(0, |f| f.copy_params),
-        adt_var: places::AdtVariance::compute(tcx),
+        adt_var,
     };
     for (i, l) in body.locals.iter().enumerate() {
         if !tcx.is_copy_in(l.ty, cx.copy_params) {
@@ -264,7 +273,7 @@ impl<'a> Gen<'_, 'a> {
             return;
         };
         let cons = &mut self.out.cons;
-        relate(self.cx.tcx, &self.cx.pool, &self.cx.adt_var, a, b, v, &mut |x, y| cons.push((x, y)));
+        relate(self.cx.tcx, &self.cx.pool, self.cx.adt_var.as_ref(), a, b, v, &mut |x, y| cons.push((x, y)));
     }
     fn pty(&mut self, p: &Place) -> Option<Rty> {
         let cx = &mut *self.cx;
@@ -315,28 +324,43 @@ impl<'a> Gen<'_, 'a> {
         // outlives the loan; a `&'q` ends the walk (plan 5.2 item 2).
         let base = self.cx.local_rty[q.local.0 as usize];
         let mut ignored = false;
-        // The derefs on the way, innermost last (no allocation: places
-        // with more than 8 derefs keep only the first 8, which can only
-        // drop constraints).
-        let mut found = [(NONE, crate::ty::Mutbl::Not); 8];
+        // The derefs on the way, innermost last: zero allocation up to
+        // INLINE_DEREFS, spilling to a Vec past that so deep deref chains
+        // never silently drop reborrow constraints.
+        let mut found = [(NONE, crate::ty::Mutbl::Not); INLINE_DEREFS];
         let mut nfound = 0;
+        let mut extra: Vec<(u32, crate::ty::Mutbl)> = Vec::new();
         places::deref_kinds(tcx, base, &q.proj, |_, k, pt| {
+            let entry = match k {
+                TyKind::Ref(m, _) => (pt.r.region(&self.cx.pool, 0), *m),
+                _ => (NONE, crate::ty::Mutbl::Not),
+            };
             if nfound < found.len() {
-                found[nfound] = match k {
-                    TyKind::Ref(m, _) => (pt.r.region(&self.cx.pool, 0), *m),
-                    _ => (NONE, crate::ty::Mutbl::Not),
-                };
+                found[nfound] = entry;
                 nfound += 1;
+            } else {
+                extra.push(entry);
             }
             true
         });
-        for &(r, m) in found[..nfound].iter().rev() {
+        for &(r, m) in extra.iter().rev() {
             if r != NONE && r != region {
                 self.out.cons.push((r, region));
             }
             if m == crate::ty::Mutbl::Not {
                 ignored = true;
                 break;
+            }
+        }
+        if !ignored {
+            for &(r, m) in found[..nfound].iter().rev() {
+                if r != NONE && r != region {
+                    self.out.cons.push((r, region));
+                }
+                if m == crate::ty::Mutbl::Not {
+                    ignored = true;
+                    break;
+                }
             }
         }
         if qt.is_none() && q.proj.contains(&Proj::Deref) {
@@ -533,7 +557,7 @@ impl<'a> Gen<'_, 'a> {
     }
 
     /// `asc`: the call's AscribeCall, (lts, targs), if any.
-    fn call(&mut self, func: &Callee, args: &[Operand], dest: &Place, asc: Option<(&[u32], &[Vec<u32>])>) {
+    fn call(&mut self, func: &Callee, args: &[Operand], dest: &Place, asc: Option<(&[u32], &[Vec<u32>])>, sc: &mut SolveScratch) {
         let tcx = self.cx.tcx;
         // A generic callee (from a generic body), a trait method (its
         // declaration: `Self` is Param(0)), or an instance: the generic
@@ -546,10 +570,10 @@ impl<'a> Gen<'_, 'a> {
         let Some(f) = &callee else {
             // Fn pointer types have no region slots: nothing is related,
             // which matters (and is noted) only if references go through.
-            let refs = args.iter().chain([&Operand::Move(dest.clone())]).any(|o| match o {
+            let refs = args.iter().any(|o| match o {
                 Operand::Copy(p) | Operand::Move(p) => self.cx.place_ty(p).is_some_and(|t| places::nregions(tcx, t.r.ty) > 0),
                 Operand::Const(_) => false,
-            });
+            }) || self.cx.place_ty(dest).is_some_and(|t| places::nregions(tcx, t.r.ty) > 0);
             if refs {
                 // a call through a fn pointer; its lifetimes are not related
                 self.rep.unchecked(super::UNCHECKED_FNPTR, self.cx.body.span);
@@ -577,36 +601,46 @@ impl<'a> Gen<'_, 'a> {
         // stand for its parameter types (and the destination's for its
         // return type).
         let (count, refs, ptys, rty);
-        let inst;
         let mut fresh: &[Option<(u32, u32)>] = &[];
         if generic {
-            let mut ctys = Vec::with_capacity(args.len() + 1);
-            for o in args.iter().chain([&Operand::Move(dest.clone())]) {
+            sc.sig_ctys.clear();
+            for o in args {
                 match o {
                     Operand::Copy(p) | Operand::Move(p) => match self.cx.place_ty(p) {
-                        Some(t) => ctys.push(t.r.ty),
+                        Some(t) => sc.sig_ctys.push(t.r.ty),
                         None => return,
                     },
-                    Operand::Const(c) => ctys.push(c.ty),
+                    Operand::Const(c) => sc.sig_ctys.push(c.ty),
                 }
             }
-            let mut gtys = fd.params.clone();
-            gtys.push(fd.ret);
-            let Some(s) = places::subst_sig(tcx, sig.count, &sig.refs, &gtys, &ctys) else {
+            let Some(dt) = self.cx.place_ty(dest) else {
+                return;
+            };
+            let cret = dt.r.ty;
+            let Some(cnt) = places::subst_sig_into(
+                tcx,
+                sig.count,
+                &sig.refs,
+                &fd.params,
+                fd.ret,
+                &sc.sig_ctys,
+                cret,
+                &mut sc.sig_refs,
+                &mut sc.sig_fresh,
+            ) else {
                 // a generic call whose types borrowck can't line up
                 self.rep.unchecked(UNCHECKED_SIG, self.cx.body.span);
                 return;
             };
-            inst = s;
-            count = inst.count;
-            refs = &inst.refs[..];
-            fresh = &inst.params[..];
-            rty = ctys.pop().unwrap();
-            ptys = ctys;
+            count = cnt;
+            refs = &sc.sig_refs[..];
+            fresh = &sc.sig_fresh[..];
+            rty = cret;
+            ptys = &sc.sig_ctys[..];
         } else {
-            (count, refs, ptys, rty) = (sig.count, &sig.refs[..], fd.params.clone(), fd.ret);
+            (count, refs, ptys, rty) = (sig.count, &sig.refs[..], &fd.params[..], fd.ret);
         }
-        let nparams = slots_of(tcx, &ptys);
+        let nparams = slots_of(tcx, ptys);
         // Instantiate the signature's lifetimes with fresh regions.
         let base = self.cx.nregions;
         self.cx.nregions += count;
@@ -722,8 +756,102 @@ impl<'a> Gen<'_, 'a> {
     }
 }
 
+/// Reusable working memory across `constraints`, `solve`, `scopes`, and
+/// `loans::check`, owned by [`super::VarianceCache`] and trimmed to <= 16 KiB
+/// so large bodies never pin heap on the board.
+#[derive(Default)]
+pub struct SolveScratch {
+    pub sig_ctys: Vec<TyId>,
+    pub sig_refs: Vec<u32>,
+    pub sig_fresh: Vec<Option<(u32, u32)>>,
+    pub g_off: Vec<u32>,
+    pub g_adj: Vec<u32>,
+    pub owner: Vec<u32>,
+    pub loan_of: Vec<u32>,
+    pub stamp: Vec<u32>,
+    pub stack: Vec<u32>,
+    pub reach: BitMatrix,
+    pub m: BitMatrix,
+    pub useful: Vec<u32>,
+    pub live: BitSet,
+    pub dead: BitSet,
+    pub busy: BitSet,
+    pub live_stack: Vec<(u32, u32)>,
+    pub off: Vec<u32>,
+    pub by_local: Vec<u32>,
+    pub marked: BitSet,
+    pub issuing: BitSet,
+    pub dead_done: BitSet,
+    pub unwound: BitSet,
+}
+
+const SOLVE_SCRATCH_MAX: usize = 4 * 1024;
+
+impl SolveScratch {
+    /// Release large solve/scopes buffers before `dataflow::iterate_into` runs
+    /// so peak heap on large bodies is not compounded.
+    pub fn trim_solve(&mut self) {
+        let bytes = self.g_off.capacity() * 4
+            + self.g_adj.capacity() * 4
+            + self.owner.capacity() * 4
+            + self.loan_of.capacity() * 4
+            + self.stamp.capacity() * 4
+            + self.stack.capacity() * 4
+            + self.reach.cap_bytes()
+            + self.m.cap_bytes()
+            + self.useful.capacity() * 4
+            + self.live.cap_bytes()
+            + self.dead.cap_bytes()
+            + self.busy.cap_bytes()
+            + self.live_stack.capacity() * 8;
+        if bytes > 4 * 1024 {
+            self.g_off = Vec::new();
+            self.g_adj = Vec::new();
+            self.owner = Vec::new();
+            self.loan_of = Vec::new();
+            self.stamp = Vec::new();
+            self.stack = Vec::new();
+            self.reach = BitMatrix::default();
+            self.m = BitMatrix::default();
+            self.useful = Vec::new();
+            self.live = BitSet::default();
+            self.dead = BitSet::default();
+            self.busy = BitSet::default();
+            self.live_stack = Vec::new();
+        }
+    }
+
+    pub fn trim(&mut self) {
+        let bytes = self.sig_ctys.capacity() * 4
+            + self.sig_refs.capacity() * 4
+            + self.sig_fresh.capacity() * core::mem::size_of::<Option<(u32, u32)>>()
+            + self.g_off.capacity() * 4
+            + self.g_adj.capacity() * 4
+            + self.owner.capacity() * 4
+            + self.loan_of.capacity() * 4
+            + self.stamp.capacity() * 4
+            + self.stack.capacity() * 4
+            + self.reach.cap_bytes()
+            + self.m.cap_bytes()
+            + self.useful.capacity() * 4
+            + self.live.cap_bytes()
+            + self.dead.cap_bytes()
+            + self.busy.cap_bytes()
+            + self.live_stack.capacity() * 8
+            + self.off.capacity() * 4
+            + self.by_local.capacity() * 4
+            + self.marked.cap_bytes()
+            + self.issuing.cap_bytes()
+            + self.dead_done.cap_bytes()
+            + self.unwound.cap_bytes();
+        if bytes > SOLVE_SCRATCH_MAX {
+            *self = SolveScratch::default();
+        }
+    }
+}
+
 /// Collect the outlives constraints and the loans of a body.
-pub fn constraints<'a>(cx: &mut Cx<'a>, rep: &mut Report) -> Constraints<'a> {
+pub fn constraints<'a>(cx: &mut Cx<'a>, rep: &mut Report, sc: &mut SolveScratch) -> Constraints<'a> {
     let promoted = promotable(cx);
     let mut lrow = vec![NOTHING; cx.local_rty.len()];
     let mut nrows = 0;
@@ -752,7 +880,7 @@ pub fn constraints<'a>(cx: &mut Cx<'a>, rep: &mut Report) -> Constraints<'a> {
             col.point(body, &lrow, bb, idx, point);
         }
         if let TermKind::Call { func, args, dest, .. } = &b.term.kind {
-            g.call(func, args, dest, asc);
+            g.call(func, args, dest, asc, sc);
         }
         let idx = b.stmts.len();
         col.point(body, &lrow, bb, idx, g.cx.cfg.point(bb, idx) as u32);
@@ -812,39 +940,47 @@ struct Graph {
 
 impl Graph {
     fn new(n: usize, cons: &[(u32, u32)]) -> Graph {
-        let mut off = vec![0u32; n + 1];
+        let mut off = Vec::new();
+        let mut adj = Vec::new();
+        Self::build_into(n, cons, &mut off, &mut adj);
+        Graph { off, adj }
+    }
+    fn build_into(n: usize, cons: &[(u32, u32)], off: &mut Vec<u32>, adj: &mut Vec<u32>) {
+        off.clear();
+        off.resize(n + 1, 0);
         for &(a, _) in cons {
             off[a as usize + 1] += 1;
         }
         for i in 0..n {
             off[i + 1] += off[i];
         }
-        let mut adj = vec![0u32; cons.len()];
-        let mut fill = off.clone();
+        adj.clear();
+        adj.resize(cons.len(), 0);
         for &(a, b) in cons {
-            adj[fill[a as usize] as usize] = b;
-            fill[a as usize] += 1;
+            let idx = a as usize;
+            adj[off[idx] as usize] = b;
+            off[idx] += 1;
         }
-        Graph { off, adj }
+        for i in (1..=n).rev() {
+            off[i] = off[i - 1];
+        }
+        off[0] = 0;
     }
     /// Every region reachable from `from` (itself included), once each.
-    fn reach(&self, from: u32, stamp: &mut [u32], mark: u32, stack: &mut Vec<u32>, mut f: impl FnMut(u32)) {
+    fn reach_slice(off: &[u32], adj: &[u32], from: u32, stamp: &mut [u32], mark: u32, stack: &mut Vec<u32>, mut f: impl FnMut(u32)) {
         stack.clear();
         stack.push(from);
         stamp[from as usize] = mark;
         while let Some(r) = stack.pop() {
             f(r);
             let r = r as usize;
-            for &w in &self.adj[self.off[r] as usize..self.off[r + 1] as usize] {
+            for &w in &adj[off[r] as usize..off[r + 1] as usize] {
                 if stamp[w as usize] != mark {
                     stamp[w as usize] = mark;
                     stack.push(w);
                 }
             }
         }
-    }
-    fn bytes(&self) -> usize {
-        (self.off.len() + self.adj.len()) * 4
     }
 }
 
@@ -871,7 +1007,7 @@ fn drop_live(cx: &Cx, lrow: &[u32], drops: &[super::moves::DropSite]) -> DropLiv
     let univ = cx.univ;
     let mut out = DropLive { owner: Vec::new(), ev: Vec::new() };
     let mut drow: Vec<u32> = Vec::new();
-    let mut live_drop = BitSet::new(body.blocks.len());
+    let mut live_drop = BitSet::default();
     let mut slots = Vec::new();
     for site in drops {
         if site.style == super::moves::DropStyle::Dead {
@@ -892,6 +1028,7 @@ fn drop_live(cx: &Cx, lrow: &[u32], drops: &[super::moves::DropSite]) -> DropLiv
         if out.owner.is_empty() {
             out.owner = vec![NOTHING; nr];
             drow = vec![NOTHING; body.locals.len()];
+            live_drop = BitSet::new(body.blocks.len());
         }
         if drow[l] == NOTHING {
             drow[l] = out.ev.len() as u32;
@@ -951,7 +1088,7 @@ fn drop_live(cx: &Cx, lrow: &[u32], drops: &[super::moves::DropSite]) -> DropLiv
     out
 }
 
-pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[super::moves::DropSite]) -> Option<Values> {
+pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[super::moves::DropSite], sc: &mut SolveScratch) -> Option<Values> {
     #[cfg(test)]
     let mut t = std::time::Instant::now();
     #[cfg(not(test))]
@@ -966,8 +1103,55 @@ pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[
         rep.warn(cx.body.span, "function too large for borrow checking; accepted unchecked");
         return None;
     }
+    let need_univ = cx.own_sig && univ > 1;
+    if nl == 0 && !need_univ {
+        return Some(Values {
+            m: BitMatrix::default(),
+            points,
+            univ: BitMatrix::default(),
+            issue: Vec::new(),
+            acts: Vec::new(),
+            escapes: BitSet::default(),
+        });
+    }
+    if nl == 0 {
+        Graph::build_into(nr, &c.cons, &mut sc.g_off, &mut sc.g_adj);
+        sc.stamp.clear();
+        sc.stamp.resize(nr, 0);
+        let mut uv = BitMatrix::new(univ, univ);
+        let mut to_static = BitSet::default();
+        let has_to_static = !c.to_static.is_empty();
+        if has_to_static {
+            to_static = BitSet::new(nr);
+            for &r in &c.to_static {
+                if (r as usize) < nr {
+                    to_static.insert(r as usize);
+                }
+            }
+        }
+        let mut escapes = BitSet::new(univ);
+        for u in 1..univ {
+            Graph::reach_slice(&sc.g_off, &sc.g_adj, u as u32, &mut sc.stamp, u as u32, &mut sc.stack, |r| {
+                if (r as usize) < univ {
+                    uv.insert(u, r as usize);
+                }
+                if has_to_static && to_static.contains(r as usize) {
+                    escapes.insert(u);
+                }
+            });
+        }
+        return Some(Values {
+            m: BitMatrix::default(),
+            points,
+            univ: uv,
+            issue: Vec::new(),
+            acts: Vec::new(),
+            escapes,
+        });
+    }
     // What each region is: a local's (its owner), a loan's, or neither.
-    let mut owner = vec![NOTHING; nr];
+    sc.owner.clear();
+    sc.owner.resize(nr, NOTHING);
     let lrow = &c.lrow;
     let nrows = c.nrows as u32;
     for (l, r) in cx.local_rty.iter().enumerate() {
@@ -978,25 +1162,29 @@ pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[
             let n = places::nregions(cx.tcx, r.ty);
             for k in base + r.off..base + r.off + n {
                 if k as usize >= univ {
-                    owner[k as usize] = l as u32;
+                    sc.owner[k as usize] = l as u32;
                 }
             }
         }
     }
-    let mut loan_of = vec![NOTHING; nr];
+    sc.loan_of.clear();
+    sc.loan_of.resize(nr, NOTHING);
     for (i, l) in c.loans.iter().enumerate() {
-        loan_of[l.region as usize] = i as u32;
+        sc.loan_of[l.region as usize] = i as u32;
     }
     let dl = drop_live(cx, lrow, drops);
-    let mut dreach = BitMatrix::new(dl.ev.len(), nl);
-    super::loans::lap(12, &mut t);
-    let g = Graph::new(nr, &c.cons);
-    let mut reach = BitMatrix::new(nrows as usize, nl);
-    let mut m = BitMatrix::new(nl, points + univ);
-    let mut stamp = vec![0u32; nr];
-    let mut stack = Vec::new();
+    let mut dreach = if dl.ev.is_empty() { BitMatrix::default() } else { BitMatrix::new(dl.ev.len(), nl) };
+    super::lap(12, &mut t);
+    Graph::build_into(nr, &c.cons, &mut sc.g_off, &mut sc.g_adj);
+    sc.reach.reset(nrows as usize, nl);
+    let mut m = core::mem::take(&mut sc.m);
+    m.reset(nl, points + univ);
+    sc.stamp.clear();
+    sc.stamp.resize(nr, 0);
+    let (g_off, g_adj, owner, loan_of, reach, stamp, stack) =
+        (&sc.g_off, &sc.g_adj, &sc.owner, &sc.loan_of, &mut sc.reach, &mut sc.stamp, &mut sc.stack);
     for (i, l) in c.loans.iter().enumerate() {
-        g.reach(l.region, &mut stamp, i as u32 + 1, &mut stack, |r| {
+        Graph::reach_slice(g_off, g_adj, l.region, stamp, i as u32 + 1, stack, |r| {
             let ru = r as usize;
             if ru < univ {
                 m.insert_range(i, 0, points);
@@ -1016,91 +1204,127 @@ pub fn solve(cx: &Cx, c: &Constraints, cfg: &Config, rep: &mut Report, drops: &[
             }
         });
     }
-    super::loans::lap(13, &mut t);
-    let mut uv = BitMatrix::new(univ, univ);
-    let mut to_static = BitSet::new(nr);
-    for &r in &c.to_static {
-        if (r as usize) < nr {
-            to_static.insert(r as usize);
+    super::lap(13, &mut t);
+    let mut uv = BitMatrix::default();
+    let mut escapes = BitSet::default();
+    if need_univ {
+        uv = BitMatrix::new(univ, univ);
+        let mut to_static = BitSet::default();
+        let has_to_static = !c.to_static.is_empty();
+        if has_to_static {
+            to_static = BitSet::new(nr);
+            for &r in &c.to_static {
+                if (r as usize) < nr {
+                    to_static.insert(r as usize);
+                }
+            }
+        }
+        escapes = BitSet::new(univ);
+        for u in 1..univ {
+            let mark = (nl + 1 + u) as u32;
+            Graph::reach_slice(g_off, g_adj, u as u32, stamp, mark, stack, |r| {
+                if (r as usize) < univ {
+                    uv.insert(u, r as usize);
+                }
+                if has_to_static && to_static.contains(r as usize) {
+                    escapes.insert(u);
+                }
+            });
         }
     }
-    let mut escapes = BitSet::new(univ);
-    for u in 0..univ {
-        let mark = (nl + 1 + u) as u32;
-        g.reach(u as u32, &mut stamp, mark, &mut stack, |r| {
-            if (r as usize) < univ {
-                uv.insert(u, r as usize);
-            }
-            if to_static.contains(r as usize) {
-                escapes.insert(u);
-            }
-        });
-    }
-    rep.stats.note_bytes(bytes + g.bytes() + nr * 12);
-    drop((g, stamp, owner, loan_of));
-    super::loans::lap(8, &mut t);
+    let g_bytes = (sc.g_off.len() + sc.g_adj.len()) * 4;
+    rep.stats.note_bytes(bytes + g_bytes + nr * 12);
+    super::lap(8, &mut t);
     // Liveness: a loan holds the points where a local with a region it
     // reaches is live (on entry). Only locals with a region some loan
     // reaches matter here (usually few), plus the destinations of
     // two-phase borrows, whose first uses are the activations.
     let body = cx.body;
-    let mut useful: Vec<u32> = Vec::new();
+    sc.useful.clear();
     for l in 0..lrow.len() {
-        if lrow[l] != NOTHING && reach.row(lrow[l] as usize).iter().any(|&w| w != 0) {
-            useful.push(l as u32);
+        if lrow[l] != NOTHING && sc.reach.row(lrow[l] as usize).iter().any(|&w| w != 0) {
+            sc.useful.push(l as u32);
         }
     }
-    super::loans::lap(9, &mut t);
-    if !useful.is_empty() {
+    super::lap(9, &mut t);
+    if !sc.useful.is_empty() || !dl.ev.is_empty() {
         // One local at a time: its live points, ORed into the rows of
         // the loans whose regions reach it, a word at a time.
-        let mut live = BitSet::new(points);
-        let mut dead = BitSet::new(points);
-        let mut busy = BitSet::new(body.blocks.len());
-        let mut stack = Vec::new();
-        rep.stats.note_bytes(bytes + c.ev.bytes() + live.bytes() * 2);
-        for &l in &useful {
-            let row = lrow[l as usize] as usize;
-            live.clear();
-            liveness::walk(body, &cx.cfg, c.ev.of(row), &mut live, &mut dead, &mut busy, &mut stack);
-            for (w, &bits) in reach.row(row).iter().enumerate() {
-                let mut b = bits;
-                while b != 0 {
-                    let i = w * 32 + b.trailing_zeros() as usize;
-                    b &= b - 1;
-                    m.union_row_prefix(i, live.raw());
+        sc.live.reset(points);
+        sc.dead.reset(points);
+        sc.busy.reset(body.blocks.len());
+        sc.live_stack.clear();
+        if !sc.useful.is_empty() {
+            rep.stats.note_bytes(bytes + c.ev.bytes() + sc.live.bytes() * 2);
+            for &l in &sc.useful {
+                let row = lrow[l as usize] as usize;
+                sc.live.clear();
+                liveness::walk(body, &cx.cfg, c.ev.of(row), &mut sc.live, &mut sc.dead, &mut sc.busy, &mut sc.live_stack);
+                for (w, &bits) in sc.reach.row(row).iter().enumerate() {
+                    let mut b = bits;
+                    while b != 0 {
+                        let i = w * 32 + b.trailing_zeros() as usize;
+                        b &= b - 1;
+                        m.union_row_prefix(i, sc.live.raw());
+                    }
                 }
             }
         }
-    }
-    // Drop-liveness: where a local is drop-live, the loans reaching the
-    // regions its drop can see.
-    if !dl.ev.is_empty() {
-        let mut live = BitSet::new(points);
-        let mut dead = BitSet::new(points);
-        let mut busy = BitSet::new(body.blocks.len());
-        let mut stack = Vec::new();
+        // Drop-liveness: where a local is drop-live, the loans reaching the
+        // regions its drop can see.
         for (k, ev) in dl.ev.iter().enumerate() {
             if dreach.row(k).iter().all(|&w| w == 0) {
                 continue;
             }
-            live.clear();
-            liveness::walk(body, &cx.cfg, ev, &mut live, &mut dead, &mut busy, &mut stack);
+            sc.live.clear();
+            liveness::walk(body, &cx.cfg, ev, &mut sc.live, &mut sc.dead, &mut sc.busy, &mut sc.live_stack);
             for (w, &bits) in dreach.row(k).iter().enumerate() {
                 let mut b = bits;
                 while b != 0 {
                     let i = w * 32 + b.trailing_zeros() as usize;
                     b &= b - 1;
-                    m.union_row_prefix(i, live.raw());
+                    m.union_row_prefix(i, sc.live.raw());
                 }
             }
         }
     }
-    super::loans::lap(10, &mut t);
-    let acts = super::loans::activations(&c.loans, lrow, &c.ev);
-    super::loans::lap(11, &mut t);
+    super::lap(10, &mut t);
+    let acts = activations(&c.loans, lrow, &c.ev);
+    super::lap(11, &mut t);
     let issue = c.loans.iter().map(|l| l.point).collect();
     Some(Values { m, points, univ: uv, issue, acts, escapes })
+}
+
+/// The activations of two-phase borrows, (point, loan) by point: the
+/// uses of each one's destination temporary (other than the borrow
+/// itself), from the def/use events of `slot[dest]` (a destination
+/// without one, which has no regions, never activates: permissive).
+fn activations(loans: &[Loan<'_>], slot: &[u32], ev: &liveness::Events) -> Vec<(u32, u32)> {
+    // A destination belongs to the last two-phase borrow into it.
+    let mut of: Vec<(u32, u32)> = Vec::new();
+    for (i, l) in loans.iter().enumerate() {
+        if let (BorrowKind::TwoPhaseMut, Some(Local(t))) = (l.kind, l.dest) {
+            match of.iter_mut().find(|e| e.0 == t) {
+                Some(e) => e.1 = i as u32,
+                None => of.push((t, i as u32)),
+            }
+        }
+    }
+    let mut acts = Vec::new();
+    for &(t, i) in &of {
+        let k = slot[t as usize];
+        if k == u32::MAX {
+            continue;
+        }
+        for &e in ev.of(k as usize) {
+            let p = e >> 1;
+            if e & 1 == 1 && loans[i as usize].point != p {
+                acts.push((p, i));
+            }
+        }
+    }
+    super::sort_pairs(&mut acts);
+    acts
 }
 
 /// For an error on loan `i` at point `from`: the first point, forward
@@ -1274,7 +1498,7 @@ pub struct Scopes {
     pub univ: BitSet,
 }
 
-pub fn scopes(cx: &Cx, v: &Values, nloans: usize) -> Scopes {
+pub fn scopes(cx: &Cx, v: &Values, nloans: usize, sc: &mut SolveScratch) -> Scopes {
     let body = cx.body;
     let cfg = &cx.cfg;
     let mut exits = Vec::new();
@@ -1283,8 +1507,9 @@ pub fn scopes(cx: &Cx, v: &Values, nloans: usize) -> Scopes {
     // A block is entered at its start (from a predecessor) or, for the
     // borrow's own block, just after the borrow: so a stamp per block, and
     // within a block a word scan for the first point outside the region.
-    let mut stamp = vec![0u32; body.blocks.len()];
-    let mut stack: Vec<u32> = Vec::new();
+    sc.stamp.clear();
+    sc.stamp.resize(body.blocks.len(), 0);
+    let (stamp, stack) = (&mut sc.stamp, &mut sc.stack);
     for i in 0..nloans {
         if cx.ret_univ.iter().any(|&u| v.outlives_univ(i, u)) {
             to_ret.insert(i);
@@ -1310,11 +1535,11 @@ pub fn scopes(cx: &Cx, v: &Values, nloans: usize) -> Scopes {
             None => {}
         };
         // From the point after the borrow (a statement, so in its block).
-        enter(b0, issue + 1, end(b0), &mut stack, &mut stamp);
+        enter(b0, issue + 1, end(b0), stack, stamp);
         while let Some(b) = stack.pop() {
             let b = b as usize;
             let hi = if b == b0 { issue + 1 } else { end(b) };
-            enter(b, cfg.point(b, 0), hi, &mut stack, &mut stamp);
+            enter(b, cfg.point(b, 0), hi, stack, stamp);
         }
     }
     super::sort_pairs(&mut exits);
@@ -1393,7 +1618,7 @@ fn push_succs(body: &Body, bb: usize, idx: usize, stack: &mut Vec<(u32, u32)>) {
 /// fn can name a closure type, and a body sema builds twice (a match
 /// guard's closure) is caught too.
 pub fn check_universal(cx: &Cx, v: &Values, rep: &mut Report) {
-    if !cx.own_sig {
+    if !cx.own_sig || cx.univ <= 1 {
         return;
     }
     // In a closure's body: Some(the environment reference's region, if a

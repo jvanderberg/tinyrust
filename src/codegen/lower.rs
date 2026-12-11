@@ -65,7 +65,8 @@ use alloc::vec::Vec;
 
 use crate::codegen::elf::{Bind, Obj, Sec};
 use crate::codegen::layout::{Class, Layouts, NicheEnc};
-use crate::codegen::regalloc::{stmt_events, successors, term_events, Ev};
+#[cfg(all(feature = "v0", not(feature = "small")))]
+use crate::codegen::regalloc::{for_each_succ, stmt_events, term_events, Ev};
 #[cfg(all(feature = "v0", not(feature = "small")))]
 use crate::codegen::thumb::asm::{Asm, Label};
 #[cfg(all(feature = "v0", not(feature = "small")))]
@@ -165,8 +166,9 @@ enum WLoc {
     Stack(u32),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Ret {
+    #[default]
     None,
     /// in r0 (1) or r0:r1 (2)
     Regs(u32),
@@ -174,11 +176,25 @@ enum Ret {
     Indirect,
 }
 
+#[derive(Default)]
 struct Abi {
-    args: Vec<Vec<WLoc>>,
+    locs: Vec<WLoc>,
+    off: Vec<u32>,
     ret: Ret,
     /// bytes of stack arguments
     stack: u32,
+}
+
+impl Abi {
+    fn nargs(&self) -> usize {
+        self.off.len().saturating_sub(1)
+    }
+    fn arg(&self, i: usize) -> &[WLoc] {
+        &self.locs[self.off[i] as usize..self.off[i + 1] as usize]
+    }
+    fn bytes(&self) -> usize {
+        self.locs.capacity() * core::mem::size_of::<WLoc>() + self.off.capacity() * 4
+    }
 }
 
 /// The crate being compiled: the object and its symbols.
@@ -197,6 +213,8 @@ struct Cx<'t> {
     locs: Vec<((u32, u32, u32), Sym)>,
     /// the LIR allocator's working memory, reused from body to body
     scratch: lir::Scratch,
+    /// the instruction selector's working memory, reused from body to body
+    isel: isel::Scratch,
     /// the arrays of constants in .rodata ([`Cx::blob`]), by their bytes
     blobs: Vec<(Vec<u8>, Sym)>,
 }
@@ -434,8 +452,8 @@ impl<'t> Cx<'t> {
         (line + 1, at - start + 1)
     }
 
-    /// Words of each argument and where they go.
-    fn abi(&mut self, params: &[TyId], ret: TyId, ext: bool) -> Abi {
+    /// Words of each argument and where they go, into `out` to reuse its buffers.
+    fn abi_into(&mut self, params: &[TyId], ret: TyId, ext: bool, out: &mut Abi) {
         let rl = self.l(ret);
         let ret = if rl.zst() || rl.class == Class::Unsized {
             Ret::None
@@ -448,13 +466,14 @@ impl<'t> Cx<'t> {
         };
         let mut ncrn: u32 = (ret == Ret::Indirect) as u32;
         let mut nsaa: u32 = 0;
-        let mut args = Vec::new();
+        out.locs.clear();
+        out.off.clear();
+        out.off.push(0);
         for &p in params {
             let l = self.l(p);
             let n = l.words();
-            let mut locs = Vec::new();
             if n == 0 {
-                args.push(locs);
+                out.off.push(out.locs.len() as u32);
                 continue;
             }
             if l.align >= 8 {
@@ -462,19 +481,19 @@ impl<'t> Cx<'t> {
             }
             if ncrn + n <= 4 {
                 for k in 0..n {
-                    locs.push(WLoc::Reg((ncrn + k) as u8));
+                    out.locs.push(WLoc::Reg((ncrn + k) as u8));
                 }
                 ncrn += n;
             } else if ncrn < 4 && nsaa == 0 {
                 // a composite split between the last registers and the stack
                 let mut k = 0;
                 while ncrn < 4 {
-                    locs.push(WLoc::Reg(ncrn as u8));
+                    out.locs.push(WLoc::Reg(ncrn as u8));
                     ncrn += 1;
                     k += 1;
                 }
                 while k < n {
-                    locs.push(WLoc::Stack(nsaa));
+                    out.locs.push(WLoc::Stack(nsaa));
                     nsaa += 4;
                     k += 1;
                 }
@@ -484,32 +503,55 @@ impl<'t> Cx<'t> {
                     nsaa = (nsaa + 7) & !7;
                 }
                 for _ in 0..n {
-                    locs.push(WLoc::Stack(nsaa));
+                    out.locs.push(WLoc::Stack(nsaa));
                     nsaa += 4;
                 }
             }
-            args.push(locs);
+            out.off.push(out.locs.len() as u32);
         }
-        Abi { args, ret, stack: nsaa }
+        out.ret = ret;
+        out.stack = nsaa;
     }
 
-    /// The (params, ret, extern) of a callee.
-    fn sig(&mut self, body: &Body, c: &Callee) -> R<(Vec<TyId>, TyId, bool, bool)> {
+    /// Words of each argument and where they go.
+    #[cfg(all(feature = "v0", not(feature = "small")))]
+    fn abi(&mut self, params: &[TyId], ret: TyId, ext: bool) -> Abi {
+        let mut out = Abi::default();
+        self.abi_into(params, ret, ext, &mut out);
+        out
+    }
+
+    /// The (params, ret, extern, diverges) of a callee, reusing `params`.
+    fn sig_into(&mut self, body: &Body, c: &Callee, params: &mut Vec<TyId>) -> R<(TyId, bool, bool)> {
+        params.clear();
         match c {
             Callee::Fn(f) => {
                 let d = self.tcx.func(*f);
-                Ok((d.params.clone(), d.ret, d.kind == FnKind::Extern, d.diverges))
+                params.extend_from_slice(&d.params);
+                Ok((d.ret, d.kind == FnKind::Extern, d.diverges))
             }
             Callee::Ptr(op) => {
                 let t = op_ty(self, body, op)?;
                 match self.tcx.kind(t) {
-                    TyKind::FnPtr(ps, r) => Ok((ps.clone(), *r, false, false)),
+                    TyKind::FnPtr(ps, r) => {
+                        let r = *r;
+                        params.extend_from_slice(ps);
+                        Ok((r, false, false))
+                    }
                     _ => Err(err("call through a non-fn-pointer")),
                 }
             }
             Callee::Generic(..) | Callee::Trait(..) => Err(err("a generic call reached codegen")),
             Callee::Virtual(..) => Err(err("a virtual call has no signature")),
         }
+    }
+
+    /// The (params, ret, extern) of a callee.
+    #[cfg(all(feature = "v0", not(feature = "small")))]
+    fn sig(&mut self, body: &Body, c: &Callee) -> R<(Vec<TyId>, TyId, bool, bool)> {
+        let mut params = Vec::new();
+        let (r, e, d) = self.sig_into(body, c, &mut params)?;
+        Ok((params, r, e, d))
     }
 
     /// The (params, ret, extern) of a call: a virtual one's are its
@@ -529,22 +571,51 @@ impl<'t> Cx<'t> {
 
     /// The type of field `n` of `t` (of variant `v` for an enum).
     fn field_ty(&mut self, t: TyId, v: Option<u32>, n: u32) -> R<TyId> {
-        match self.tcx.kind(t).clone() {
+        match self.tcx.kind(t) {
             TyKind::Tuple(ts) => ts.get(n as usize).copied().ok_or_else(|| err("tuple field out of range")),
             // a closure's environment: the tuple of its upvars
             TyKind::Closure(c, args) => {
                 let u = self.tcx.closures.get(c.0 as usize).and_then(|d| d.upvars.get(n as usize)).map(|u| u.ty);
                 let u = u.ok_or_else(|| err("upvar out of range"))?;
-                Ok(self.tcx.subst(u, &args))
+                if args.is_empty() {
+                    Ok(u)
+                } else if args.len() <= 8 {
+                    let mut buf = [TyId(0); 8];
+                    let k = args.len();
+                    buf[..k].copy_from_slice(args);
+                    Ok(self.tcx.subst(u, &buf[..k]))
+                } else {
+                    let args = args.clone();
+                    Ok(self.tcx.subst(u, &args))
+                }
             }
             TyKind::Adt(a, args) => {
+                let a = *a;
                 let v = v.unwrap_or(0);
-                let def = self.tcx.adt(a);
-                let ok = def.variants.get(v as usize).map_or(false, |vd| (n as usize) < vd.fields.len());
-                if !ok {
-                    return Err(err("field out of range"));
+                let fty = self
+                    .tcx
+                    .adt(a)
+                    .variants
+                    .get(v as usize)
+                    .and_then(|vd| vd.fields.get(n as usize))
+                    .map(|f| f.ty)
+                    .ok_or_else(|| err("field out of range"))?;
+                if args.is_empty()
+                    || matches!(
+                        self.tcx.kind(fty),
+                        TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char | TyKind::Str | TyKind::Never
+                    )
+                {
+                    Ok(fty)
+                } else if args.len() <= 8 {
+                    let mut buf = [TyId(0); 8];
+                    let k = args.len();
+                    buf[..k].copy_from_slice(args);
+                    Ok(self.tcx.subst(fty, &buf[..k]))
+                } else {
+                    let args = args.clone();
+                    Ok(self.tcx.subst(fty, &args))
                 }
-                Ok(self.tcx.field_ty(a, &args, v, n))
             }
             _ => Err(err("field of a type without fields")),
         }
@@ -2498,7 +2569,7 @@ impl<'c, 't> Fx<'c, 't> {
             let t = self.op_ty(op)?;
             let l = self.l(t);
             lays.push(l);
-            let mem = !l.in_regs() && !matches!(op, Operand::Const(_)) && !abi.args[i].is_empty();
+            let mem = !l.in_regs() && !matches!(op, Operand::Const(_)) && !abi.arg(i).is_empty();
             if mem && l.align < 4 {
                 self.op_to(op, l, (SP, tmp))?;
                 srcs.push(Some((SP, tmp)));
@@ -2509,7 +2580,7 @@ impl<'c, 't> Fx<'c, 't> {
         }
         // stack words (r0, r1 scratch)
         for (i, op) in args.iter().enumerate() {
-            let locs = &abi.args[i];
+            let locs = abi.arg(i);
             if !locs.iter().any(|w| matches!(w, WLoc::Stack(_))) {
                 continue;
             }
@@ -2541,7 +2612,7 @@ impl<'c, 't> Fx<'c, 't> {
         // register words, argument by argument: each one's first
         // register is its address scratch
         for (i, op) in args.iter().enumerate() {
-            let locs = &abi.args[i];
+            let locs = abi.arg(i);
             let Some(WLoc::Reg(r0)) = locs.first().copied() else { continue };
             let first = reg(r0);
             let l = lays[i];
@@ -2632,7 +2703,8 @@ impl<'c, 't> Fx<'c, 't> {
         if self.ret_indirect {
             self.st(Mem::W, R0, SP, self.slots[0]);
         }
-        for (i, locs) in abi.args.iter().enumerate() {
+        for i in 0..abi.nargs() {
+            let locs = abi.arg(i);
             let slot = self.slots[i + 1];
             for (w, loc) in locs.iter().enumerate() {
                 let o = slot + 4 * w as i32;
@@ -2688,6 +2760,7 @@ impl<'c, 't> Fx<'c, 't> {
 }
 
 /// How many times each local appears in the body (any place, any role).
+#[cfg(all(feature = "v0", not(feature = "small")))]
 fn use_counts(body: &Body) -> Vec<u32> {
     let mut u = alloc::vec![0u32; body.locals.len()];
     let mut f = |l: Local, _: Ev| u[l.0 as usize] += 1;
@@ -2720,25 +2793,26 @@ fn forward_checked(body: &mut Body, uses: &[u32]) -> Vec<bool> {
 
 /// One forwarding rewrite (see [`forward_checked`]), for a block: the
 /// checked tuple t, the target block B and the place z.
+#[cfg(all(feature = "v0", not(feature = "small")))]
 #[derive(Clone)]
-pub(crate) struct Fwd {
-    pub t: Local,
-    pub target: usize,
-    pub z: Place,
+struct Fwd {
+    target: usize,
+    z: Place,
 }
 
 /// The forwarding rewrites without making them: each block's, if any.
 /// (The rewrites are independent: each takes the first statement of a
 /// block with one predecessor and renames the last of another.)
+#[cfg(all(feature = "v0", not(feature = "small")))]
 fn forward_plan(body: &Body, uses: &[u32]) -> Vec<Option<Fwd>> {
     let nb = body.blocks.len();
     let mut preds = alloc::vec![0u32; nb];
     for b in &body.blocks {
-        for s in successors(&b.term) {
+        for_each_succ(&b.term, |s| {
             if let Some(p) = preds.get_mut(s.0 as usize) {
                 *p += 1;
             }
-        }
+        });
     }
     let mut plan = alloc::vec![None; nb];
     for i in 0..nb {
@@ -2765,7 +2839,7 @@ fn forward_plan(body: &Body, uses: &[u32]) -> Vec<Option<Fwd>> {
             }
             _ => continue,
         };
-        plan[i] = Some(Fwd { t, target: ti, z });
+        plan[i] = Some(Fwd { target: ti, z });
     }
     plan
 }
@@ -2773,8 +2847,16 @@ fn forward_plan(body: &Body, uses: &[u32]) -> Vec<Option<Fwd>> {
 /// The locals of fused compares and checks, which no code touches: the
 /// bool of `t = a < b` read only by the `switchInt` or `assert` after it
 /// (an integer compare), and the `(T, bool)` of a forwarded check.
+#[cfg(all(feature = "v0", not(feature = "small")))]
 fn elided(cx: &mut Cx, body: &Body, uses: &[u32], fwd: &[bool]) -> R<Vec<bool>> {
-    let mut e = alloc::vec![false; body.locals.len()];
+    let mut e = Vec::new();
+    elided_into(cx, body, uses, fwd, body.locals.len(), &mut e)?;
+    Ok(e)
+}
+
+fn elided_into(cx: &mut Cx, body: &Body, uses: &[u32], fwd: &[bool], nlocals: usize, e: &mut Vec<bool>) -> R<()> {
+    e.clear();
+    e.resize(nlocals, false);
     for b in &body.blocks {
         // a call result nothing reads
         if let TermKind::Call { dest, .. } = &b.term.kind {
@@ -2822,7 +2904,7 @@ fn elided(cx: &mut Cx, body: &Body, uses: &[u32], fwd: &[bool]) -> R<Vec<bool>> 
             e[p.local.0 as usize] = true;
         }
     }
-    Ok(e)
+    Ok(())
 }
 
 /// Every operand of the body (not a direct callee).
@@ -2866,8 +2948,8 @@ pub(crate) fn hoistable(c: &Const) -> bool {
 /// defined at entry like an argument, so the allocator can keep it in a
 /// register for as long as it is needed: one movw/movt pair instead of
 /// one per use.
-fn hoist_plan(cx: &mut Cx, body: &Body) -> Vec<(Const, u32)> {
-    let mut seen: Vec<(Const, u32)> = Vec::new();
+fn hoist_plan_into(cx: &mut Cx, body: &Body, seen: &mut Vec<(Const, u32)>) {
+    seen.clear();
     operands(body, &mut |o| {
         if let Operand::Const(c) = o {
             if hoistable(c) {
@@ -2879,7 +2961,6 @@ fn hoist_plan(cx: &mut Cx, body: &Body) -> Vec<(Const, u32)> {
         }
     });
     seen.retain(|(c, n)| *n >= 2 && cx.l(c.ty).size == 4);
-    seen
 }
 
 /// Lower one body to code (lowering v0).
@@ -3004,19 +3085,36 @@ fn lower_body(_: &mut Cx, _: &Body) -> R<crate::codegen::thumb::asm::Code> {
 }
 
 fn lower_body_lir(cx: &mut Cx, body: &Body) -> R<Option<crate::codegen::thumb::asm::Code>> {
-    let mut f = match isel::select(cx, body) {
+    let f = core::mem::take(&mut cx.scratch.func);
+    let mut f = match isel::select_into(cx, body, f) {
         Ok(f) => f,
         Err(e) if isel::unsupported(&e) => return Ok(None),
         Err(e) => return Err(e),
     };
     let mut reserve = false;
     loop {
-        let regs = lir::allocate(&mut f, reserve, &mut cx.scratch);
+        let alloc_res = lir::allocate_into(&mut f, reserve, &mut cx.scratch);
+        if let Err(e) = alloc_res {
+            cx.scratch.trim();
+            f.trim();
+            cx.scratch.func = f;
+            return Err(e);
+        }
+        let regs = core::mem::take(&mut cx.scratch.reg);
         cx.scratch.trim();
-        let regs = regs?;
-        match lir::emit(cx, &f, &regs, reserve) {
-            Err(e) if !reserve && e.ends_with(lir::NO_R12) => reserve = true,
-            r => return r.map(Some),
+        let res = lir::emit(cx, &f, &regs, reserve);
+        cx.scratch.reg = regs;
+        match res {
+            Err(e) if !reserve && e.ends_with(lir::NO_R12) => {
+                cx.scratch.trim();
+                reserve = true;
+            }
+            r => {
+                cx.scratch.trim();
+                f.trim();
+                cx.scratch.func = f;
+                return r.map(Some);
+            }
         }
     }
 }
@@ -3046,6 +3144,7 @@ pub struct Session {
     files: Vec<Option<Sym>>,
     locs: Vec<((u32, u32, u32), Sym)>,
     scratch: lir::Scratch,
+    isel: isel::Scratch,
     blobs: Vec<(Vec<u8>, Sym)>,
     defined: Vec<bool>,
     stats: Stats,
@@ -3064,6 +3163,7 @@ impl Session {
             files: Vec::new(),
             locs: Vec::new(),
             scratch: lir::Scratch::default(),
+            isel: isel::Scratch::default(),
             blobs: Vec::new(),
             defined: Vec::new(),
             stats: Stats::default(),
@@ -3090,6 +3190,7 @@ impl Session {
             files: core::mem::take(&mut self.files),
             locs: core::mem::take(&mut self.locs),
             scratch: core::mem::take(&mut self.scratch),
+            isel: core::mem::take(&mut self.isel),
             blobs: core::mem::take(&mut self.blobs),
         }
     }
@@ -3103,6 +3204,7 @@ impl Session {
         self.files = cx.files;
         self.locs = cx.locs;
         self.scratch = cx.scratch;
+        self.isel = cx.isel;
         self.blobs = cx.blobs;
     }
 

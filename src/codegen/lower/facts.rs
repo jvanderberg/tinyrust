@@ -21,10 +21,9 @@
 //! Every fact is about unsigned values (a query is only made for those,
 //! and a compare of x is of x's type).
 
-use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::codegen::regalloc::{stmt_events, successors, term_events, Ev};
+use crate::codegen::regalloc::{for_each_succ, has_succ, stmt_events, term_events, Ev};
 use crate::ir::*;
 
 const NONE: u32 = u32::MAX;
@@ -84,12 +83,31 @@ fn konst(o: &Operand) -> Option<u64> {
 }
 
 impl<'a> Facts<'a> {
+    /// Build range facts while simultaneously computing per-local use counts
+    /// and per-block predecessor counts in a single pass over `body`, reusing
+    /// caller-provided scratch buffers.
     #[inline(never)]
-    pub fn new(body: &'a Body) -> Facts<'a> {
-        let mut def = vec![(NONE, 0); body.locals.len()];
-        let mut pred = vec![NONE; body.blocks.len()];
-        let note = |def: &mut Vec<(u32, u32)>, l: Local, e: Ev, at: (u32, u32)| {
-            let d = &mut def[l.0 as usize];
+    pub fn build_with_counts(
+        body: &'a Body,
+        uses: &mut Vec<u32>,
+        preds: &mut Vec<u32>,
+        mut pred: Vec<u32>,
+        mut def: Vec<(u32, u32)>,
+    ) -> Facts<'a> {
+        let nl = body.locals.len();
+        let nb = body.blocks.len();
+        uses.clear();
+        uses.resize(nl, 0);
+        preds.clear();
+        preds.resize(nb, 0);
+        def.clear();
+        def.resize(nl, (NONE, 0));
+        pred.clear();
+        pred.resize(nb, NONE);
+        let note = |uses: &mut Vec<u32>, def: &mut Vec<(u32, u32)>, l: Local, e: Ev, at: (u32, u32)| {
+            let idx = l.0 as usize;
+            uses[idx] += 1;
+            let d = &mut def[idx];
             match e {
                 Ev::Use => {}
                 Ev::Addr => *d = (ADDR, 0),
@@ -100,20 +118,28 @@ impl<'a> Facts<'a> {
         };
         for (bi, b) in body.blocks.iter().enumerate() {
             for (si, s) in b.stmts.iter().enumerate() {
-                stmt_events(s, &mut |l, e| note(&mut def, l, e, (bi as u32, si as u32)));
+                stmt_events(s, &mut |l, e| note(uses, &mut def, l, e, (bi as u32, si as u32)));
             }
             // a call's result: (block, CALL)
-            term_events(&b.term, &mut |l, e| note(&mut def, l, e, (bi as u32, CALL)));
-            for t in successors(&b.term) {
-                let p = &mut pred[t.0 as usize];
+            term_events(&b.term, &mut |l, e| note(uses, &mut def, l, e, (bi as u32, CALL)));
+            for_each_succ(&b.term, |t| {
+                let ti = t.0 as usize;
+                if let Some(c) = preds.get_mut(ti) {
+                    *c += 1;
+                }
+                let p = &mut pred[ti];
                 *p = if *p == NONE { bi as u32 } else { MANY };
-            }
+            });
         }
         // the entry is entered from outside as well: NONE stays NONE
         if let Some(p) = pred.first_mut().filter(|p| **p != NONE) {
             *p = MANY;
         }
         Facts { body, pred, def }
+    }
+
+    pub fn into_vecs(self) -> (Vec<u32>, Vec<(u32, u32)>) {
+        (self.pred, self.def)
     }
 
     /// The one definition's right side; None for a parameter never
@@ -256,7 +282,7 @@ impl<'a> Facts<'a> {
         let Some((d, t)) = sw else { return MANY };
         let mut only = MANY;
         for (i, pb) in self.body.blocks.iter().enumerate() {
-            if !successors(&pb.term).contains(&Bb(b as u32)) {
+            if !has_succ(&pb.term, Bb(b as u32)) {
                 continue;
             }
             let other = matches!(pb.term.kind, TermKind::Goto(_))

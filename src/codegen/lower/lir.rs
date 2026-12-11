@@ -254,113 +254,232 @@ impl I {
         }
     }
 
-    fn regs(&self, f: &mut dyn FnMut(V, bool)) {
+    /// Rename every virtual register operand in `self` through `alias`,
+    /// without `dyn FnMut` indirect dispatch.
+    fn remap(&mut self, alias: &[u32]) {
         match self {
             I::Dp { rd, rn, b, .. } => {
-                f(*rn, false);
+                *rn = V(alias[rn.0 as usize]);
                 if let B2::R(v) | B2::Sh(v, _) = b {
-                    f(*v, false);
+                    *v = V(alias[v.0 as usize]);
                 }
-                f(*rd, true);
+                *rd = V(alias[rd.0 as usize]);
             }
             I::Mvn { rd, rm } | I::Shift { rd, rm, .. } | I::Ext { rd, rm, .. } => {
-                f(*rm, false);
-                f(*rd, true);
+                *rm = V(alias[rm.0 as usize]);
+                *rd = V(alias[rd.0 as usize]);
             }
             I::Test { rn, b, .. } => {
-                f(*rn, false);
+                *rn = V(alias[rn.0 as usize]);
                 if let B2::R(v) | B2::Sh(v, _) = b {
-                    f(*v, false);
+                    *v = V(alias[v.0 as usize]);
                 }
             }
             I::ShiftReg { rd, rn, rm, .. } | I::Mul { rd, rn, rm } | I::Div { rd, rn, rm, .. } => {
-                f(*rn, false);
-                f(*rm, false);
-                f(*rd, true);
+                *rn = V(alias[rn.0 as usize]);
+                *rm = V(alias[rm.0 as usize]);
+                *rd = V(alias[rd.0 as usize]);
             }
-            I::Imm { rd, .. } | I::Addr { rd, .. } | I::SetCond { rd, .. } => f(*rd, true),
+            I::Imm { rd, .. } | I::Addr { rd, .. } | I::SetCond { rd, .. } => *rd = V(alias[rd.0 as usize]),
             I::Lea { rd, base: b, .. } => {
                 if let Base::R(v) = b {
-                    f(*v, false);
+                    *v = V(alias[v.0 as usize]);
                 }
-                f(*rd, true);
+                *rd = V(alias[rd.0 as usize]);
             }
             I::Mla { rd, rn, rm, ra } | I::Mls { rd, rn, rm, ra } => {
-                f(*rn, false);
-                f(*rm, false);
-                f(*ra, false);
-                f(*rd, true);
+                *rn = V(alias[rn.0 as usize]);
+                *rm = V(alias[rm.0 as usize]);
+                *ra = V(alias[ra.0 as usize]);
+                *rd = V(alias[rd.0 as usize]);
             }
             I::Mull { lo, hi, rn, rm, .. } => {
-                f(*rn, false);
-                f(*rm, false);
-                f(*lo, true);
-                f(*hi, true);
+                *rn = V(alias[rn.0 as usize]);
+                *rm = V(alias[rm.0 as usize]);
+                *lo = V(alias[lo.0 as usize]);
+                *hi = V(alias[hi.0 as usize]);
+            }
+            I::Ld { rt, base: b, .. } | I::St { rt, base: b, .. } => {
+                *rt = V(alias[rt.0 as usize]);
+                if let Base::R(v) = b {
+                    *v = V(alias[v.0 as usize]);
+                }
+            }
+            I::LdX { rt, rn, rm, .. } | I::StX { rt, rn, rm, .. } => {
+                *rt = V(alias[rt.0 as usize]);
+                *rn = V(alias[rn.0 as usize]);
+                *rm = V(alias[rm.0 as usize]);
+            }
+            I::Copy { rd, rs } => {
+                *rs = V(alias[rs.0 as usize]);
+                *rd = V(alias[rd.0 as usize]);
+            }
+            I::Ldstm { rn, rs, n, .. } => {
+                *rn = V(alias[rn.0 as usize]);
+                for k in 0..*n as usize {
+                    rs[k] = V(alias[rs[k].0 as usize]);
+                }
+            }
+            I::Call { to, .. } => {
+                if let To::R(v) = to {
+                    *v = V(alias[v.0 as usize]);
+                }
+            }
+            I::Cbz { rn, .. } | I::Table { rn, .. } => *rn = V(alias[rn.0 as usize]),
+            I::Cmp64Eq { a0, a1, b0, b1 } => {
+                *a0 = V(alias[a0.0 as usize]);
+                *b0 = V(alias[b0.0 as usize]);
+                *a1 = V(alias[a1.0 as usize]);
+                *b1 = V(alias[b1.0 as usize]);
+            }
+            I::Ret { .. } | I::Bind(_) | I::B(_) | I::Bc(..) | I::Udf => {}
+        }
+    }
+
+    /// Pack this instruction's register operands into `buf` as `(v.0 << 1) | def`,
+    /// uses before definitions, returning the count written (at most 11).
+    fn regs_buf(&self, buf: &mut [u32; 12]) -> usize {
+        let mut n = 0usize;
+        match *self {
+            I::Dp { rd, rn, b, .. } => {
+                buf[0] = rn.0 << 1;
+                n = 1;
+                if let B2::R(v) | B2::Sh(v, _) = b {
+                    buf[n] = v.0 << 1;
+                    n += 1;
+                }
+                buf[n] = rd.0 << 1 | 1;
+                n += 1;
+            }
+            I::Mvn { rd, rm } | I::Shift { rd, rm, .. } | I::Ext { rd, rm, .. } => {
+                buf[0] = rm.0 << 1;
+                buf[1] = rd.0 << 1 | 1;
+                n = 2;
+            }
+            I::Test { rn, b, .. } => {
+                buf[0] = rn.0 << 1;
+                n = 1;
+                if let B2::R(v) | B2::Sh(v, _) = b {
+                    buf[1] = v.0 << 1;
+                    n = 2;
+                }
+            }
+            I::ShiftReg { rd, rn, rm, .. } | I::Mul { rd, rn, rm } | I::Div { rd, rn, rm, .. } => {
+                buf[0] = rn.0 << 1;
+                buf[1] = rm.0 << 1;
+                buf[2] = rd.0 << 1 | 1;
+                n = 3;
+            }
+            I::Imm { rd, .. } | I::Addr { rd, .. } | I::SetCond { rd, .. } => {
+                buf[0] = rd.0 << 1 | 1;
+                n = 1;
+            }
+            I::Lea { rd, base: b, .. } => {
+                if let Base::R(v) = b {
+                    buf[0] = v.0 << 1;
+                    n = 1;
+                }
+                buf[n] = rd.0 << 1 | 1;
+                n += 1;
+            }
+            I::Mla { rd, rn, rm, ra } | I::Mls { rd, rn, rm, ra } => {
+                buf[0] = rn.0 << 1;
+                buf[1] = rm.0 << 1;
+                buf[2] = ra.0 << 1;
+                buf[3] = rd.0 << 1 | 1;
+                n = 4;
+            }
+            I::Mull { lo, hi, rn, rm, .. } => {
+                buf[0] = rn.0 << 1;
+                buf[1] = rm.0 << 1;
+                buf[2] = lo.0 << 1 | 1;
+                buf[3] = hi.0 << 1 | 1;
+                n = 4;
             }
             I::Ld { rt, base: b, .. } => {
                 if let Base::R(v) = b {
-                    f(*v, false);
+                    buf[0] = v.0 << 1;
+                    n = 1;
                 }
-                f(*rt, true);
+                buf[n] = rt.0 << 1 | 1;
+                n += 1;
             }
             I::St { rt, base: b, .. } => {
-                f(*rt, false);
+                buf[0] = rt.0 << 1;
+                n = 1;
                 if let Base::R(v) = b {
-                    f(*v, false);
+                    buf[1] = v.0 << 1;
+                    n = 2;
                 }
             }
             I::LdX { rt, rn, rm, .. } => {
-                f(*rn, false);
-                f(*rm, false);
-                f(*rt, true);
+                buf[0] = rn.0 << 1;
+                buf[1] = rm.0 << 1;
+                buf[2] = rt.0 << 1 | 1;
+                n = 3;
             }
             I::StX { rt, rn, rm, .. } => {
-                f(*rt, false);
-                f(*rn, false);
-                f(*rm, false);
+                buf[0] = rt.0 << 1;
+                buf[1] = rn.0 << 1;
+                buf[2] = rm.0 << 1;
+                n = 3;
             }
             I::Copy { rd, rs } => {
-                f(*rs, false);
-                f(*rd, true);
+                buf[0] = rs.0 << 1;
+                buf[1] = rd.0 << 1 | 1;
+                n = 2;
             }
-            I::Ldstm { load, rn, rs, n, wb } => {
-                f(*rn, false);
-                for k in 0..*n as usize {
-                    f(rs[k], *load);
+            I::Ldstm { load, rn, rs, n: cnt, wb } => {
+                buf[0] = rn.0 << 1;
+                n = 1;
+                let ld = load as u32;
+                for k in 0..cnt as usize {
+                    buf[n] = rs[k].0 << 1 | ld;
+                    n += 1;
                 }
-                if *wb {
-                    f(*rn, true);
+                if wb {
+                    buf[n] = rn.0 << 1 | 1;
+                    n += 1;
                 }
             }
             I::Call { to, uses, noret } => {
                 if let To::R(v) = to {
-                    f(*v, false);
+                    buf[n] = v.0 << 1;
+                    n += 1;
                 }
-                for k in 0..4 {
-                    if *uses & (1 << k) != 0 {
-                        f(V(k), false);
+                for k in 0..4u32 {
+                    if uses & (1 << k) != 0 {
+                        buf[n] = k << 1;
+                        n += 1;
                     }
                 }
-                if !*noret {
+                if !noret {
                     for r in CLOBBERS {
-                        f(V(r), true);
+                        buf[n] = r << 1 | 1;
+                        n += 1;
                     }
                 }
             }
-            I::Cbz { rn, .. } | I::Table { rn, .. } => f(*rn, false),
-            I::Ret { n } => {
-                for k in 0..*n as u32 {
-                    f(V(k), false);
+            I::Cbz { rn, .. } | I::Table { rn, .. } => {
+                buf[0] = rn.0 << 1;
+                n = 1;
+            }
+            I::Ret { n: cnt } => {
+                for k in 0..cnt as u32 {
+                    buf[n] = k << 1;
+                    n += 1;
                 }
             }
             I::Cmp64Eq { a0, a1, b0, b1 } => {
-                f(*a0, false);
-                f(*b0, false);
-                f(*a1, false);
-                f(*b1, false);
+                buf[0] = a0.0 << 1;
+                buf[1] = b0.0 << 1;
+                buf[2] = a1.0 << 1;
+                buf[3] = b1.0 << 1;
+                n = 4;
             }
             I::Bind(_) | I::B(_) | I::Bc(..) | I::Udf => {}
         }
+        n
     }
 
     fn reads_flags(&self) -> bool {
@@ -385,15 +504,21 @@ impl I {
         !matches!(self, I::B(_) | I::Table { .. } | I::Ret { .. } | I::Udf | I::Call { noret: true, .. })
     }
 
-    fn targets(&self, f: &mut dyn FnMut(Lab)) {
+    #[inline]
+    fn targets<F: FnMut(Lab)>(&self, mut f: F) {
         match self {
             I::B(l) | I::Bc(_, l) | I::Cbz { l, .. } => f(*l),
-            I::Table { ls, .. } => ls.iter().for_each(|&l| f(l)),
+            I::Table { ls, .. } => {
+                for &l in ls {
+                    f(l);
+                }
+            }
             _ => {}
         }
     }
 
-    fn targets_mut(&mut self, f: &mut dyn FnMut(&mut Lab)) {
+    #[inline]
+    fn targets_mut<F: FnMut(&mut Lab)>(&mut self, mut f: F) {
         match self {
             I::B(l) | I::Bc(_, l) | I::Cbz { l, .. } => f(l),
             I::Table { ls, .. } => {
@@ -421,9 +546,35 @@ pub struct Func {
     pub tiny: Vec<bool>,
 }
 
+impl Default for Func {
+    fn default() -> Self {
+        Func::new(FileId(0))
+    }
+}
+
 impl Func {
     pub fn new(file: FileId) -> Func {
         Func { code: Vec::new(), nv: NPHYS, nlab: 0, slots: Vec::new(), out: 0, file, tiny: Vec::new() }
+    }
+    pub fn reset(&mut self, file: FileId) {
+        self.code.clear();
+        self.nv = NPHYS;
+        self.nlab = 0;
+        self.slots.clear();
+        self.out = 0;
+        self.file = file;
+        self.tiny.clear();
+    }
+    pub fn trim(&mut self) {
+        if self.code.capacity() > 512 {
+            self.code = Vec::new();
+        }
+        if self.slots.capacity() > 64 {
+            self.slots = Vec::new();
+        }
+        if self.tiny.capacity() > 512 {
+            self.tiny = Vec::new();
+        }
     }
     pub fn v(&mut self) -> V {
         self.nv += 1;
@@ -519,6 +670,11 @@ pub struct Scratch {
     /// inactive one, where its next range starts
     nx: Vec<u32>,
     spilled: Vec<usize>,
+    /// allocated physical register per virtual register (reused across rounds/fns)
+    pub reg: Vec<Option<Reg>>,
+    slot_of: Vec<Option<u32>>,
+    /// reusable Func buffers across lowered bodies (capped in `Func::trim`)
+    pub func: Func,
 }
 
 /// Bytes a Vec holds.
@@ -560,6 +716,8 @@ impl Scratch {
             + cap(&self.partner)
             + cap(&self.order)
             + cap(&self.nx)
+            + cap(&self.reg)
+            + cap(&self.slot_of)
     }
 
     /// Let go of the memory of an unusually large function, so that it
@@ -600,16 +758,19 @@ const BIG: usize = 64 * 1024;
 /// Each instruction's registers into `s.ops`, and on the way each
 /// register's uses weighted by loop depth (`s.weight`, from
 /// [`depths`]) and its copy partner (`s.partner`).
-fn operands(s: &mut Scratch, code: &[I], n: usize) {
+fn operands(s: &mut Scratch, code: &[I], n: usize, has_loop: bool) {
     s.ops.clear();
     s.ops_at.clear();
-    // exactly (a big function's tables are at the peak of its compile)
-    let mut k = 0;
-    for ins in code {
-        ins.regs(&mut |_, _| k += 1);
+    let mut buf = [0u32; 12];
+    // exact reservation on large functions keeps the peak of big compiles tight
+    if code.len() > 256 && s.ops.capacity() < code.len() * 3 {
+        let mut k = 0;
+        for ins in code {
+            k += ins.regs_buf(&mut buf);
+        }
+        s.ops.reserve_exact(k);
     }
-    s.ops.reserve_exact(k);
-    s.ops_at.reserve_exact(code.len() + 1);
+    s.ops_at.reserve(code.len() + 1);
     s.weight.clear();
     s.weight.resize(n, 0);
     s.ndef.clear();
@@ -617,14 +778,16 @@ fn operands(s: &mut Scratch, code: &[I], n: usize) {
     s.partner.clear();
     s.partner.resize(n, None);
     let (ops, weight, ndef, partner) = (&mut s.ops, &mut s.weight, &mut s.ndef, &mut s.partner);
-    for (ins, &d) in code.iter().zip(s.dep.iter()) {
+    for (idx, ins) in code.iter().enumerate() {
         s.ops_at.push(ops.len() as u32);
-        let w = 1u64 << (3 * d.min(5));
-        ins.regs(&mut |v, def| {
-            ops.push(v.0 << 1 | def as u32);
-            weight[v.0 as usize] += w;
-            ndef[v.0 as usize] = ndef[v.0 as usize].saturating_add(def as u8);
-        });
+        let w = if has_loop { 1u64 << (3 * s.dep[idx].min(5)) } else { 1 };
+        let nr = ins.regs_buf(&mut buf);
+        for &op in &buf[..nr] {
+            ops.push(op);
+            let v = (op >> 1) as usize;
+            weight[v] += w;
+            ndef[v] = ndef[v].saturating_add((op & 1) as u8);
+        }
         if let I::Copy { rd, rs } = *ins {
             if rd.0 >= NPHYS && (partner[rd.0 as usize].is_none() || rs.0 < NPHYS) {
                 partner[rd.0 as usize] = Some(rs);
@@ -639,6 +802,16 @@ fn operands(s: &mut Scratch, code: &[I], n: usize) {
 
 fn cfg(s: &mut Scratch, code: &[I], nlab: u32) {
     s.blocks.clear();
+    if nlab == 0 {
+        s.succ.clear();
+        s.succ_at.clear();
+        s.succ_at.push(0);
+        if !code.is_empty() {
+            s.blocks.push((0, code.len() as u32));
+            s.succ_at.push(0);
+        }
+        return;
+    }
     let mut start = 0;
     for (i, ins) in code.iter().enumerate() {
         if let I::Bind(_) = ins {
@@ -670,7 +843,7 @@ fn cfg(s: &mut Scratch, code: &[I], nlab: u32) {
         s.succ_at.push(from as u32);
         let last = &code[s.blocks[bi].1 as usize - 1];
         let (succ, lab_block) = (&mut s.succ, &s.lab_block);
-        last.targets(&mut |l| {
+        last.targets(|l| {
             let b = lab_block[l.0 as usize];
             if b != NONE && !succ[from..].contains(&b) {
                 succ.push(b);
@@ -693,21 +866,23 @@ fn cfg(s: &mut Scratch, code: &[I], nlab: u32) {
 fn ranges(s: &mut Scratch, nv: u32) -> bool {
     let n = nv as usize;
     let nb = s.blocks.len();
-    // the global registers: seen in two blocks, or read in a block before
-    // it defines them (so maybe live into it)
-    s.gidx.clear();
-    s.gidx.resize(n, NONE);
-    s.seen.clear();
-    s.seen.resize(n, NONE);
-    s.defd.clear();
-    s.defd.resize(n, NONE);
-    s.gv.clear();
-    for bi in 0..nb {
-        let (f, t) = s.blocks[bi];
-        let b = bi as u32;
-        let (gidx, gv, seen, defd) = (&mut s.gidx, &mut s.gv, &mut s.seen, &mut s.defd);
-        for &o in &s.ops[s.ops_at[f as usize] as usize..s.ops_at[t as usize] as usize] {
-            {
+    let single_acyclic = nb == 1 && s.succ.is_empty();
+    let mut has_live_out = false;
+    if !single_acyclic {
+        // the global registers: seen in two blocks, or read in a block before
+        // it defines them (so maybe live into it)
+        s.gidx.clear();
+        s.gidx.resize(n, NONE);
+        s.seen.clear();
+        s.seen.resize(n, NONE);
+        s.defd.clear();
+        s.defd.resize(n, NONE);
+        s.gv.clear();
+        for bi in 0..nb {
+            let (f, t) = s.blocks[bi];
+            let b = bi as u32;
+            let (gidx, gv, seen, defd) = (&mut s.gidx, &mut s.gv, &mut s.seen, &mut s.defd);
+            for &o in &s.ops[s.ops_at[f as usize] as usize..s.ops_at[t as usize] as usize] {
                 let (v, def) = ((o >> 1) as usize, o & 1 != 0);
                 let global = (seen[v] != NONE && seen[v] != b) || (!def && defd[v] != b);
                 if seen[v] == NONE {
@@ -722,77 +897,94 @@ fn ranges(s: &mut Scratch, nv: u32) -> bool {
                 }
             }
         }
-    }
-    // liveness, sparse: each global register is live into the blocks it
-    // is read in before any definition there, and from each block it is
-    // live into, back through predecessors that don't define it. The
-    // work is what is live, not blocks times registers (a dense bitset
-    // per block grows as the square of a function: a generated 400k-line
-    // body took a minute and hundreds of MiB)
-    let ng = s.gv.len();
-    for x in [&mut s.seen, &mut s.defd] {
-        x.clear();
-        x.resize(ng, NONE);
-    }
-    s.pairs.clear();
-    for bi in 0..nb {
-        let (f, t) = s.blocks[bi];
-        let b = bi as u32;
-        for &o in &s.ops[s.ops_at[f as usize] as usize..s.ops_at[t as usize] as usize] {
-            let g = s.gidx[(o >> 1) as usize];
-            if g == NONE {
-                continue;
+        // liveness, sparse: each global register is live into the blocks it
+        // is read in before any definition there, and from each block it is
+        // live into, back through predecessors that don't define it. The
+        // work is what is live, not blocks times registers (a dense bitset
+        // per block grows as the square of a function: a generated 400k-line
+        // body took a minute and hundreds of MiB)
+        let ng = s.gv.len();
+        if ng > 0 {
+            for x in [&mut s.seen, &mut s.defd] {
+                x.clear();
+                x.resize(ng, NONE);
             }
-            let (g, key) = (g as usize, (g as u64) << 32 | 2 * b as u64);
-            if o & 1 != 0 {
-                if s.defd[g] != b {
-                    s.defd[g] = b;
-                    s.pairs.push(key);
-                }
-            } else if s.defd[g] != b && s.seen[g] != b {
-                s.seen[g] = b;
-                s.pairs.push(key + 1);
-            }
-        }
-    }
-    csr(&s.pairs, ng, &mut s.du_at, &mut s.du);
-    s.pairs.clear();
-    for bi in 0..nb {
-        for &x in &s.succ[s.succ_at[bi] as usize..s.succ_at[bi + 1] as usize] {
-            s.pairs.push((x as u64) << 32 | bi as u64);
-        }
-    }
-    csr(&s.pairs, nb, &mut s.pred_at, &mut s.pred);
-    s.mark.clear();
-    s.mark.resize(3 * nb, NONE);
-    s.pairs.clear();
-    for g in 0..ng {
-        let gg = g as u32;
-        s.wl.clear();
-        for &x in &s.du[s.du_at[g] as usize..s.du_at[g + 1] as usize] {
-            // a definition marks its block; a use is live into it
-            let b = x / 2;
-            s.mark[3 * b as usize + 2 - 2 * (x as usize & 1)] = gg;
-            if x & 1 != 0 {
-                s.wl.push(b);
-            }
-        }
-        let m = &mut s.mark;
-        while let Some(b) = s.wl.pop() {
-            for &p in &s.pred[s.pred_at[b as usize] as usize..s.pred_at[b as usize + 1] as usize] {
-                let q = 3 * p as usize;
-                if m[q + 1] != gg {
-                    m[q + 1] = gg;
-                    s.pairs.push((p as u64) << 32 | s.gv[g] as u64);
-                }
-                if m[q + 2] != gg && m[q] != gg {
-                    m[q] = gg;
-                    s.wl.push(p);
+            s.pairs.clear();
+            for bi in 0..nb {
+                let (f, t) = s.blocks[bi];
+                let b = bi as u32;
+                for &o in &s.ops[s.ops_at[f as usize] as usize..s.ops_at[t as usize] as usize] {
+                    let g = s.gidx[(o >> 1) as usize];
+                    if g == NONE {
+                        continue;
+                    }
+                    let (g, key) = (g as usize, (g as u64) << 32 | 2 * b as u64);
+                    if o & 1 != 0 {
+                        if s.defd[g] != b {
+                            s.defd[g] = b;
+                            s.pairs.push(key);
+                        }
+                    } else if s.defd[g] != b && s.seen[g] != b {
+                        s.seen[g] = b;
+                        s.pairs.push(key + 1);
+                    }
                 }
             }
+            csr(&s.pairs, ng, &mut s.du_at, &mut s.du);
+            s.pred_at.clear();
+            s.pred_at.resize(nb + 1, 0);
+            for &x in &s.succ {
+                s.pred_at[x as usize + 1] += 1;
+            }
+            for k in 0..nb {
+                s.pred_at[k + 1] += s.pred_at[k];
+            }
+            s.pred.clear();
+            s.pred.resize(s.succ.len(), 0);
+            for bi in 0..nb {
+                for &x in &s.succ[s.succ_at[bi] as usize..s.succ_at[bi + 1] as usize] {
+                    let k = x as usize;
+                    s.pred[s.pred_at[k] as usize] = bi as u32;
+                    s.pred_at[k] += 1;
+                }
+            }
+            for k in (0..nb).rev() {
+                s.pred_at[k + 1] = s.pred_at[k];
+            }
+            s.pred_at[0] = 0;
+            s.mark.clear();
+            s.mark.resize(3 * nb, NONE);
+            s.pairs.clear();
+            for g in 0..ng {
+                let gg = g as u32;
+                s.wl.clear();
+                for &x in &s.du[s.du_at[g] as usize..s.du_at[g + 1] as usize] {
+                    // a definition marks its block; a use is live into it
+                    let b = x / 2;
+                    s.mark[3 * b as usize + 2 - 2 * (x as usize & 1)] = gg;
+                    if x & 1 != 0 {
+                        s.wl.push(b);
+                    }
+                }
+                let m = &mut s.mark;
+                while let Some(b) = s.wl.pop() {
+                    for &p in &s.pred[s.pred_at[b as usize] as usize..s.pred_at[b as usize + 1] as usize] {
+                        let q = 3 * p as usize;
+                        if m[q + 1] != gg {
+                            m[q + 1] = gg;
+                            s.pairs.push((p as u64) << 32 | s.gv[g] as u64);
+                        }
+                        if m[q + 2] != gg && m[q] != gg {
+                            m[q] = gg;
+                            s.wl.push(p);
+                        }
+                    }
+                }
+            }
+            csr(&s.pairs, nb, &mut s.lo_at, &mut s.lo);
+            has_live_out = !s.lo.is_empty();
         }
     }
-    csr(&s.pairs, nb, &mut s.lo_at, &mut s.lo);
     // a big function: let go of what liveness is done with before the
     // ranges are made (they are this step's peak)
     let big = s.bytes() > BIG;
@@ -826,16 +1018,18 @@ fn ranges(s: &mut Scratch, nv: u32) -> bool {
         let (f, t) = s.blocks[bi];
         let (bf, bt) = (2 * f, 2 * t - 1);
         // live out: the whole block, cut at a definition below
-        for &v in &s.lo[s.lo_at[bi] as usize..s.lo_at[bi + 1] as usize] {
-            add(raw, head, cnt, v as usize, bf, bt);
+        if has_live_out {
+            for &v in &s.lo[s.lo_at[bi] as usize..s.lo_at[bi + 1] as usize] {
+                add(raw, head, cnt, v as usize, bf, bt);
+            }
         }
         for i in (f..t).rev() {
             let p = 2 * i;
             let ops = &s.ops[s.ops_at[i as usize] as usize..s.ops_at[i as usize + 1] as usize];
-            // definitions, then uses
-            for &o in ops {
+            // regs_buf emits uses before defs, so reversing visits defs then uses
+            for &o in ops.iter().rev() {
+                let v = (o >> 1) as usize;
                 if o & 1 != 0 {
-                    let v = (o >> 1) as usize;
                     let h = head[v];
                     if h != NONE && raw[h as usize].0 <= p + 1 && p + 1 <= raw[h as usize].1 {
                         raw[h as usize].0 = p + 1;
@@ -844,11 +1038,8 @@ fn ranges(s: &mut Scratch, nv: u32) -> bool {
                         raw.push((p + 1, p + 1, h));
                         cnt[v] += 1;
                     }
-                }
-            }
-            for &o in ops {
-                if o & 1 == 0 {
-                    add(raw, head, cnt, (o >> 1) as usize, bf, p);
+                } else {
+                    add(raw, head, cnt, v, bf, p);
                 }
             }
         }
@@ -927,8 +1118,12 @@ fn meet(a: &[(u32, u32)], b: &[(u32, u32)]) -> bool {
 }
 
 /// Loop depth of each instruction, approximated from back edges in the
-/// linear order (a branch to an earlier label).
-fn depths(s: &mut Scratch, code: &[I], nlab: u32) {
+/// linear order (a branch to an earlier label). Returns whether any back
+/// edge exists (if false, `s.dep` is skipped and every depth is 0).
+fn depths(s: &mut Scratch, code: &[I], nlab: u32) -> bool {
+    if nlab == 0 {
+        return false;
+    }
     s.lab_at.clear();
     s.lab_at.resize(nlab as usize, NONE);
     for (i, ins) in code.iter().enumerate() {
@@ -936,24 +1131,33 @@ fn depths(s: &mut Scratch, code: &[I], nlab: u32) {
             s.lab_at[l.0 as usize] = i as u32;
         }
     }
-    s.dd.clear();
-    s.dd.resize(code.len() + 1, 0);
+    let mut has_loop = false;
     let (at, d) = (&s.lab_at, &mut s.dd);
     for (i, ins) in code.iter().enumerate() {
-        ins.targets(&mut |l| {
+        ins.targets(|l| {
             let t = at[l.0 as usize];
             if t != NONE && t as usize <= i {
+                if !has_loop {
+                    d.clear();
+                    d.resize(code.len() + 1, 0);
+                    has_loop = true;
+                }
                 d[t as usize] += 1;
                 d[i + 1] -= 1;
             }
         });
     }
+    if !has_loop {
+        return false;
+    }
     s.dep.clear();
+    s.dep.reserve(code.len());
     let mut c = 0;
     for x in s.dd.iter().take(code.len()) {
         c += x;
         s.dep.push(c.max(0) as u32);
     }
+    true
 }
 
 // ----------------------------------------------------------------------
@@ -981,8 +1185,14 @@ pub const POOL: [Reg; 13] = [
 /// instruction goes (control falls through), and so do labels nothing
 /// branches to and code nothing reaches. Fewer, longer blocks for
 /// liveness, and the forwarding blocks' own branches leave the code.
-fn tidy(f: &mut Func, s: &mut Scratch) -> bool {
+fn tidy(f: &mut Func, s: &mut Scratch) -> (bool, bool) {
     let nl = f.nlab as usize;
+    if nl == 0 {
+        if let Some(i) = f.code.iter().position(|ins| !ins.falls()) {
+            f.code.truncate(i + 1);
+        }
+        return (false, false);
+    }
     // where a block that is only `Bind(l); B(m)` sends control
     let fwd = &mut s.lab_at;
     fwd.clear();
@@ -1001,7 +1211,7 @@ fn tidy(f: &mut Func, s: &mut Scratch) -> bool {
     refs.clear();
     refs.resize(nl, 0);
     for ins in f.code.iter_mut() {
-        ins.targets_mut(&mut |l| {
+        ins.targets_mut(|l| {
             let mut k = 0;
             while fwd[l.0 as usize] != NONE && k < 8 {
                 *l = Lab(fwd[l.0 as usize]);
@@ -1014,6 +1224,7 @@ fn tidy(f: &mut Func, s: &mut Scratch) -> bool {
     // compact in place: what stays moves down to `out`
     let mut out = 0;
     let mut dead = false;
+    let mut has_bind = false;
     for i in 0..code.len() {
         let keep = match code[i] {
             I::Bind(l) => {
@@ -1021,6 +1232,7 @@ fn tidy(f: &mut Func, s: &mut Scratch) -> bool {
                     false
                 } else {
                     dead = false;
+                    has_bind = true;
                     true
                 }
             }
@@ -1035,7 +1247,9 @@ fn tidy(f: &mut Func, s: &mut Scratch) -> bool {
             }
         };
         if keep {
-            code.swap(out, i);
+            if out != i {
+                code.swap(out, i);
+            }
             out += 1;
         }
     }
@@ -1053,7 +1267,7 @@ fn tidy(f: &mut Func, s: &mut Scratch) -> bool {
             }
         }
     }
-    any
+    (any, has_bind)
 }
 
 /// An instruction to delete: a copy to itself, which [`coalesce`] drops.
@@ -1072,14 +1286,15 @@ fn binds(code: &[I], l: Lab) -> bool {
 /// nothing reads (a fat pointer's unused word, a value computed for a
 /// path that doesn't need it), to a fixpoint: their operands may die
 /// with them. Flag setters, stores, calls and the physical registers'
-/// definitions stay.
-fn dce(f: &mut Func, s: &mut Scratch) -> bool {
+/// definitions stay. Updates `counts` (from [`reg_counts`]) in place so
+/// neither subsequent DCE iterations nor [`fuse_index`]/[`coalesce`] need
+/// to re-scan `f.code`.
+fn dce(f: &mut Func, counts: &mut [u32]) -> bool {
     let mut any = false;
+    let mut buf = [0u32; 12];
     loop {
-        let uses = &mut s.nx;
-        reg_counts(&f.code, f.nv as usize, uses);
         let mut more = false;
-        for ins in f.code.iter_mut() {
+        for ins in f.code.iter_mut().rev() {
             let pure = matches!(
                 ins,
                 I::Dp { s: false, .. }
@@ -1102,13 +1317,22 @@ fn dce(f: &mut Func, s: &mut Scratch) -> bool {
             if !pure || matches!(*ins, I::Copy { rd, rs } if rd == rs) {
                 continue;
             }
+            let nr = ins.regs_buf(&mut buf);
             let mut dead = true;
-            ins.regs(&mut |v, def| {
-                if def && (v.0 < NPHYS || uses[v.0 as usize] & 0xffff != 0) {
-                    dead = false;
+            for &op in &buf[..nr] {
+                if op & 1 != 0 {
+                    let v = op >> 1;
+                    if v < NPHYS || counts[v as usize] & 0xffff != 0 {
+                        dead = false;
+                        break;
+                    }
                 }
-            });
+            }
             if dead {
+                for &op in &buf[..nr] {
+                    let v = (op >> 1) as usize;
+                    counts[v] -= if op & 1 != 0 { 1 << 16 } else { 1 };
+                }
                 *ins = GONE;
                 more = true;
             }
@@ -1124,16 +1348,19 @@ fn dce(f: &mut Func, s: &mut Scratch) -> bool {
 fn reg_counts(code: &[I], n: usize, out: &mut Vec<u32>) {
     out.clear();
     out.resize(n, 0);
+    let mut buf = [0u32; 12];
     for ins in code {
-        ins.regs(&mut |v, def| out[v.0 as usize] += if def { 1 << 16 } else { 1 });
+        let nr = ins.regs_buf(&mut buf);
+        for &op in &buf[..nr] {
+            out[(op >> 1) as usize] += if op & 1 != 0 { 1 << 16 } else { 1 };
+        }
     }
 }
 
 /// `t = rn + (rm << sh); ldr/str rt, [t]` with t used nowhere else: one
 /// `ldr/str rt, [rn, rm, lsl #sh]` (an array element at a variable index).
-fn fuse_index(f: &mut Func, s: &mut Scratch) -> bool {
-    let uses = &mut s.nx;
-    reg_counts(&f.code, f.nv as usize, uses);
+/// Reuses `counts` from [`dce`] and updates `t`'s count to 0 on fusion.
+fn fuse_index(f: &mut Func, counts: &mut [u32]) -> bool {
     let code = &mut f.code;
     let mut any = false;
     for i in 0..code.len().saturating_sub(1) {
@@ -1144,7 +1371,7 @@ fn fuse_index(f: &mut Func, s: &mut Scratch) -> bool {
             _ => continue,
         };
         // t: one definition and one use, the access's base
-        if t.0 < 16 || uses[t.0 as usize] != 1 << 16 | 1 || rn == t || rm == t || rm.0 < 16 && rm.0 > 12 {
+        if t.0 < 16 || counts[t.0 as usize] != 1 << 16 | 1 || rn == t || rm == t || rm.0 < 16 && rm.0 > 12 {
             continue;
         }
         let x = match code[i + 1] {
@@ -1154,6 +1381,7 @@ fn fuse_index(f: &mut Func, s: &mut Scratch) -> bool {
         };
         code[i] = x;
         code[i + 1] = GONE;
+        counts[t.0 as usize] = 0;
         any = true;
     }
     any
@@ -1166,10 +1394,10 @@ fn fuse_index(f: &mut Func, s: &mut Scratch) -> bool {
 /// register defined more than once (a loop variable) keeps its copies:
 /// they may be snapshots of an earlier value.
 /// `gone`: there are [`GONE`] copies to drop in any case.
+/// Uses `s.nx` (already populated by `reg_counts` and maintained by `dce`/`fuse_index`).
 fn coalesce(f: &mut Func, s: &mut Scratch, gone: bool) {
     let n = f.nv as usize;
-    let defs = &mut s.nx;
-    reg_counts(&f.code, n, defs);
+    let defs = &s.nx;
     let alias = &mut s.at;
     alias.clear();
     alias.extend(0..n as u32);
@@ -1182,7 +1410,10 @@ fn coalesce(f: &mut Func, s: &mut Scratch, gone: bool) {
             }
         }
     }
-    if !any && !gone {
+    if !any {
+        if gone {
+            f.code.retain(|ins| !matches!(*ins, I::Copy { rd, rs } if rd == rs));
+        }
         return;
     }
     // to the root (chains are acyclic: each link goes to an earlier def)
@@ -1194,7 +1425,7 @@ fn coalesce(f: &mut Func, s: &mut Scratch, gone: bool) {
         alias[v] = r;
     }
     f.code.retain_mut(|ins| {
-        ins.visit(&mut |v, _| *v = V(alias[v.0 as usize]));
+        ins.remap(alias);
         !matches!(*ins, I::Copy { rd, rs } if rd == rs)
     });
 }
@@ -1202,67 +1433,93 @@ fn coalesce(f: &mut Func, s: &mut Scratch, gone: bool) {
 /// Assign a physical register to every virtual one, spilling (and
 /// rewriting `f`) as needed. `reserve_r12`: keep r12 for the encoder
 /// (frames over 4 KiB). The register of each V, indexed by V.0.
+#[cfg(test)]
 pub fn allocate(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<Vec<Option<Reg>>> {
-    let mut slot_of: Vec<Option<u32>> = Vec::new();
+    allocate_into(f, reserve_r12, s)?;
+    Ok(core::mem::take(&mut s.reg))
+}
+
+/// Same as [`allocate`], storing the result in `s.reg` so its buffer is
+/// reused across spill rounds and functions.
+pub fn allocate_into(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<()> {
+    s.slot_of.clear();
     let mut pool = [Reg::R0; 13];
     let mut np = 0;
+    let mut pool_mask = 0u16;
     for r in POOL {
         if !(reserve_r12 && r == Reg::R12) {
             pool[np] = r;
+            pool_mask |= 1u16 << r.0;
             np += 1;
         }
     }
     let pool = &pool[..np];
-    let g = tidy(f, s);
-    let g = dce(f, s) | g;
-    let g = fuse_index(f, s) | g;
+    let (g, has_bind) = tidy(f, s);
+    let nlab = if has_bind { f.nlab } else { 0 };
+    reg_counts(&f.code, f.nv as usize, &mut s.nx);
+    let g = dce(f, &mut s.nx) | g;
+    let g = fuse_index(f, &mut s.nx) | g;
     coalesce(f, s, g);
-    f.code.shrink_to_fit();
+    if f.code.capacity() > 512 && f.code.capacity() > f.code.len() + 256 {
+        f.code.shrink_to_fit();
+    }
     for _round in 0..32 {
-        depths(s, &f.code, f.nlab);
-        operands(s, &f.code, f.nv as usize);
-        cfg(s, &f.code, f.nlab);
+        let has_loop = depths(s, &f.code, nlab);
+        operands(s, &f.code, f.nv as usize, has_loop);
+        cfg(s, &f.code, nlab);
         let big = ranges(s, f.nv);
         s.after_ranges(big);
         let n = f.nv as usize;
-        f.tiny.resize(n, false);
         let (seg, at) = (&s.seg, &s.at);
         let rs = |v: usize| &seg[at[v] as usize..at[v + 1] as usize];
         let (weight, partner) = (&mut s.weight, &s.partner);
-        // what keeping each interval in a register is worth: its uses
-        // (by loop depth) per position it holds the register; spilling a
-        // short one frees nothing, so the long and sparse go first
-        for v in NPHYS as usize..n {
-            let r = rs(v);
-            weight[v] = if f.tiny[v] || r.is_empty() {
-                u64::MAX
-            } else {
-                let len: u64 = r.iter().map(|r| (r.1 - r.0 + 1) as u64).sum();
-                weight[v].saturating_mul(256) / len.max(1)
-            };
-        }
-        let mut reg: Vec<Option<Reg>> = vec![None; n];
+        let mut weights_ready = false;
+        let reg = &mut s.reg;
+        reg.clear();
+        reg.resize(n, None);
         for p in 0..NPHYS as usize {
             reg[p] = Some(Reg(p as u8));
         }
         let (order, inact, heap, spilled, nx) = (&mut s.order, &mut s.inact, &mut s.heap, &mut s.spilled, &mut s.nx);
-        nx.clear();
-        nx.resize(n, 0);
+        let mut nx_ready = false;
         // the intervals by start, then number
         order.clear();
+        let mut prev = 0u64;
+        let mut sorted = true;
         for v in NPHYS as usize..n {
-            if let Some(r) = rs(v).first() {
-                order.push((r.0 as u64) << 32 | v as u64);
+            let a = at[v] as usize;
+            if a < at[v + 1] as usize {
+                let k = (seg[a].0 as u64) << 32 | v as u64;
+                if k < prev {
+                    sorted = false;
+                }
+                prev = k;
+                order.push(k);
             }
         }
-        crate::util::sort_u64(order);
+        if !sorted {
+            crate::util::sort_u64(order);
+        }
         // each register's occupants: the active interval (covering the
         // current position; at most one) and the inactive ones (in a
-        // hole). The heap holds each occupant's next change: when an
-        // active one's range ends (2 * (end + 1)) or an inactive one's
-        // next range starts (2 * start + 1), so that at one position the
-        // registers are let go of before they are taken again.
-        let mut act = [usize::MAX; 16];
+        // hole). Single-segment active intervals bypass the heap and
+        // expire lazily via `act_one`/`act_end`; multi-segment intervals
+        // use the heap for their end (2 * (end + 1)) and next-start
+        // (2 * start + 1) transitions.
+        let mut act = [NONE; 16];
+        let mut act_end = [0u32; 16];
+        let mut act_one = 0u16;
+        let mut inact_mask = 0u16;
+        let mut phys_mask = 0u16;
+        let mut pcur = [0u32; 16];
+        let mut pend = [0u32; 16];
+        for k in 0..16 {
+            pcur[k] = at[k];
+            pend[k] = at[k + 1];
+            if pcur[k] < pend[k] {
+                phys_mask |= 1u16 << k;
+            }
+        }
         for x in inact.iter_mut() {
             x.clear();
         }
@@ -1280,42 +1537,76 @@ pub fn allocate(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<Vec<Optio
                 let a = a as usize;
                 let Some(r) = reg[a] else { continue }; // spilled since
                 let r = r.0 as usize;
-                let was = act[r] == a;
+                let was = act[r] == a as u32;
                 let ra = rs(a);
-                let i = ra.partition_point(|x| x.1 < pos);
+                let i = if ra.len() == 1 {
+                    usize::from(ra[0].1 < pos)
+                } else {
+                    ra.partition_point(|x| x.1 < pos)
+                };
                 if i == ra.len() {
                     // ended
                     if was {
-                        act[r] = usize::MAX;
+                        act[r] = NONE;
                     } else if let Some(k) = inact[r].iter().position(|&x| x == a) {
                         inact[r].swap_remove(k);
+                        if inact[r].is_empty() {
+                            inact_mask &= !(1u16 << r);
+                        }
                     }
                 } else if ra[i].0 <= pos {
                     if !was {
                         if let Some(k) = inact[r].iter().position(|&x| x == a) {
                             inact[r].swap_remove(k);
+                            if inact[r].is_empty() {
+                                inact_mask &= !(1u16 << r);
+                            }
                         }
-                        act[r] = a;
+                        act[r] = a as u32;
+                        act_one &= !(1u16 << r);
                     }
                     nx[a] = ra[i].1;
                     heap.push(Reverse((2 * (ra[i].1 + 1), a as u32)));
                 } else {
                     if was {
-                        act[r] = usize::MAX;
+                        act[r] = NONE;
                         inact[r].push(a);
+                        inact_mask |= 1u16 << r;
                     }
                     nx[a] = ra[i].0;
                     heap.push(Reverse((2 * ra[i].0 + 1, a as u32)));
                 }
             }
-            // an inactive interval meets cur only if its next range
-            // starts before cur ends
-            let meets = |a: usize, nx: &[u32]| nx[a] <= cend && meet(rs(a), cr);
             // r is free for cur when no range of its own meets cur, no
             // active interval holds it, and no inactive one meets cur
-            let free = |r: Reg, act: &[usize; 16], inact: &[Vec<usize>; 16], nx: &[u32]| {
+            let mut free = |r: Reg, act: &mut [u32; 16], act_one: &mut u16, phys_mask: &mut u16, inact: &[Vec<usize>; 16], nx: &[u32]| {
                 let k = r.0 as usize;
-                act[k] == usize::MAX && !meet(rs(k), cr) && !inact[k].iter().any(|&a| meets(a, nx))
+                let bit = 1u16 << k;
+                if act[k] != NONE {
+                    if *act_one & bit != 0 && act_end[k] < pos {
+                        act[k] = NONE;
+                        *act_one &= !bit;
+                    } else {
+                        return false;
+                    }
+                }
+                if *phys_mask & bit != 0 {
+                    let mut p = pcur[k] as usize;
+                    let pe = pend[k] as usize;
+                    while p < pe && seg[p].1 < pos {
+                        p += 1;
+                    }
+                    pcur[k] = p as u32;
+                    if p == pe {
+                        *phys_mask &= !bit;
+                    } else if seg[p].0 <= cend && (cr.len() == 1 || meet(&seg[p..pe], cr)) {
+                        return false;
+                    }
+                }
+                if inact_mask & bit == 0 {
+                    return true;
+                }
+                !inact[k].iter().any(|&a| nx[a] <= cend && meet(rs(a), cr))
             };
             let hint = match partner[cur] {
                 Some(p) if p.0 < NPHYS => Some(Reg(p.0 as u8)),
@@ -1324,30 +1615,57 @@ pub fn allocate(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<Vec<Optio
             };
             let mut pick = None;
             if let Some(h) = hint {
-                if pool.contains(&h) && free(h, &act, inact, nx) {
+                if pool_mask & (1u16 << h.0) != 0 && free(h, &mut act, &mut act_one, &mut phys_mask, inact, nx) {
                     pick = Some(h);
                 }
             }
             if pick.is_none() {
-                pick = pool.iter().copied().find(|&r| free(r, &act, inact, nx));
+                pick = pool.iter().copied().find(|&r| free(r, &mut act, &mut act_one, &mut phys_mask, inact, nx));
             }
-            let take = |r: Reg, act: &mut [usize; 16], heap: &mut BinaryHeap<Reverse<(u32, u32)>>, nx: &mut [u32], reg: &mut [Option<Reg>]| {
-                reg[cur] = Some(r);
-                act[r.0 as usize] = cur;
-                nx[cur] = cr[0].1;
-                heap.push(Reverse((2 * (cr[0].1 + 1), cur as u32)));
-            };
             if let Some(r) = pick {
-                take(r, &mut act, heap, nx, &mut reg);
+                let k = r.0 as usize;
+                reg[cur] = Some(r);
+                act[k] = cur as u32;
+                if cr.len() == 1 {
+                    act_end[k] = cr[0].1;
+                    act_one |= 1u16 << k;
+                } else {
+                    act_one &= !(1u16 << k);
+                    if !nx_ready {
+                        nx.clear();
+                        nx.resize(n, 0);
+                        nx_ready = true;
+                    }
+                    nx[cur] = cr[0].1;
+                    heap.push(Reverse((2 * (cr[0].1 + 1), cur as u32)));
+                }
                 continue;
             }
             // spill (rare): out of the loop
-            spill_choice(Sp { cur, cr, cend, pool, seg, at, weight, tiny: f.tiny[cur] }, &mut act, inact, nx, &mut reg, spilled, heap)?;
+            if !nx_ready && cr.len() > 1 {
+                nx.clear();
+                nx.resize(n, 0);
+                nx_ready = true;
+            }
+            spill_choice(
+                Sp { cur, n, cr, cend, pool, seg, at, tiny: &f.tiny },
+                weight,
+                &mut weights_ready,
+                &mut act,
+                &mut act_end,
+                &mut act_one,
+                inact,
+                &mut inact_mask,
+                nx,
+                reg,
+                spilled,
+                heap,
+            )?;
         }
         if spilled.is_empty() {
-            return Ok(reg);
+            return Ok(());
         }
-        spill(f, &s.spilled, &s.ndef, &mut slot_of);
+        spill(f, &s.spilled, &s.ndef, &mut s.slot_of, &mut s.nx);
     }
     Err(err("lir: allocation diverges"))
 }
@@ -1355,13 +1673,13 @@ pub fn allocate(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<Vec<Optio
 /// The interval the scan is at, for [`spill_choice`].
 struct Sp<'a> {
     cur: usize,
+    n: usize,
     cr: &'a [(u32, u32)],
     cend: u32,
     pool: &'a [Reg],
     seg: &'a [(u32, u32)],
     at: &'a [u32],
-    weight: &'a [u64],
-    tiny: bool,
+    tiny: &'a [bool],
 }
 
 /// No register is free for cur: spill the occupants (those meeting cur)
@@ -1372,15 +1690,36 @@ struct Sp<'a> {
 #[inline(never)]
 fn spill_choice(
     p: Sp,
-    act: &mut [usize; 16],
+    weight: &mut [u64],
+    weights_ready: &mut bool,
+    act: &mut [u32; 16],
+    act_end: &mut [u32; 16],
+    act_one: &mut u16,
     inact: &mut [Vec<usize>; 16],
+    inact_mask: &mut u16,
     nx: &mut [u32],
     reg: &mut [Option<Reg>],
     spilled: &mut Vec<usize>,
     heap: &mut BinaryHeap<Reverse<(u32, u32)>>,
 ) -> R<()> {
-    let Sp { cur, cr, cend, pool, seg, at, weight, tiny } = p;
+    let Sp { cur, n, cr, cend, pool, seg, at, tiny } = p;
     let rs = |v: usize| &seg[at[v] as usize..at[v + 1] as usize];
+    let is_tiny = |v: usize| tiny.get(v).copied().unwrap_or(false);
+    if !*weights_ready {
+        *weights_ready = true;
+        // what keeping each interval in a register is worth: its uses
+        // (by loop depth) per position it holds the register; spilling a
+        // short one frees nothing, so the long and sparse go first
+        for v in NPHYS as usize..n {
+            let r = rs(v);
+            weight[v] = if is_tiny(v) || r.is_empty() {
+                u64::MAX
+            } else {
+                let len: u64 = r.iter().map(|r| (r.1 - r.0 + 1) as u64).sum();
+                weight[v].saturating_mul(256) / len.max(1)
+            };
+        }
+    }
     let meets = |a: usize, nx: &[u32]| nx[a] <= cend && meet(rs(a), cr);
     let mut best: Option<(u64, Reg)> = None;
     for &r in pool {
@@ -1388,7 +1727,7 @@ fn spill_choice(
         if meet(rs(k), cr) {
             continue;
         }
-        let mut cost = if act[k] != usize::MAX { weight[act[k]] } else { 0 };
+        let mut cost = if act[k] != NONE { weight[act[k] as usize] } else { 0 };
         for &a in &inact[k] {
             if meets(a, nx) {
                 cost = cost.saturating_add(weight[a]);
@@ -1401,10 +1740,12 @@ fn spill_choice(
     match best {
         Some((cost, r)) if cost < weight[cur] => {
             let k = r.0 as usize;
-            if act[k] != usize::MAX {
-                reg[act[k]] = None;
-                spilled.push(act[k]);
-                act[k] = usize::MAX;
+            if act[k] != NONE {
+                let a = act[k] as usize;
+                reg[a] = None;
+                spilled.push(a);
+                act[k] = NONE;
+                *act_one &= !(1u16 << k);
             }
             let mut j = 0;
             while j < inact[k].len() {
@@ -1417,14 +1758,23 @@ fn spill_choice(
                     j += 1;
                 }
             }
+            if inact[k].is_empty() {
+                *inact_mask &= !(1u16 << k);
+            }
             reg[cur] = Some(r);
-            act[k] = cur;
-            nx[cur] = cr[0].1;
-            heap.push(Reverse((2 * (cr[0].1 + 1), cur as u32)));
+            act[k] = cur as u32;
+            if cr.len() == 1 {
+                act_end[k] = cr[0].1;
+                *act_one |= 1u16 << k;
+            } else {
+                *act_one &= !(1u16 << k);
+                nx[cur] = cr[0].1;
+                heap.push(Reverse((2 * (cr[0].1 + 1), cur as u32)));
+            }
             Ok(())
         }
         _ => {
-            if tiny {
+            if is_tiny(cur) {
                 return Err(err("lir: no registers for spill code"));
             }
             spilled.push(cur);
@@ -1454,23 +1804,24 @@ impl Rm {
 /// those that need one. Out of the allocation's loop (rare).
 #[cold]
 #[inline(never)]
-fn spill(f: &mut Func, spilled: &[usize], ndef: &[u8], slot_of: &mut Vec<Option<u32>>) {
+fn spill(f: &mut Func, spilled: &[usize], ndef: &[u8], slot_of: &mut Vec<Option<u32>>, tmp: &mut Vec<u32>) {
     slot_of.resize(f.nv as usize, None);
-    let remat = remat_defs(&f.code, spilled, ndef);
+    let remat = remat_defs(&f.code, spilled, ndef, tmp);
     for (k, &v) in spilled.iter().enumerate() {
         if slot_of[v].is_none() && remat[k].is_none() {
             slot_of[v] = Some(f.slot(4, 4));
         }
     }
-    spill_rewrite(f, spilled, slot_of, &remat);
+    spill_rewrite(f, spilled, slot_of, &remat, tmp);
 }
 
 /// For each spilled register, how to make it again when that is no
 /// dearer than a reload: its only definition is a constant (one mov or
 /// movw) or a frame address. It is then made before each use, with no
 /// slot.
-fn remat_defs(code: &[I], spilled: &[usize], ndef: &[u8]) -> Vec<Option<Rm>> {
-    let mut idx = vec![u32::MAX; ndef.len()];
+fn remat_defs(code: &[I], spilled: &[usize], ndef: &[u8], idx: &mut Vec<u32>) -> Vec<Option<Rm>> {
+    idx.clear();
+    idx.resize(ndef.len(), u32::MAX);
     for (k, &v) in spilled.iter().enumerate() {
         if ndef[v] == 1 {
             idx[v] = k as u32;
@@ -1490,21 +1841,27 @@ fn remat_defs(code: &[I], spilled: &[usize], ndef: &[u8]) -> Vec<Option<Rm>> {
     out
 }
 
-fn spill_rewrite(f: &mut Func, spilled: &[usize], slot_of: &[Option<u32>], remat: &[Option<Rm>]) {
+fn spill_rewrite(f: &mut Func, spilled: &[usize], slot_of: &[Option<u32>], remat: &[Option<Rm>], is: &mut Vec<u32>) {
     // per register: 0 not spilled, 1 in a slot, k + 2 remade from remat[k]
-    let mut is = vec![0u32; f.nv as usize];
+    is.clear();
+    is.resize(f.nv as usize, 0);
     for (k, &v) in spilled.iter().enumerate() {
         is[v] = if remat[k].is_some() { k as u32 + 2 } else { 1 };
     }
-    let mut code = core::mem::take(&mut f.code);
+    let code = core::mem::take(&mut f.code);
     // at most a load or a store per mention of a spilled register: reserved
     // once (a doubling Vec held both copies of a big function's code: 100
     // KiB for std_btree's, mapped above the board's ATRANS block top)
+    let mut buf = [0u32; 12];
     let mut extra = 0;
-    for ins in &mut code {
-        ins.visit(&mut |v, _| extra += (is[v.0 as usize] != 0) as usize);
+    for ins in &code {
+        let nr = ins.regs_buf(&mut buf);
+        for &op in &buf[..nr] {
+            extra += (is[(op >> 1) as usize] != 0) as usize;
+        }
     }
     let mut out = Vec::with_capacity(code.len() + extra);
+    let mut map = [(V(0), V(0), false, false); 12];
     for mut ins in code {
         // copies to and from a spilled register become the load or store
         if let I::Copy { rd, rs } = ins {
@@ -1522,30 +1879,28 @@ fn spill_rewrite(f: &mut Func, spilled: &[usize], slot_of: &[Option<u32>], remat
                 continue;
             }
         }
-        let mut map: Vec<(V, V, bool, bool)> = Vec::new(); // (old, new, used, defined)
-        let fresh = |f: &mut Func| {
-            let t = f.v();
-            f.tiny.resize(f.nv as usize, false);
-            f.tiny[t.0 as usize] = true;
-            t
-        };
+        let nr = ins.regs_buf(&mut buf);
+        let mut nmap = 0usize;
         let mut gone = false;
-        ins.visit(&mut |v, def| {
-            let w = is[v.0 as usize];
+        for &op in &buf[..nr] {
+            let v = (op >> 1) as usize;
+            let def = op & 1 != 0;
+            let w = is[v];
             if w == 0 {
-                return;
+                continue;
             }
             if def && w >= 2 {
                 // the definition of a remade register: no longer needed
                 gone = true;
-                return;
+                break;
             }
-            let old = *v;
-            let k = match map.iter().position(|m| m.0 == old) {
+            let old = V(v as u32);
+            let k = match map[..nmap].iter().position(|m| m.0 == old) {
                 Some(k) => k,
                 None => {
-                    map.push((old, V(0), false, false));
-                    map.len() - 1
+                    map[nmap] = (old, V(0), false, false);
+                    nmap += 1;
+                    nmap - 1
                 }
             };
             if def {
@@ -1553,21 +1908,26 @@ fn spill_rewrite(f: &mut Func, spilled: &[usize], slot_of: &[Option<u32>], remat
             } else {
                 map[k].2 = true;
             }
-        });
+        }
         if gone {
             continue;
         }
-        for m in &mut map {
-            m.1 = fresh(f);
+        if nmap == 0 {
+            out.push(ins);
+            continue;
         }
-        if !map.is_empty() {
-            ins.visit(&mut |v, _| {
-                if let Some(m) = map.iter().find(|m| m.0 == *v) {
-                    *v = m.1;
-                }
-            });
+        for m in &mut map[..nmap] {
+            let t = f.v();
+            f.tiny.resize(f.nv as usize, false);
+            f.tiny[t.0 as usize] = true;
+            m.1 = t;
         }
-        for m in &map {
+        ins.visit(&mut |v, _| {
+            if let Some(m) = map[..nmap].iter().find(|m| m.0 == *v) {
+                *v = m.1;
+            }
+        });
+        for m in &map[..nmap] {
             if m.2 {
                 let w = is[m.0 .0 as usize];
                 out.push(if w >= 2 {
@@ -1578,7 +1938,7 @@ fn spill_rewrite(f: &mut Func, spilled: &[usize], slot_of: &[Option<u32>], remat
             }
         }
         out.push(ins);
-        for m in &map {
+        for m in &map[..nmap] {
             if m.3 {
                 out.push(I::St { m: Mem::W, rt: m.1, base: Base::Slot(slot_of[m.0 .0 as usize].unwrap()), off: 0 });
             }
@@ -1948,8 +2308,12 @@ mod tests {
         let call = f.code.iter().position(|i| matches!(i, I::Call { .. })).unwrap();
         let remade = f.code[call..].iter().filter(|i| matches!(i, I::Imm { .. } | I::Lea { .. })).count();
         assert!(remade >= 4, "{remade} remade");
+        let mut buf = [0u32; 12];
         for i in &f.code {
-            i.regs(&mut |v, _| assert!(reg[v.0 as usize].is_some()));
+            let nr = i.regs_buf(&mut buf);
+            for &op in &buf[..nr] {
+                assert!(reg[(op >> 1) as usize].is_some());
+            }
         }
     }
 

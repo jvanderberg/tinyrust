@@ -212,7 +212,43 @@ pub struct Cx<'a> {
     /// The body's `FnDef::copy_params`: which `Param`s are Copy.
     pub copy_params: u64,
     /// The variances of the ADTs' lifetime parameters.
-    pub adt_var: places::AdtVariance,
+    pub adt_var: VarianceRef<'a>,
+}
+
+/// Borrowed or owned `AdtVariance` table for a body check.
+pub enum VarianceRef<'a> {
+    Owned(places::AdtVariance),
+    Borrowed(&'a places::AdtVariance),
+}
+
+impl VarianceRef<'_> {
+    #[inline]
+    pub fn as_ref(&self) -> &places::AdtVariance {
+        match self {
+            VarianceRef::Owned(v) => v,
+            VarianceRef::Borrowed(v) => v,
+        }
+    }
+}
+
+/// Crate-wide `AdtVariance` and dataflow scratch cache shared across bodies
+/// in a compile; recomputes `var` only if new `adt_regions` entries are appended.
+#[derive(Default)]
+pub struct VarianceCache {
+    var: places::AdtVariance,
+    len: usize,
+    flow: dataflow::FlowScratch,
+    solve: regions::SolveScratch,
+}
+
+impl VarianceCache {
+    pub fn get(&mut self, tcx: &Tcx) -> &places::AdtVariance {
+        if self.len != tcx.adt_regions.len() {
+            self.var = places::AdtVariance::compute(tcx);
+            self.len = tcx.adt_regions.len();
+        }
+        &self.var
+    }
 }
 
 impl<'a> Cx<'a> {
@@ -243,11 +279,39 @@ impl<'a> Cx<'a> {
 /// Sort (u32, u32) pairs in order, through the shared u64 heapsort (one
 /// sort instantiation in the board binary instead of a pdqsort per type).
 pub fn sort_pairs(v: &mut Vec<(u32, u32)>) {
+    if v.len() <= 1 {
+        return;
+    }
     let mut k: Vec<u64> = v.iter().map(|&(a, b)| (a as u64) << 32 | b as u64).collect();
     crate::util::sort_u64(&mut k);
     v.clear();
     v.extend(k.iter().map(|&x| ((x >> 32) as u32, x as u32)));
 }
+
+#[cfg(test)]
+std::thread_local! {
+    pub static PHASE_US: core::cell::RefCell<[f64; 16]> = const { core::cell::RefCell::new([0.0; 16]) };
+}
+#[cfg(test)]
+std::thread_local! {
+    /// Allocations per lap; [16] is the count at the last lap.
+    pub static PHASE_ALLOCS: core::cell::RefCell<[usize; 17]> = const { core::cell::RefCell::new([0; 17]) };
+}
+#[cfg(test)]
+pub fn lap(i: usize, t: &mut std::time::Instant) {
+    let e = t.elapsed().as_secs_f64() * 1e6;
+    PHASE_US.with(|p| p.borrow_mut()[i] += e);
+    let a = tests::NALLOC.with(|n| n.get());
+    PHASE_ALLOCS.with(|p| {
+        let mut p = p.borrow_mut();
+        p[i] += a - p[16];
+        p[16] = a;
+    });
+    *t = std::time::Instant::now();
+}
+#[cfg(not(test))]
+#[inline(always)]
+pub fn lap(_: usize, _: &mut ()) {}
 
 pub fn check_body(tcx: &Tcx, body: &Body) -> Vec<Diag> {
     check(tcx, body, &Config::default()).diags
@@ -255,9 +319,20 @@ pub fn check_body(tcx: &Tcx, body: &Body) -> Vec<Diag> {
 
 /// Check `body` and, if it has no errors, elaborate its drops (plan 5.4)
 /// from the same init analysis: afterwards each `Drop` finds its place
-/// initialized. The driver's sink runs this on every body it checks.
+/// initialized.
 pub fn check_and_elaborate(tcx: &mut Tcx, body: &mut Body) -> Vec<Diag> {
-    let mut out = check(tcx, body, &Config::default());
+    let mut cache = VarianceCache::default();
+    check_and_elaborate_cached(tcx, body, &mut cache)
+}
+
+/// Like [`check_and_elaborate`], reusing a crate-wide [`VarianceCache`]
+/// across streamed bodies so `AdtVariance::compute` isn't re-run per body.
+pub fn check_and_elaborate_cached(tcx: &mut Tcx, body: &mut Body, cache: &mut VarianceCache) -> Vec<Diag> {
+    if cache.len != tcx.adt_regions.len() {
+        cache.var = places::AdtVariance::compute(tcx);
+        cache.len = tcx.adt_regions.len();
+    }
+    let mut out = check_with(tcx, body, &Config::default(), Some(&cache.var), &mut cache.flow, &mut cache.solve);
     if !out.diags.iter().any(|d| d.level == Level::Error) {
         if let Some(sp) = elab::elaborate(tcx, body, &out.drops) {
             let mut rep = Report::new(body.file);
@@ -273,8 +348,10 @@ pub fn check_and_elaborate(tcx: &mut Tcx, body: &mut Body) -> Vec<Diag> {
 pub fn elaborate(tcx: &mut Tcx, body: &mut Body) {
     let drops = {
         let mut rep = Report::new(body.file);
-        let cx = regions::renumber(tcx, body, true, &mut rep);
-        moves::check(&cx, &mut rep, &Config::default())
+        // `moves::check` never consults `adt_var`: skip `AdtVariance::compute`.
+        let cx = regions::renumber_with(tcx, body, true, &mut rep, VarianceRef::Owned(places::AdtVariance::default()));
+        let mut flow = dataflow::FlowScratch::default();
+        moves::check(&cx, &mut rep, &Config::default(), &mut flow)
     };
     // (Unchecked: a missing box_free can't be reported here; sema
     // provides one for every Box it moves out of.)
@@ -283,13 +360,30 @@ pub fn elaborate(tcx: &mut Tcx, body: &mut Body) {
 
 /// Check one body.
 pub fn check(tcx: &Tcx, body: &Body, cfg: &Config) -> Outcome {
+    let mut flow = dataflow::FlowScratch::default();
+    let mut solve = regions::SolveScratch::default();
+    check_with(tcx, body, cfg, None, &mut flow, &mut solve)
+}
+
+fn check_with(
+    tcx: &Tcx,
+    body: &Body,
+    cfg: &Config,
+    var: Option<&places::AdtVariance>,
+    flow: &mut dataflow::FlowScratch,
+    solve: &mut regions::SolveScratch,
+) -> Outcome {
     let mut rep = Report::new(body.file);
-    let cx = regions::renumber(tcx, body, cfg.use_sig_regions, &mut rep);
+    let vr = match var {
+        Some(v) => VarianceRef::Borrowed(v),
+        None => VarianceRef::Owned(places::AdtVariance::compute(tcx)),
+    };
+    let cx = regions::renumber_with(tcx, body, cfg.use_sig_regions, &mut rep, vr);
     rep.stats.blocks = body.blocks.len() as u32;
     rep.stats.points = cx.cfg.points() as u32;
     rep.stats.locals = body.locals.len() as u32;
     rep.stats.hold(cx.cfg.bytes() + cx.local_rty.len() * core::mem::size_of::<Rty>() + cx.pool.len() * 4);
-    let drops = moves::check(&cx, &mut rep, cfg);
-    loans::check(cx, &mut rep, cfg, &drops.drops);
+    let drops = moves::check(&cx, &mut rep, cfg, flow);
+    loans::check(cx, &mut rep, cfg, &drops.drops, flow, solve);
     Outcome { diags: rep.diags, drops, stats: rep.stats }
 }

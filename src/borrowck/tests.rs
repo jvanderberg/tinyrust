@@ -4466,6 +4466,8 @@ fn profile_file() {
     let mut tm = [0f64; 4];
     let mut na = [0usize; 4];
     let allocs = || NALLOC.with(|n| n.get());
+    let mut flow = dataflow::FlowScratch::default();
+    let mut solve = regions::SolveScratch::default();
     for _ in 0..reps {
         for b in &k.bodies {
             let (t, a) = (std::time::Instant::now(), allocs());
@@ -4474,11 +4476,13 @@ fn profile_file() {
             tm[0] += t.elapsed().as_secs_f64();
             na[0] += allocs() - a;
             let (t, a) = (std::time::Instant::now(), allocs());
-            let drops = moves::check(&cx, &mut rep, &cfg);
+            let drops = moves::check(&cx, &mut rep, &cfg, &mut flow);
+            flow.trim();
             tm[1] += t.elapsed().as_secs_f64();
             na[1] += allocs() - a;
             let (t, a) = (std::time::Instant::now(), allocs());
-            loans::check(cx, &mut rep, &cfg, &drops.drops);
+            loans::check(cx, &mut rep, &cfg, &drops.drops, &mut flow, &mut solve);
+            flow.trim();
             tm[2] += t.elapsed().as_secs_f64();
             na[2] += allocs() - a;
         }
@@ -4496,7 +4500,7 @@ fn profile_file() {
     }
     let us = |x: f64| x * 1e6 / reps as f64;
     let r = reps as usize;
-    loans::PHASE_US.with(|p| {
+    PHASE_US.with(|p| {
         let p = p.borrow();
         std::println!(
             "loans: constraints {:.0} solve {:.0} scopes {:.0} activations {:.0} flow {:.0} checks {:.0}; moves: paths+flow {:.0} checks {:.0} (us)",
@@ -4508,7 +4512,7 @@ fn profile_file() {
             p[12] / reps as f64, p[13] / reps as f64, p[8] / reps as f64, p[9] / reps as f64, p[10] / reps as f64, p[11] / reps as f64
         );
         std::println!("loan blocks visited {}", p[14] / reps as f64);
-        let a = loans::PHASE_ALLOCS.with(|a| *a.borrow());
+        let a = PHASE_ALLOCS.with(|a| *a.borrow());
         std::println!("allocs by lap: {:?}", a[..14].iter().map(|x| x / r).collect::<Vec<_>>())
     });
     std::println!(

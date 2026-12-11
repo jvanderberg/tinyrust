@@ -25,6 +25,19 @@ use crate::syntax::intern::Sym;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TyId(pub u32);
+
+#[cfg(test)]
+const UNSIZED_FAST_DEPTH: u32 = 2;
+#[cfg(not(test))]
+const UNSIZED_FAST_DEPTH: u32 = 16;
+
+/// High bit set on inference variables during semantic analysis.
+pub const VAR_BIT: u32 = 1 << 31;
+
+#[inline]
+pub fn is_var(t: TyId) -> bool {
+    t.0 & VAR_BIT != 0
+}
 /// A struct or enum: an index into `Tcx::adts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct AdtId(pub u32);
@@ -688,7 +701,7 @@ impl core::ops::Index<usize> for Datas {
 /// the board, one of its allocator's small blocks): no doubling slack, and
 /// growing never copies (one Vec had 4096 slots for real_traits_math's
 /// types, 80 KB on the board, and held both copies while it grew).
-pub type TyStore = crate::util::Paged<TyKind>;
+pub type TyStore = crate::util::Paged64<TyKind>;
 
 /// The crate's tables. Built by semantic analysis; read by everything after.
 #[derive(Clone, Debug, Default)]
@@ -733,47 +746,134 @@ pub struct Tcx {
     pub static_inits: Vec<(DataId, FnId)>,
 }
 
-/// FNV-1a over the bytes `Hash` feeds it (no_std has no default hasher).
-struct Fnv(u32);
-
-impl core::hash::Hasher for Fnv {
-    fn finish(&self) -> u64 {
-        self.0 as u64
-    }
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 ^= b as u32;
-            self.0 = self.0.wrapping_mul(0x0100_0193);
-        }
+/// Compact outer-constructor tag of `t`, for fast pre-filtering of trait impl
+/// lists before `match_ty`/`may_match`. `0` means `TyKind::Param(_)` (blanket
+/// wildcard); any non-zero value uniquely identifies the outer type constructor
+/// (and arity for tuples/fn-ptrs), so `pat_key != 0 && pat_key != ty_key`
+/// guarantees one-way matching fails.
+#[inline]
+pub fn ty_head_key(tcx: &Tcx, t: TyId) -> u32 {
+    match tcx.kind(t) {
+        TyKind::Param(_) => 0,
+        TyKind::Bool => 1,
+        TyKind::Char => 2,
+        TyKind::Int(i) => 3 + *i as u32,
+        TyKind::Float(f) => 13 + *f as u32,
+        TyKind::Str => 15,
+        TyKind::Never => 16,
+        TyKind::Slice(_) => 17,
+        TyKind::Array(_, _) => 18,
+        TyKind::Tuple(ts) => 19 + ts.len().min(63) as u32,
+        TyKind::Ref(Mutbl::Not, _) => 83,
+        TyKind::Ref(Mutbl::Mut, _) => 84,
+        TyKind::RawPtr(Mutbl::Not, _) => 85,
+        TyKind::RawPtr(Mutbl::Mut, _) => 86,
+        TyKind::FnPtr(ps, _) => 87 + ps.len().min(31) as u32,
+        TyKind::FnDef(f, _) => (1u32 << 28) | f.0,
+        TyKind::Closure(c, _) => (2u32 << 28) | c.0,
+        TyKind::Dyn(d, _) => (3u32 << 28) | *d,
+        TyKind::Adt(a, _) => (4u32 << 28) | a.0,
     }
 }
 
+/// Borrowed mirror of the slice-bearing `TyKind` variants, so `Tcx::intern_ref`
+/// can probe `ty_table` without allocating a `Vec<TyId>` on hits.
+pub enum TyRef<'a> {
+    Tuple(&'a [TyId]),
+    Adt(AdtId, &'a [TyId]),
+    FnDef(FnId, &'a [TyId]),
+    FnPtr(&'a [TyId], TyId),
+    Closure(ClosureId, &'a [TyId]),
+    Dyn(u32, &'a [TyId]),
+}
+
+#[inline]
+fn mix(h: u32, x: u32) -> u32 {
+    (h ^ x).wrapping_mul(0x9e37_79b1)
+}
+
+#[inline]
+fn mix_tys(mut h: u32, ts: &[TyId]) -> u32 {
+    h = mix(h, ts.len() as u32);
+    for &t in ts {
+        h = mix(h, t.0);
+    }
+    h
+}
+
 fn ty_hash(k: &TyKind) -> u32 {
-    use core::hash::{Hash, Hasher};
-    let mut h = Fnv(0x811c_9dc5);
-    k.hash(&mut h);
-    h.finish() as u32
+    let h = 0x811c_9dc5u32;
+    let h = match k {
+        TyKind::Bool => mix(h, 0),
+        TyKind::Char => mix(h, 1),
+        TyKind::Int(i) => mix(mix(h, 2), *i as u32),
+        TyKind::Float(f) => mix(mix(h, 3), *f as u32),
+        TyKind::Str => mix(h, 4),
+        TyKind::Never => mix(h, 5),
+        TyKind::Tuple(ts) => mix_tys(mix(h, 6), ts),
+        TyKind::Ref(m, t) => mix(mix(mix(h, 7), *m as u32), t.0),
+        TyKind::RawPtr(m, t) => mix(mix(mix(h, 8), *m as u32), t.0),
+        TyKind::Array(t, n) => mix(mix(mix(h, 9), t.0), *n),
+        TyKind::Slice(t) => mix(mix(h, 10), t.0),
+        TyKind::Adt(a, ts) => mix_tys(mix(mix(h, 11), a.0), ts),
+        TyKind::FnDef(f, ts) => mix_tys(mix(mix(h, 12), f.0), ts),
+        TyKind::FnPtr(ps, r) => mix(mix_tys(mix(h, 13), ps), r.0),
+        TyKind::Param(n) => mix(mix(h, 14), *n),
+        TyKind::Closure(c, ts) => mix_tys(mix(mix(h, 15), c.0), ts),
+        TyKind::Dyn(d, ts) => mix_tys(mix(mix(h, 16), *d), ts),
+    };
+    h ^ (h >> 16)
+}
+
+fn ty_hash_ref(k: &TyRef<'_>) -> u32 {
+    let h = 0x811c_9dc5u32;
+    let h = match *k {
+        TyRef::Tuple(ts) => mix_tys(mix(h, 6), ts),
+        TyRef::Adt(a, ts) => mix_tys(mix(mix(h, 11), a.0), ts),
+        TyRef::FnDef(f, ts) => mix_tys(mix(mix(h, 12), f.0), ts),
+        TyRef::FnPtr(ps, r) => mix(mix_tys(mix(h, 13), ps), r.0),
+        TyRef::Closure(c, ts) => mix_tys(mix(mix(h, 15), c.0), ts),
+        TyRef::Dyn(d, ts) => mix_tys(mix(mix(h, 16), d), ts),
+    };
+    h ^ (h >> 16)
+}
+
+fn ty_eq_ref(k: &TyKind, r: &TyRef<'_>) -> bool {
+    match (k, r) {
+        (TyKind::Tuple(a), TyRef::Tuple(b)) => a.as_slice() == *b,
+        (TyKind::Adt(id, a), TyRef::Adt(id2, b)) => id == id2 && a.as_slice() == *b,
+        (TyKind::FnDef(id, a), TyRef::FnDef(id2, b)) => id == id2 && a.as_slice() == *b,
+        (TyKind::FnPtr(a, r1), TyRef::FnPtr(b, r2)) => r1 == r2 && a.as_slice() == *b,
+        (TyKind::Closure(id, a), TyRef::Closure(id2, b)) => id == id2 && a.as_slice() == *b,
+        (TyKind::Dyn(id, a), TyRef::Dyn(id2, b)) => id == id2 && a.as_slice() == *b,
+        _ => false,
+    }
 }
 
 impl Tcx {
     pub fn new() -> Tcx {
         Tcx::default()
     }
+    #[cold]
+    #[inline(never)]
+    fn grow_ty_table(&mut self) {
+        let n = if self.ty_table.is_empty() { 256 } else { self.ty_table.len() * 2 };
+        let mut t = Vec::new();
+        t.resize(n, 0u32);
+        for (i, x) in self.tys.iter().enumerate() {
+            let mut slot = ty_hash(x) as usize & (n - 1);
+            while t[slot] != 0 {
+                slot = (slot + 1) & (n - 1);
+            }
+            t[slot] = i as u32 + 1;
+        }
+        self.ty_table = t;
+    }
     /// The id of `k`, interning it if new (a hash table over `tys`, linear
     /// probing, grown at 3/4 load: T1, −8 KB at std's size).
     pub fn intern(&mut self, k: TyKind) -> TyId {
         if self.tys.len() * 4 >= self.ty_table.len() * 3 {
-            let n = if self.ty_table.is_empty() { 256 } else { self.ty_table.len() * 2 };
-            let mut t = Vec::new();
-            t.resize(n, 0u32);
-            for (i, x) in self.tys.iter().enumerate() {
-                let mut slot = ty_hash(x) as usize & (n - 1);
-                while t[slot] != 0 {
-                    slot = (slot + 1) & (n - 1);
-                }
-                t[slot] = i as u32 + 1;
-            }
-            self.ty_table = t;
+            self.grow_ty_table();
         }
         let mask = self.ty_table.len() - 1;
         let mut slot = ty_hash(&k) as usize & mask;
@@ -788,6 +888,35 @@ impl Tcx {
             slot = (slot + 1) & mask;
         }
         self.tys.push(k);
+        self.ty_table[slot] = self.tys.len() as u32;
+        TyId(self.tys.len() as u32 - 1)
+    }
+    /// Intern a slice-bearing type without allocating a `Vec<TyId>` on hits.
+    pub fn intern_ref(&mut self, k: TyRef<'_>) -> TyId {
+        if self.tys.len() * 4 >= self.ty_table.len() * 3 {
+            self.grow_ty_table();
+        }
+        let mask = self.ty_table.len() - 1;
+        let mut slot = ty_hash_ref(&k) as usize & mask;
+        loop {
+            let e = self.ty_table[slot];
+            if e == 0 {
+                break;
+            }
+            if ty_eq_ref(&self.tys[e as usize - 1], &k) {
+                return TyId(e - 1);
+            }
+            slot = (slot + 1) & mask;
+        }
+        let owned = match k {
+            TyRef::Tuple(ts) => TyKind::Tuple(ts.to_vec()),
+            TyRef::Adt(a, ts) => TyKind::Adt(a, ts.to_vec()),
+            TyRef::FnDef(f, ts) => TyKind::FnDef(f, ts.to_vec()),
+            TyRef::FnPtr(ps, r) => TyKind::FnPtr(ps.to_vec(), r),
+            TyRef::Closure(c, ts) => TyKind::Closure(c, ts.to_vec()),
+            TyRef::Dyn(d, ts) => TyKind::Dyn(d, ts.to_vec()),
+        };
+        self.tys.push(owned);
         self.ty_table[slot] = self.tys.len() as u32;
         TyId(self.tys.len() as u32 - 1)
     }
@@ -807,6 +936,24 @@ impl Tcx {
                 return None;
             }
             if self.tys[e as usize - 1] == *k {
+                return Some(TyId(e - 1));
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+    /// Read-only lookup for slice-bearing types without allocating a `Vec<TyId>`.
+    pub fn lookup_ref(&self, k: &TyRef<'_>) -> Option<TyId> {
+        if self.ty_table.is_empty() {
+            return None;
+        }
+        let mask = self.ty_table.len() - 1;
+        let mut slot = ty_hash_ref(k) as usize & mask;
+        loop {
+            let e = self.ty_table[slot];
+            if e == 0 {
+                return None;
+            }
+            if ty_eq_ref(&self.tys[e as usize - 1], k) {
                 return Some(TyId(e - 1));
             }
             slot = (slot + 1) & mask;
@@ -843,14 +990,25 @@ impl Tcx {
         if args.is_empty() {
             return t;
         }
-        let k = self.kind(t).clone();
-        let k = match k {
+        // Fast path: primitives, Param, single-child types, and empty-arg
+        // nominal types avoid cloning `TyKind` and skip `intern` when unchanged.
+        match *self.kind(t) {
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Str | TyKind::Never => return t,
             TyKind::Param(n) => return args[n as usize],
-            TyKind::Tuple(ts) => TyKind::Tuple(self.subst_all(&ts, args)),
-            TyKind::Ref(m, x) => TyKind::Ref(m, self.subst(x, args)),
-            TyKind::RawPtr(m, x) => TyKind::RawPtr(m, self.subst(x, args)),
+            TyKind::Ref(m, x) => {
+                let x2 = self.subst(x, args);
+                return if x2 == x { t } else { self.intern(TyKind::Ref(m, x2)) };
+            }
+            TyKind::RawPtr(m, x) => {
+                let x2 = self.subst(x, args);
+                return if x2 == x { t } else { self.intern(TyKind::RawPtr(m, x2)) };
+            }
+            TyKind::Slice(x) => {
+                let x2 = self.subst(x, args);
+                return if x2 == x { t } else { self.intern(TyKind::Slice(x2)) };
+            }
             TyKind::Array(x, n) => {
-                let n = match (n.checked_sub(LENP).and_then(|i| args.get(i as usize)).filter(|c| (c.0 as usize) < self.tys.len()).map(|&c| self.kind(c)), n) {
+                let n2 = match (n.checked_sub(LENP).and_then(|i| args.get(i as usize)).filter(|c| (c.0 as usize) < self.tys.len()).map(|&c| self.kind(c)), n) {
                     // a const parameter's carrier, `[_; n]` (n a marker
                     // in a generic caller), or a parameter of its own; a
                     // typeck variable (its array not yet known) keeps n
@@ -861,47 +1019,182 @@ impl Tcx {
                         n
                     }
                 };
-                TyKind::Array(self.subst(x, args), n)
+                let x2 = self.subst(x, args);
+                return if x2 == x && n2 == n { t } else { self.intern(TyKind::Array(x2, n2)) };
             }
-            TyKind::Slice(x) => TyKind::Slice(self.subst(x, args)),
-            TyKind::Adt(a, ts) => TyKind::Adt(a, self.subst_all(&ts, args)),
+            TyKind::Adt(_, ref ts)
+            | TyKind::Tuple(ref ts)
+            | TyKind::Dyn(_, ref ts)
+            | TyKind::FnDef(_, ref ts)
+            | TyKind::Closure(_, ref ts)
+                if ts.is_empty() =>
+            {
+                return t;
+            }
+            _ => {}
+        }
+        // Stack-buffer up to 8 type arguments and probe via `intern_ref`,
+        // avoiding any `Vec<TyId>` allocation when unchanged or already interned.
+        let mut stack = [TyId(0); 8];
+        let (tag, id, ret, n) = match *self.kind(t) {
+            TyKind::Tuple(ref ts) if ts.len() <= 8 => {
+                let n = ts.len();
+                stack[..n].copy_from_slice(ts);
+                (0u8, 0u32, TyId(0), n)
+            }
+            TyKind::Adt(a, ref ts) if ts.len() <= 8 => {
+                let n = ts.len();
+                stack[..n].copy_from_slice(ts);
+                (1, a.0, TyId(0), n)
+            }
+            TyKind::Dyn(tr, ref ts) if ts.len() <= 8 => {
+                let n = ts.len();
+                stack[..n].copy_from_slice(ts);
+                (2, tr, TyId(0), n)
+            }
+            TyKind::FnDef(f, ref ts) if ts.len() <= 8 => {
+                let n = ts.len();
+                stack[..n].copy_from_slice(ts);
+                (3, f.0, TyId(0), n)
+            }
+            TyKind::Closure(c, ref ts) if ts.len() <= 8 => {
+                let n = ts.len();
+                stack[..n].copy_from_slice(ts);
+                (4, c.0, TyId(0), n)
+            }
+            TyKind::FnPtr(ref ps, r) if ps.len() <= 8 => {
+                let n = ps.len();
+                stack[..n].copy_from_slice(ps);
+                (5, 0, r, n)
+            }
+            _ => (255, 0, TyId(0), 0),
+        };
+        if tag != 255 {
+            let ch = self.subst_in_place(&mut stack[..n], args);
+            if tag == 5 {
+                let r2 = self.subst(ret, args);
+                if !ch && r2 == ret {
+                    return t;
+                }
+                return self.intern_ref(TyRef::FnPtr(&stack[..n], r2));
+            }
+            if !ch {
+                return t;
+            }
+            return self.intern_ref(match tag {
+                0 => TyRef::Tuple(&stack[..n]),
+                1 => TyRef::Adt(AdtId(id), &stack[..n]),
+                2 => TyRef::Dyn(id, &stack[..n]),
+                3 => TyRef::FnDef(FnId(id), &stack[..n]),
+                _ => TyRef::Closure(ClosureId(id), &stack[..n]),
+            });
+        }
+        let k = self.kind(t).clone();
+        let k = match k {
+            TyKind::Tuple(mut ts) => {
+                if !self.subst_in_place(&mut ts, args) { return t; }
+                TyKind::Tuple(ts)
+            }
+            TyKind::Adt(a, mut ts) => {
+                if !self.subst_in_place(&mut ts, args) { return t; }
+                TyKind::Adt(a, ts)
+            }
             // (G208: a generic dyn impl's `dyn It<Item = T>`)
-            TyKind::Dyn(tr, ts) => TyKind::Dyn(tr, self.subst_all(&ts, args)),
-            TyKind::FnDef(f, ts) => TyKind::FnDef(f, self.subst_all(&ts, args)),
-            TyKind::FnPtr(ps, r) => {
-                let ps = self.subst_all(&ps, args);
-                TyKind::FnPtr(ps, self.subst(r, args))
+            TyKind::Dyn(tr, mut ts) => {
+                if !self.subst_in_place(&mut ts, args) { return t; }
+                TyKind::Dyn(tr, ts)
             }
-            TyKind::Closure(c, ts) => TyKind::Closure(c, self.subst_all(&ts, args)),
+            TyKind::FnDef(f, mut ts) => {
+                if !self.subst_in_place(&mut ts, args) { return t; }
+                TyKind::FnDef(f, ts)
+            }
+            TyKind::FnPtr(mut ps, r) => {
+                let ch = self.subst_in_place(&mut ps, args);
+                let r2 = self.subst(r, args);
+                if !ch && r2 == r { return t; }
+                TyKind::FnPtr(ps, r2)
+            }
+            TyKind::Closure(c, mut ts) => {
+                if !self.subst_in_place(&mut ts, args) { return t; }
+                TyKind::Closure(c, ts)
+            }
             _ => return t,
         };
         self.intern(k)
     }
-    fn subst_all(&mut self, ts: &[TyId], args: &[TyId]) -> Vec<TyId> {
-        ts.iter().map(|&t| self.subst(t, args)).collect()
+    fn subst_in_place(&mut self, ts: &mut [TyId], args: &[TyId]) -> bool {
+        let mut changed = false;
+        for x in ts.iter_mut() {
+            let x2 = self.subst(*x, args);
+            if x2 != *x {
+                *x = x2;
+                changed = true;
+            }
+        }
+        changed
     }
     /// The type of field `field` of variant `variant` of `Adt(a, args)`.
     pub fn field_ty(&mut self, a: AdtId, args: &[TyId], variant: u32, field: u32) -> TyId {
         let t = self.adts[a.0 as usize].variants[variant as usize].fields[field as usize].ty;
         self.subst(t, args)
     }
+    /// Whether struct `a`'s last-field chain can ever end in an unsized type
+    /// (`str`, `[T]`, `dyn`, or a type parameter). Pure read, zero allocations.
+    /// Conservative: returns `true` past the fast-path depth limit so the exact
+    /// `unsized_tail` walk decides deeply nested struct chains.
+    fn adt_maybe_unsized(&self, a: AdtId, depth: u32) -> bool {
+        if depth > UNSIZED_FAST_DEPTH {
+            return true;
+        }
+        if self.adt(a).kind != AdtKind::Struct {
+            return false;
+        }
+        let Some(f) = self.adt(a).variants.first().and_then(|v| v.fields.last()).map(|f| f.ty) else {
+            return false;
+        };
+        match *self.kind(f) {
+            TyKind::Str | TyKind::Slice(_) | TyKind::Dyn(..) | TyKind::Param(_) => true,
+            TyKind::Adt(b, _) => self.adt_maybe_unsized(b, depth + 1),
+            _ => false,
+        }
+    }
+
     /// The unsized type `t` ends in, if it is unsized: `t` itself for str, a
     /// slice or a dyn; a struct's last field's, recursively (G234:
     /// `struct Path { inner: OsStr }`, and `&Path` a fat pointer). None for
     /// an inference variable.
     pub fn unsized_tail(&mut self, t: TyId) -> Option<TyId> {
-        if crate::sema::infer::is_var(t) {
+        if is_var(t) {
             return None;
         }
         match *self.kind(t) {
             TyKind::Str | TyKind::Slice(_) | TyKind::Dyn(..) => Some(t),
             TyKind::Adt(a, _) if self.adt(a).kind == AdtKind::Struct => {
                 let f = self.adt(a).variants.first()?.fields.last()?.ty;
-                if !matches!(self.kind(f), TyKind::Str | TyKind::Slice(_) | TyKind::Dyn(..) | TyKind::Adt(..) | TyKind::Param(_)) {
-                    return None;
+                match *self.kind(f) {
+                    TyKind::Str => return Some(f),
+                    TyKind::Slice(_) | TyKind::Dyn(..) => {}
+                    TyKind::Param(n) => {
+                        let next = match self.kind(t) {
+                            TyKind::Adt(_, xs) => xs.get(n as usize).copied(),
+                            _ => None,
+                        }?;
+                        return self.unsized_tail(next);
+                    }
+                    TyKind::Adt(b, _) => {
+                        if !self.adt_maybe_unsized(b, 0) {
+                            return None;
+                        }
+                    }
+                    _ => return None,
                 }
                 let TyKind::Adt(_, xs) = self.kind(t) else { return None };
-                let f = self.subst(f, &xs.clone());
+                let f = if xs.is_empty() {
+                    f
+                } else {
+                    let xs = xs.clone();
+                    self.subst(f, &xs)
+                };
                 self.unsized_tail(f)
             }
             _ => None,
@@ -950,14 +1243,14 @@ impl Tcx {
     /// Drop`, or something holding one. None when that depends on a
     /// `Param` (in a generic body; known after instantiation).
     pub fn needs_drop(&self, t: TyId) -> Option<bool> {
-        let mut frames: Vec<(Vec<TyId>, usize)> = Vec::new();
-        self.needs_drop_in(t, &mut frames, usize::MAX)
+        let mut frames: [(&[TyId], usize); 65] = [(&[], 0); 65];
+        self.needs_drop_in(t, &mut frames, 0, usize::MAX)
     }
     /// `needs_drop` of `t` in context `cx`: `frames[cx]` holds the
     /// arguments of the ADT whose field `t` is (its `Param(n)`), each a type
     /// in context `frames[cx].1` (usize::MAX: the outermost, whose `Param`s
     /// are unknown).
-    fn needs_drop_in(&self, t: TyId, frames: &mut Vec<(Vec<TyId>, usize)>, cx: usize) -> Option<bool> {
+    fn needs_drop_in<'a>(&'a self, t: TyId, frames: &mut [(&'a [TyId], usize); 65], nframes: usize, cx: usize) -> Option<bool> {
         match self.kind(t) {
             TyKind::Param(n) => {
                 if cx == usize::MAX {
@@ -967,13 +1260,12 @@ impl Tcx {
                     Some(&a) => (a, frames[cx].1),
                     None => return None,
                 };
-                self.needs_drop_in(a, frames, up)
+                self.needs_drop_in(a, frames, nframes, up)
             }
             TyKind::Tuple(ts) => {
-                let ts = ts.clone();
                 let mut r = Some(false);
-                for x in ts {
-                    match self.needs_drop_in(x, frames, cx) {
+                for &x in ts {
+                    match self.needs_drop_in(x, frames, nframes, cx) {
                         Some(true) => return Some(true),
                         None => r = None,
                         Some(false) => {}
@@ -982,23 +1274,22 @@ impl Tcx {
                 r
             }
             TyKind::Array(_, 0) => Some(false),
-            TyKind::Array(x, _) => self.needs_drop_in(*x, frames, cx),
+            TyKind::Array(x, _) => self.needs_drop_in(*x, frames, nframes, cx),
             TyKind::Adt(a, xs) => {
                 let d = self.adt(*a);
                 if d.has_drop {
                     return Some(true);
                 }
-                if frames.len() > 64 {
+                if nframes > 64 {
                     // deeper than any real type: say yes (a Drop too many is
                     // elaborated away; one too few would leak)
                     return Some(true);
                 }
-                frames.push((xs.clone(), cx));
-                let k = frames.len() - 1;
+                frames[nframes] = (xs.as_slice(), cx);
                 let mut r = Some(false);
                 'v: for v in d.variants.iter() {
                     for f in v.fields.iter() {
-                        match self.needs_drop_in(f.ty, frames, k) {
+                        match self.needs_drop_in(f.ty, frames, nframes + 1, nframes) {
                             Some(true) => {
                                 r = Some(true);
                                 break 'v;
@@ -1008,17 +1299,18 @@ impl Tcx {
                         }
                     }
                 }
-                frames.truncate(k);
                 r
             }
             // A closure's drop is its upvars' (a tuple's of them).
             TyKind::Closure(c, xs) => {
                 debug_assert!(!self.closures[c.0 as usize].pending, "needs_drop of a closure before its capture analysis");
-                frames.push((xs.clone(), cx));
-                let k = frames.len() - 1;
+                if nframes > 64 {
+                    return Some(true);
+                }
+                frames[nframes] = (xs.as_slice(), cx);
                 let mut r = Some(false);
                 for u in self.closures[c.0 as usize].upvars.iter() {
-                    match self.needs_drop_in(u.ty, frames, k) {
+                    match self.needs_drop_in(u.ty, frames, nframes + 1, nframes) {
                         Some(true) => {
                             r = Some(true);
                             break;
@@ -1027,7 +1319,6 @@ impl Tcx {
                         Some(false) => {}
                     }
                 }
-                frames.truncate(k);
                 r
             }
             _ => Some(false),

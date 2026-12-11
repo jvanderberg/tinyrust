@@ -74,6 +74,7 @@ pub struct Parser {
     /// G83: drop items and statements whose `#[cfg]` is false (sema's
     /// parses; not `parse_file`'s, which prints the source back).
     pub(super) strip_cfg: bool,
+    pub(super) cfg: Option<super::CfgEval>,
 }
 
 impl Parser {
@@ -98,6 +99,7 @@ impl Parser {
             if_chain: Vec::new(),
             delims: Vec::new(),
             strip_cfg: false,
+            cfg: None,
         };
         p.fill(0);
         p.prev_hi = p.buf[0].lo;

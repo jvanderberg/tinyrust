@@ -11,17 +11,22 @@ use std::io::Write;
 
 struct HostSys;
 
-/// An open file read at offsets.
-struct HostFile(std::fs::File, u64);
+/// A host file buffered in memory for offset reads (`std.rmeta`, etc.).
+/// Avoids thousands of small `pread` syscalls on host builds; board ports
+/// keep their own lazy `FileAt` implementations.
+struct HostFile(Vec<u8>);
 
 impl FileAt for HostFile {
     fn len(&mut self) -> u64 {
-        self.1
+        self.0.len() as u64
     }
 
     fn read_at(&mut self, off: u64, buf: &mut [u8]) -> Result<(), Errno> {
-        use std::os::unix::fs::FileExt;
-        self.0.read_exact_at(buf, off).map_err(errno)
+        let start = usize::try_from(off).map_err(|_| EIO)?;
+        let end = start.checked_add(buf.len()).ok_or(EIO)?;
+        let slice = self.0.get(start..end).ok_or(EIO)?;
+        buf.copy_from_slice(slice);
+        Ok(())
     }
 }
 
@@ -31,9 +36,8 @@ fn errno(e: std::io::Error) -> Errno {
 
 impl Sys for HostSys {
     fn open_at(&mut self, path: &str) -> Result<Box<dyn FileAt>, Errno> {
-        let f = std::fs::File::open(path).map_err(errno)?;
-        let n = f.metadata().map_err(errno)?.len();
-        Ok(Box::new(HostFile(f, n)))
+        let data = std::fs::read(path).map_err(errno)?;
+        Ok(Box::new(HostFile(data)))
     }
 
     fn read_file(&mut self, path: &str) -> Result<Vec<u8>, Errno> {

@@ -9,7 +9,7 @@
 
 use alloc::vec::Vec;
 
-use super::{decode_body, encode_body, Error, Remap, R};
+use super::{decode_body, decode_body_into_scratch, encode_body, BodyScratch, Error, Remap, R};
 use crate::ir::Body;
 use crate::ty::FnId;
 
@@ -58,6 +58,15 @@ impl BodyStore {
         let mut rd = super::leb::Rd::new(&self.blobs[o as usize..]);
         let blob = rd.bytes()?;
         decode_body(blob, &Remap::default()).map(Some)
+    }
+
+    /// Decode `f`'s body directly into `sc`, reusing its allocations.
+    pub fn get_into(&self, f: FnId, sc: &mut BodyScratch) -> R<bool> {
+        let Some(&o) = self.at.get(f.0 as usize).filter(|&&o| o != NONE) else { return Ok(false) };
+        let mut rd = super::leb::Rd::new(&self.blobs[o as usize..]);
+        let blob = rd.bytes()?;
+        decode_body_into_scratch(blob, &Remap::default(), sc)?;
+        Ok(true)
     }
 
     /// The number of bodies.

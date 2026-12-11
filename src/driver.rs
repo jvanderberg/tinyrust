@@ -616,6 +616,7 @@ fn front_end(sys: &mut dyn Sys, opts: &Options, input: &str, src: Vec<u8>, codeg
         out: opts.output.unwrap_or(input),
         blob: Vec::new(),
         bc_diags: Vec::new(),
+        bc_var: crate::borrowck::VarianceCache::default(),
         bc_errors: 0,
         failed: false,
         bc_us: 0,
@@ -651,10 +652,17 @@ fn front_end(sys: &mut dyn Sys, opts: &Options, input: &str, src: Vec<u8>, codeg
     // each chunk of the spill freed once lowered
     if let Some(s) = &mut session {
         let t0 = sys.now_us();
+        let remap = crate::meta::Remap::default();
+        let mut sc = crate::meta::BodyScratch::default();
         let mut lower = |chunk: &[u8], cg_err: &mut Option<String>| {
             let mut rd = crate::meta::leb::Rd::new(chunk);
             while cg_err.is_none() && !rd.at_end() {
-                let r = rd.bytes().and_then(|b| crate::meta::decode_body(b, &Default::default())).map_err(|e| String::from(e.msg())).and_then(|b| s.add_body(&mut krate.tcx, &b, &[&keep]));
+                let r = rd
+                    .bytes()
+                    .and_then(|b| crate::meta::decode_body_into_scratch(b, &remap, &mut sc))
+                    .map_err(|e| String::from(e.msg()))
+                    .and_then(|()| s.add_body(&mut krate.tcx, &sc.body, &[&keep]));
+                sc.trim();
                 if let Err(e) = r {
                     *cg_err = Some(e);
                 }
@@ -728,6 +736,7 @@ struct Front<'a> {
     blob: Vec<u8>,
     /// Borrowck's diagnostics, printed after analysis's.
     bc_diags: Vec<crate::diag::Diag>,
+    bc_var: crate::borrowck::VarianceCache,
     bc_errors: usize,
     failed: bool,
     bc_us: u64,
@@ -767,7 +776,7 @@ impl Front<'_> {
     fn borrowck(&mut self, tcx: &mut crate::ty::Tcx, body: &mut crate::ir::Body) {
         use crate::diag::Level;
         let t0 = self.sys.now_us();
-        let mut diags = crate::borrowck::check_and_elaborate(tcx, body);
+        let mut diags = crate::borrowck::check_and_elaborate_cached(tcx, body, &mut self.bc_var);
         self.bc_us += self.sys.now_us() - t0;
         // the `unchecked:` notes are `-W unchecked`'s: warnings with it,
         // dropped without it
@@ -798,19 +807,22 @@ impl crate::sema::BodySink for Front<'_> {
         self.files = files.to_vec();
     }
     fn body(&mut self, tcx: &mut crate::ty::Tcx, sy: &crate::syntax::intern::Interner, mut body: crate::ir::Body) {
-        self.print_ir(tcx, sy, &body);
+        self.body_ref(tcx, sy, &mut body);
+    }
+
+    fn body_ref(&mut self, tcx: &mut crate::ty::Tcx, sy: &crate::syntax::intern::Interner, body: &mut crate::ir::Body) {
+        self.print_ir(tcx, sy, body);
         // an instance was borrow-checked (and its drops elaborated) as its
         // generic body
         if tcx.func(body.func).instance_of.is_none() {
-            self.borrowck(tcx, &mut body);
+            self.borrowck(tcx, body);
         }
         if self.failed {
             return;
         }
         if self.session.is_some() {
             self.blob.clear();
-            crate::meta::encode_body(&body, &mut self.blob);
-            drop(body);
+            crate::meta::encode_body(body, &mut self.blob);
             let n = self.blob.len() + 5;
             if self.spill.last().is_none_or(|c| c.len() + n > c.capacity()) && !self.spill_out(n) {
                 self.spill.push(Vec::with_capacity(n.max(SPILL_CHUNK)));

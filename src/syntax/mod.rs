@@ -45,6 +45,14 @@ pub use token::Edition;
 
 use crate::diag::{Diag, FileId, Level, Span};
 
+/// Callbacks for evaluating `#[cfg(...)]` predicates when stripping
+/// cfg'd-out items and statements, keeping `syntax` decoupled from `target`.
+#[derive(Clone, Copy)]
+pub struct CfgEval {
+    pub word: fn(&[u8]) -> bool,
+    pub value: fn(&[u8], &[u8]) -> bool,
+}
+
 /// The items and inner attributes of one file.
 #[derive(Clone, Copy, Debug)]
 pub struct ParsedFile {
@@ -53,10 +61,11 @@ pub struct ParsedFile {
     pub attrs: List<Attr>,
 }
 
-fn take_parser(src: Vec<u8>, base: u32, file: FileId, ed: Edition, ast: &mut Ast, sy: &mut Interner) -> Parser {
+fn take_parser(src: Vec<u8>, base: u32, file: FileId, ed: Edition, ast: &mut Ast, sy: &mut Interner, cfg: Option<CfgEval>) -> Parser {
     let lx = Lexer::new(src, base, file, ed);
     let mut p = Parser::new(lx, file, mem::take(ast), mem::replace(sy, Interner::empty()));
     p.strip_cfg = !p.ast.keep_cfg;
+    p.cfg = cfg;
     p
 }
 
@@ -78,7 +87,20 @@ pub fn parse_items(
     sy: &mut Interner,
     diags: &mut Vec<Diag>,
 ) -> (ParsedFile, Vec<u8>) {
-    let mut p = take_parser(src, 0, file, ed, ast, sy);
+    parse_items_cfg(src, file, ed, ast, sy, diags, None)
+}
+
+/// Like [`parse_items`], evaluating `#[cfg(...)]` predicates with `cfg`.
+pub fn parse_items_cfg(
+    src: Vec<u8>,
+    file: FileId,
+    ed: Edition,
+    ast: &mut Ast,
+    sy: &mut Interner,
+    diags: &mut Vec<Diag>,
+    cfg: Option<CfgEval>,
+) -> (ParsedFile, Vec<u8>) {
+    let mut p = take_parser(src, 0, file, ed, ast, sy, cfg);
     let attrs = match p.inner_attrs() {
         Ok(a) => a,
         Err(_) => {
@@ -97,7 +119,7 @@ pub fn parse_items(
 /// `ast`.
 pub fn parse_pat(src: &[u8], span: Sp, file: FileId, ed: Edition, ast: &mut Ast, sy: &mut Interner, diags: &mut Vec<Diag>) -> Option<crate::syntax::ast::PatId> {
     let (lo, hi) = (span.lo as usize, (span.hi as usize).min(src.len()));
-    let mut p = take_parser(src[lo.min(hi)..hi].to_vec(), span.lo, file, ed, ast, sy);
+    let mut p = take_parser(src[lo.min(hi)..hi].to_vec(), span.lo, file, ed, ast, sy, None);
     let r = p.pat().ok();
     give_back(p, ast, sy, diags);
     r
@@ -112,10 +134,24 @@ pub fn parse_body(
     sy: &mut Interner,
     diags: &mut Vec<Diag>,
 ) -> ExprId {
+    parse_body_cfg(src, span, file, ed, ast, sy, diags, None)
+}
+
+/// Like [`parse_body`], evaluating `#[cfg(...)]` predicates with `cfg`.
+pub fn parse_body_cfg(
+    src: &[u8],
+    span: Sp,
+    file: FileId,
+    ed: Edition,
+    ast: &mut Ast,
+    sy: &mut Interner,
+    diags: &mut Vec<Diag>,
+    cfg: Option<CfgEval>,
+) -> ExprId {
     let lo = span.lo as usize;
     let hi = (span.hi as usize).min(src.len());
     let bytes = src[lo.min(hi)..hi].to_vec();
-    let mut p = take_parser(bytes, span.lo, file, ed, ast, sy);
+    let mut p = take_parser(bytes, span.lo, file, ed, ast, sy, cfg);
     let e = match p.expr() {
         Ok(e) => {
             if !p.is(T::Eof) {

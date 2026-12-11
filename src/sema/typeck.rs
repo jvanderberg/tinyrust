@@ -378,73 +378,6 @@ pub fn is_place(ast: &Ast, e: ExprId) -> bool {
 }
 
 impl Sema {
-    /// Pass 2 for one function: parse, check, build IR.
-    pub fn check_fn(&mut self, f: FnId, ast: &mut Ast) {
-        // G35: a fn returning `impl Tr` is checked once, maybe for a caller
-        if let Some(o) = self.opaques.iter_mut().find(|o| o.0 == f) {
-            if o.2 != 0 {
-                return;
-            }
-            o.2 = 1;
-        }
-        let cur = self.cur_fn.replace(f);
-        self.check_fn_in(f, ast);
-        self.cur_fn = cur;
-    }
-
-    fn check_fn_in(&mut self, f: FnId, ast: &mut Ast) {
-        let info = &self.fninfo[f.0 as usize];
-        let (Some(sp), file) = (info.body, info.file) else { return };
-        let ed = self.opts.edition;
-        let d0 = self.diags.len();
-        let e = crate::syntax::parse_body(&self.srcs[file.0 as usize], sp, file, ed, ast, &mut self.sy, &mut self.diags);
-        // G77: its parameters' patterns, into the body's Ast
-        let mut pats = Vec::new();
-        for (_, i, psp) in self.param_pats.iter().filter(|x| x.0 == f).copied().collect::<Vec<_>>() {
-            if let Some(p) = crate::syntax::parse_pat(&self.srcs[file.0 as usize], psp, file, ed, ast, &mut self.sy, &mut self.diags) {
-                pats.push((i, p));
-            }
-        }
-        // this body's parse errors (earlier bodies' errors don't stop it)
-        if crate::syntax::has_errors(&self.diags[d0..]) {
-            self.errors += 1;
-            return;
-        }
-        self.probe(crate::sema::Phase::BodyParsed(f));
-        // the tables and inference variables of the last body, reused
-        let mut tables = core::mem::take(&mut self.tables_scratch);
-        let errors0 = self.errors;
-        {
-            let mut ck = Ck::new(self, ast, &mut tables, f);
-            ck.t.param_pats = pats;
-            ck.check_body(f, e);
-            let mut inf = core::mem::take(&mut ck.inf);
-            inf.trim();
-            ck.s.infer_scratch = inf;
-        }
-        self.probe(crate::sema::Phase::BodyChecked(f));
-        if self.errors == errors0 {
-            let body = crate::ir::build::build_fn(self, ast, &tables, f, e);
-            if self.opaques.iter().any(|o| o.0 == f) {
-                self.hidden_regions(f);
-            }
-            // (G215: the closures' obligations before the body goes in: a
-            // `.clone()` of a closure that isn't Clone built a call to no
-            // impl)
-            if !self.closure_obligs.is_empty() {
-                self.check_closure_obligs(f);
-            }
-            if self.errors == errors0 {
-                self.push_body(body);
-            }
-            // (G199: or building its IR: its last expression)
-            self.overflow_err(file, ast.exprs.last().map_or(sp, |x| x.sp));
-        }
-        self.closure_obligs.clear();
-        tables.trim();
-        self.tables_scratch = tables;
-    }
-
     /// `t: tr<args>` doesn't hold: E0277.
     pub fn unmet_bound(&mut self, file: FileId, sp: Sp, t: TyId, tr: u32, args: &[TyId]) {
         if self.overflow_err(file, sp) {
@@ -475,7 +408,7 @@ impl Sema {
     /// The obligations about the closures of `f`'s body, once its IR (and
     /// so their kinds and captures) is built: a closure of kind K under a
     /// bound of kind B needs K <= B (E0525).
-    fn check_closure_obligs(&mut self, f: FnId) {
+    pub(super) fn check_closure_obligs(&mut self, f: FnId) {
         let bounds = self.fninfo[f.0 as usize].bounds.clone();
         let env = self.bound_closure(&bounds);
         let copy = self.tcx.func(f).copy_params;
@@ -494,22 +427,6 @@ impl Sema {
             }
             self.unmet_bound(file, sp, t, tr, &args);
         }
-    }
-
-    pub fn push_body(&mut self, mut body: crate::ir::Body) {
-        if !self.lazy.is_empty() {
-            self.need_refs(&mut body);
-        }
-        // (G199: not a body whose selections overflowed, E0275)
-        #[cfg(debug_assertions)]
-        if !self.sel_overflow {
-            if let Err(m) = crate::ir::validate::validate(&self.tcx, &body) {
-                let sym = self.tcx.func(body.func).symbol.clone();
-                let text = crate::ir::print::print_body(&self.tcx, &self.sy, &body);
-                panic!("tinyrust: invalid IR for {}: {}\n{}", sym, m, text);
-            }
-        }
-        self.bodies.push(body);
     }
 }
 
@@ -601,14 +518,19 @@ impl<'a> Ck<'a> {
         self.inf.shallow(t)
     }
 
-    /// The kind of `t` after following variables, or None for a variable.
-    fn kind_of(&self, t: TyId) -> Option<TyKind> {
+    /// Borrowed kind of `t` after following variables, or None for a variable.
+    fn kind_ref(&self, t: TyId) -> Option<&TyKind> {
         let t = self.sh(t);
         if is_var(t) {
             None
         } else {
-            Some(self.s.tcx.kind(t).clone())
+            Some(self.s.tcx.kind(t))
         }
+    }
+
+    /// The kind of `t` after following variables, or None for a variable.
+    fn kind_of(&self, t: TyId) -> Option<TyKind> {
+        self.kind_ref(t).cloned()
     }
 
     fn unify(&mut self, a: TyId, b: TyId) -> bool {
@@ -621,7 +543,7 @@ impl<'a> Ck<'a> {
 
     // ------------------------------------------------------------ the body
 
-    fn check_body(&mut self, f: FnId, body: ExprId) {
+    pub(super) fn check_body(&mut self, f: FnId, body: ExprId) {
         let params = self.s.src_params(f).to_vec();
         let infos = self.s.fninfo[f.0 as usize].params.clone();
         for (i, p) in infos.iter().enumerate() {
@@ -788,7 +710,7 @@ impl<'a> Ck<'a> {
             // a `&mut` place used where `&mut` is expected: reborrow it, as
             // rustc does, so that it isn't moved
             // (two-phase for call arguments, as rustc's AllowTwoPhase)
-            if let Some(TyKind::Ref(Mutbl::Mut, _)) = self.kind_of(a) {
+            if let Some(&TyKind::Ref(Mutbl::Mut, _)) = self.kind_ref(a) {
                 if is_place(self.ast, e) {
                     let autoref = if self.in_args { 3 } else { 2 };
                     self.t.adj[e.index()] = Adjust { derefs: 1, autoref, ..Adjust::default() };
@@ -797,8 +719,8 @@ impl<'a> Ck<'a> {
             }
             // a dyn pointer as the same (3.4.8): a `Cast(PtrToPtr)`, so that
             // borrowck may shorten its object lifetime, even behind `&mut`
-            if let Some(TyKind::Ref(_, x) | TyKind::RawPtr(_, x)) = self.kind_of(a) {
-                if matches!(self.kind_of(x), Some(TyKind::Dyn(..))) {
+            if let Some(&TyKind::Ref(_, x) | &TyKind::RawPtr(_, x)) = self.kind_ref(a) {
+                if matches!(self.kind_ref(x), Some(TyKind::Dyn(..))) {
                     self.t.adj[e.index()].dyn_ = true;
                     self.t.margs.push((e.index() as u32 | DYN_KEY, alloc::vec![t]));
                 }
@@ -811,86 +733,96 @@ impl<'a> Ck<'a> {
         if self.dyn_coerce(e, a, t) {
             return true;
         }
-        if let (Some(ka), Some(kt)) = (self.kind_of(a), self.kind_of(t)) {
-            match (&ka, &kt) {
-                (TyKind::Ref(ma, x), TyKind::Ref(mt, y)) if !(*ma == Mutbl::Not && *mt == Mutbl::Mut) => {
-                    let (x, y, ma, mt) = (*x, *y, *ma, *mt);
-                    // &[T; N] -> &[T]
-                    if let (Some(TyKind::Array(ex, _)), Some(TyKind::Slice(ey))) = (self.kind_of(x), self.kind_of(y)) {
-                        if self.unify(ex, ey) {
-                            let mut adj = Adjust { unsize: true, ..Adjust::default() };
-                            if ma != mt {
-                                adj.derefs = 1;
-                                adj.autoref = 1;
-                            }
-                            self.t.adj[e.index()] = adj;
-                            return true;
+        enum CoercePair {
+            RefRef(Mutbl, TyId, Mutbl, TyId),
+            ToPtr(bool, Mutbl, TyId, Mutbl, TyId),
+            ClosureToFn(crate::ty::ClosureId, Vec<TyId>),
+            FnDefToFn(FnId, Vec<TyId>),
+            None,
+        }
+        let pair = match (self.kind_ref(a), self.kind_ref(t)) {
+            (Some(&TyKind::Ref(ma, x)), Some(&TyKind::Ref(mt, y))) if !(ma == Mutbl::Not && mt == Mutbl::Mut) => CoercePair::RefRef(ma, x, mt, y),
+            (Some(&TyKind::Ref(ma, x)), Some(&TyKind::RawPtr(mt, y))) if ma == Mutbl::Mut || mt == Mutbl::Not => CoercePair::ToPtr(true, ma, x, mt, y),
+            (Some(&TyKind::RawPtr(ma, x)), Some(&TyKind::RawPtr(mt, y))) if ma == Mutbl::Mut && mt == Mutbl::Not => CoercePair::ToPtr(false, ma, x, mt, y),
+            (Some(TyKind::Closure(c, xs)), Some(TyKind::FnPtr(..))) if self.t.closures.iter().any(|x| x.id == *c) => CoercePair::ClosureToFn(*c, xs.clone()),
+            (Some(TyKind::FnDef(f, args)), Some(TyKind::FnPtr(..))) => CoercePair::FnDefToFn(*f, args.clone()),
+            _ => CoercePair::None,
+        };
+        match pair {
+            CoercePair::RefRef(ma, x, mt, y) => {
+                // &[T; N] -> &[T]
+                if let (Some(&TyKind::Array(ex, _)), Some(&TyKind::Slice(ey))) = (self.kind_ref(x), self.kind_ref(y)) {
+                    if self.unify(ex, ey) {
+                        let mut adj = Adjust { unsize: true, ..Adjust::default() };
+                        if ma != mt {
+                            adj.derefs = 1;
+                            adj.autoref = 1;
                         }
-                    }
-                    // &mut T -> &T (a reborrow)
-                    if ma == Mutbl::Mut && self.unify(x, y) {
-                        let m = if mt == Mutbl::Not { 1 } else if self.in_args { 3 } else { 2 };
-                        self.t.adj[e.index()] = Adjust { derefs: 1, autoref: m, ..Adjust::default() };
-                        if m >= 2 {
-                            self.mark_mut(e);
-                        }
+                        self.t.adj[e.index()] = adj;
                         return true;
-                    }
-                    if ma == mt && self.unify(x, y) {
-                        return true;
-                    }
-                    // &&T -> &T, &Box<T> -> &T, &Vec<T> -> &[T], &String -> &str
-                    // (deref coercion)
-                    let mut inner = x;
-                    let mut n = 0u8;
-                    while let Some(z) = self.deref_once(inner).filter(|_| n < 8) {
-                        n += 1;
-                        if self.unify(z, y) {
-                            self.t.adj[e.index()] = Adjust { derefs: n + 1, autoref: if mt == Mutbl::Mut { 2 } else { 1 }, ..Adjust::default() };
-                            if mt == Mutbl::Mut {
-                                self.mark_mut(e);
-                            }
-                            return true;
-                        }
-                        inner = z;
                     }
                 }
-                // &mut T -> *mut T, &T -> *const T (a reborrow, then the
-                // pointer), *mut T -> *const T
-                (TyKind::Ref(ma, x) | TyKind::RawPtr(ma, x), TyKind::RawPtr(mt, y)) if (if matches!(ka, TyKind::Ref(..)) { *ma == Mutbl::Mut || *mt == Mutbl::Not } else { *ma == Mutbl::Mut && *mt == Mutbl::Not }) && self.unify(*x, *y) => {
-                    let mt = *mt;
-                    let mut adj = Adjust { ptr: true, ..Adjust::default() };
-                    if matches!(ka, TyKind::Ref(..)) {
-                        (adj.derefs, adj.autoref) = (1, 1 + (mt == Mutbl::Mut) as u8);
+                // &mut T -> &T (a reborrow)
+                if ma == Mutbl::Mut && self.unify(x, y) {
+                    let m = if mt == Mutbl::Not { 1 } else if self.in_args { 3 } else { 2 };
+                    self.t.adj[e.index()] = Adjust { derefs: 1, autoref: m, ..Adjust::default() };
+                    if m >= 2 {
+                        self.mark_mut(e);
+                    }
+                    return true;
+                }
+                if ma == mt && self.unify(x, y) {
+                    return true;
+                }
+                // &&T -> &T, &Box<T> -> &T, &Vec<T> -> &[T], &String -> &str
+                // (deref coercion)
+                let mut inner = x;
+                let mut n = 0u8;
+                while let Some(z) = self.deref_once(inner).filter(|_| n < 8) {
+                    n += 1;
+                    if self.unify(z, y) {
+                        self.t.adj[e.index()] = Adjust { derefs: n + 1, autoref: if mt == Mutbl::Mut { 2 } else { 1 }, ..Adjust::default() };
                         if mt == Mutbl::Mut {
                             self.mark_mut(e);
                         }
+                        return true;
                     }
-                    self.t.adj[e.index()] = adj;
-                    return true;
+                    inner = z;
                 }
-                // G80: a closure of this body (its captures are checked
-                // with its IR: E0308 if it has any)
-                (TyKind::Closure(c, xs), TyKind::FnPtr(..)) if self.t.closures.iter().any(|x| x.id == *c) => {
-                    let (c, xs) = (*c, xs.clone());
-                    if let Some((ps, r)) = self.closure_sig(c, &xs) {
-                        let fp = self.mk(TyKind::FnPtr(ps, r));
-                        if self.unify(fp, t) {
-                            self.t.adj[e.index()] = Adjust { reify: true, ..Adjust::default() };
-                            return true;
-                        }
+            }
+            // &mut T -> *mut T, &T -> *const T (a reborrow, then the
+            // pointer), *mut T -> *const T
+            CoercePair::ToPtr(is_ref, _ma, x, mt, y) if self.unify(x, y) => {
+                let mut adj = Adjust { ptr: true, ..Adjust::default() };
+                if is_ref {
+                    (adj.derefs, adj.autoref) = (1, 1 + (mt == Mutbl::Mut) as u8);
+                    if mt == Mutbl::Mut {
+                        self.mark_mut(e);
                     }
                 }
-                (TyKind::FnDef(f, args), TyKind::FnPtr(..)) => {
-                    let (ps, r) = self.sig_of(*f, args);
+                self.t.adj[e.index()] = adj;
+                return true;
+            }
+            // G80: a closure of this body (its captures are checked
+            // with its IR: E0308 if it has any)
+            CoercePair::ClosureToFn(c, xs) => {
+                if let Some((ps, r)) = self.closure_sig(c, &xs) {
                     let fp = self.mk(TyKind::FnPtr(ps, r));
                     if self.unify(fp, t) {
                         self.t.adj[e.index()] = Adjust { reify: true, ..Adjust::default() };
                         return true;
                     }
                 }
-                _ => {}
             }
+            CoercePair::FnDefToFn(f, args) => {
+                let (ps, r) = self.sig_of(f, &args);
+                let fp = self.mk(TyKind::FnPtr(ps, r));
+                if self.unify(fp, t) {
+                    self.t.adj[e.index()] = Adjust { reify: true, ..Adjust::default() };
+                    return true;
+                }
+            }
+            _ => {}
         }
         if self.unify(a, t) {
             return true;
@@ -905,13 +837,18 @@ impl<'a> Ck<'a> {
     /// when it surely fails (`&Box<dyn Tr>` derefs to `&dyn Tr` instead).
     fn dyn_coerce(&mut self, e: ExprId, a: TyId, t: TyId) -> bool {
         // (a `&mut` reborrowed, so that it isn't moved)
-        let (x, y, mt, re) = match (self.kind_of(a), self.kind_of(t)) {
-            (Some(k @ (TyKind::Ref(ma, x) | TyKind::RawPtr(ma, x))), Some(TyKind::Ref(mt, y) | TyKind::RawPtr(mt, y))) if ma == Mutbl::Mut || mt == Mutbl::Not => (x, y, mt, ma == Mutbl::Mut && matches!(k, TyKind::Ref(..))),
-            (Some(TyKind::Adt(p, xs)), Some(TyKind::Adt(q, ys))) if p == q && Some(p) == self.s.tcx.lang.boxed && xs.len() == 1 && ys.len() == 1 => (xs[0], ys[0], Mutbl::Not, false),
+        let (x, y, mt, re) = match (self.kind_ref(a), self.kind_ref(t)) {
+            (Some(&TyKind::Ref(ma, x)), Some(&TyKind::Ref(mt, y) | &TyKind::RawPtr(mt, y))) if ma == Mutbl::Mut || mt == Mutbl::Not => (x, y, mt, ma == Mutbl::Mut),
+            (Some(&TyKind::RawPtr(ma, x)), Some(&TyKind::Ref(mt, y) | &TyKind::RawPtr(mt, y))) if ma == Mutbl::Mut || mt == Mutbl::Not => (x, y, mt, false),
+            (Some(TyKind::Adt(p, xs)), Some(TyKind::Adt(q, ys))) if p == q && Some(*p) == self.s.tcx.lang.boxed && xs.len() == 1 && ys.len() == 1 => (xs[0], ys[0], Mutbl::Not, false),
             _ => return false,
         };
-        let (Some(TyKind::Dyn(tr, args)), x) = (self.kind_of(y), self.sh(x)) else { return false };
-        if matches!(self.kind_of(x), Some(TyKind::Dyn(..))) {
+        let (tr, args) = match self.kind_ref(y) {
+            Some(TyKind::Dyn(tr, args)) => (*tr, args.clone()),
+            _ => return false,
+        };
+        let x = self.sh(x);
+        if matches!(self.kind_ref(x), Some(TyKind::Dyn(..))) {
             if x != y {
                 let sp = self.ast[e].sp;
                 self.s.unsupported(self.file, sp, "this use of a `dyn`");
@@ -924,7 +861,7 @@ impl<'a> Ck<'a> {
         let known = !self.inf.has_vars(&self.s.tcx, x) && !self.s.mentions_pending(x);
         if !known || self.s.select(x, tr, &args, &self.env, self.copy).is_none() {
             // (E0277 then, unless a deref coercion may apply)
-            if known && !matches!(self.kind_of(a), Some(TyKind::Adt(..))) && self.deref_once(x).is_some() {
+            if known && !matches!(self.kind_ref(a), Some(TyKind::Adt(..))) && self.deref_once(x).is_some() {
                 return false;
             }
             let sp = self.ast[e].sp;
@@ -1116,7 +1053,7 @@ impl<'a> Ck<'a> {
                             self.mismatch(self.ast[b].sp, ta, tb);
                         }
                         let t = self.sh(ta);
-                        if !(self.inf.var_kind(t) == Some(VarKind::Int) || matches!(self.kind_of(t), Some(TyKind::Int(_)) | Some(TyKind::Char))) {
+                        if !(self.inf.var_kind(t) == Some(VarKind::Int) || matches!(self.kind_ref(t), Some(TyKind::Int(_)) | Some(TyKind::Char))) {
                             let m = cat(&["`", &self.tys(t), "` is not an iterator"]);
                             self.err(self.ast[iter].sp, "E0277", m);
                         }
@@ -1453,7 +1390,7 @@ impl<'a> Ck<'a> {
                 }
                 if let Some(t) = exp {
                     let t = self.sh(t);
-                    if self.inf.var_kind(t) == Some(VarKind::Int) || matches!(self.kind_of(t), Some(TyKind::Int(_))) {
+                    if self.inf.var_kind(t) == Some(VarKind::Int) || matches!(self.kind_ref(t), Some(TyKind::Int(_))) {
                         return t;
                     }
                 }
@@ -1465,7 +1402,7 @@ impl<'a> Ck<'a> {
                 _ => {
                     if let Some(t) = exp {
                         let t = self.sh(t);
-                        if self.inf.var_kind(t) == Some(VarKind::Float) || matches!(self.kind_of(t), Some(TyKind::Float(_))) {
+                        if self.inf.var_kind(t) == Some(VarKind::Float) || matches!(self.kind_ref(t), Some(TyKind::Float(_))) {
                             return t;
                         }
                     }
@@ -1835,7 +1772,7 @@ impl<'a> Ck<'a> {
                 self.mk(TyKind::FnPtr(alloc::vec![p.i32_], p.never))
             }
             // an impl's const parameter (plan 3.9), G153: its value, a usize
-            Def::Prim(t) if matches!(self.kind_of(t), Some(TyKind::Param(_))) => {
+            Def::Prim(t) if matches!(self.kind_ref(t), Some(TyKind::Param(_))) => {
                 let Some(TyKind::Param(i)) = self.kind_of(t) else { return self.err_ty() };
                 self.t.res[e.index()] = Res::ConstParam(i);
                 self.s.p.usize_
@@ -1849,7 +1786,7 @@ impl<'a> Ck<'a> {
 
     fn need_int(&mut self, e: ExprId, t: TyId) {
         let t = self.sh(t);
-        if self.inf.var_kind(t) == Some(VarKind::Int) || matches!(self.kind_of(t), Some(TyKind::Int(_))) || self.inf.var_kind(t) == Some(VarKind::Gen) {
+        if self.inf.var_kind(t) == Some(VarKind::Int) || matches!(self.kind_ref(t), Some(TyKind::Int(_))) || self.inf.var_kind(t) == Some(VarKind::Gen) {
             return;
         }
         let m = cat(&["expected an integer, found `", &self.tys(t), "`"]);
@@ -1872,7 +1809,7 @@ impl<'a> Ck<'a> {
     fn op_err(&mut self, sp: Sp, op: AB, a: TyId, b: TyId) {
         let num = |ck: &Self, t: TyId| {
             let t = ck.sh(t);
-            matches!(ck.inf.var_kind(t), Some(VarKind::Int | VarKind::Float)) || matches!(ck.kind_of(t), Some(TyKind::Int(_) | TyKind::Float(_)))
+            matches!(ck.inf.var_kind(t), Some(VarKind::Int | VarKind::Float)) || matches!(ck.kind_ref(t), Some(TyKind::Int(_) | TyKind::Float(_)))
         };
         if num(self, a) && num(self, b) {
             // rustc: the operator's impl for `a` wants `a` on the right too
@@ -1907,10 +1844,10 @@ impl<'a> Ck<'a> {
     fn deref_scalar(&mut self, e: ExprId, t: TyId) -> TyId {
         let mut t = self.sh(t);
         let mut n = 0u8;
-        while let Some(TyKind::Ref(_, x)) = self.kind_of(t) {
+        while let Some(&TyKind::Ref(_, x)) = self.kind_ref(t) {
             let xs = self.sh(x);
             let scalar = matches!(self.inf.var_kind(xs), Some(VarKind::Int) | Some(VarKind::Float))
-                || matches!(self.kind_of(xs), Some(TyKind::Int(_)) | Some(TyKind::Float(_)) | Some(TyKind::Bool) | Some(TyKind::Char) | Some(TyKind::Ref(..)));
+                || matches!(self.kind_ref(xs), Some(TyKind::Int(_)) | Some(TyKind::Float(_)) | Some(TyKind::Bool) | Some(TyKind::Char) | Some(TyKind::Ref(..)));
             if !scalar {
                 break;
             }
@@ -1926,7 +1863,7 @@ impl<'a> Ck<'a> {
     /// Whether `t` is `&[T]` or `&mut [T]`.
     fn is_slice_ref(&mut self, t: TyId) -> bool {
         match self.kind_of(t) {
-            Some(TyKind::Ref(_, x)) => matches!(self.kind_of(x), Some(TyKind::Slice(_))),
+            Some(TyKind::Ref(_, x)) => matches!(self.kind_ref(x), Some(TyKind::Slice(_))),
             _ => false,
         }
     }
@@ -2004,7 +1941,7 @@ impl<'a> Ck<'a> {
     /// a type parameter, a reference left after `deref_scalar` (not a
     /// scalar, nor an inference variable).
     fn overloadable(&mut self, t: TyId) -> bool {
-        matches!(self.kind_of(t), Some(TyKind::Adt(..) | TyKind::Param(_) | TyKind::Ref(..)))
+        matches!(self.kind_ref(t), Some(TyKind::Adt(..) | TyKind::Param(_) | TyKind::Ref(..)))
     }
 
     /// The right operand `b` of std::ops trait `which` on `t`: with one impl
@@ -2047,7 +1984,7 @@ impl<'a> Ck<'a> {
     /// inference variables left, an obligation, checked at the end.
     fn cmp_ok(&mut self, tr: Option<u32>, sp: Sp, t: TyId) -> bool {
         let st = self.sh(t);
-        if is_var(st) || matches!(self.kind_of(st), Some(TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char)) {
+        if is_var(st) || matches!(self.kind_ref(st), Some(TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char)) {
             return true;
         }
         let Some(tr) = tr else { return self.comparable(t, AB::Eq) };
@@ -2081,7 +2018,7 @@ impl<'a> Ck<'a> {
         // is a std impl's, below)
         let mixed = matches!(op, AB::Eq | AB::Ne) && !self.unify(ta, tb) && {
             let (sa, sb) = (self.is_slice_ref(ta), self.is_slice_ref(tb));
-            let (ra, rb) = (matches!(self.kind_of(ta), Some(TyKind::Ref(..))), matches!(self.kind_of(tb), Some(TyKind::Ref(..))));
+            let (ra, rb) = (matches!(self.kind_ref(ta), Some(TyKind::Ref(..))), matches!(self.kind_ref(tb), Some(TyKind::Ref(..))));
             if sa && !sb && rb && self.coerce(b, tb, ta) {
                 true
             } else if sb && !sa && ra && self.coerce(a, ta, tb) {
@@ -2110,7 +2047,7 @@ impl<'a> Ck<'a> {
             // `&s == t` (String, str): core's `PartialEq<&B> for &A` (and
             // PartialOrd's), as `A: PartialEq<B>` past equal references
             let (mut pa, mut pb) = (ta, tb);
-            while let (Some(TyKind::Ref(_, x)), Some(TyKind::Ref(_, y))) = (self.kind_of(pa), self.kind_of(pb)) {
+            while let (Some(&TyKind::Ref(_, x)), Some(&TyKind::Ref(_, y))) = (self.kind_ref(pa), self.kind_ref(pb)) {
                 (pa, pb) = (x, y);
             }
             // `s == "abc"`: a user `impl PartialEq<B> for A`
@@ -2165,12 +2102,22 @@ impl<'a> Ck<'a> {
     /// The impls of `tr` that may apply to `t`, by Self and by the trait
     /// arguments `args` (a prefix; none: any).
     fn impls_for(&mut self, tr: u32, t: TyId, args: &[TyId]) -> Vec<usize> {
-        let mut v: Vec<usize> = (0..self.s.impls.len())
-            .filter(|&i| {
-                // (the head first: a library impl decodes only if it may apply)
-                self.s.impls.tr(i) == tr && self.may_match(self.s.impls.self_ty(i), t) && self.s.impls[i].trait_args.iter().zip(args.iter()).all(|(&p, &a)| self.may_match(p, a))
-            })
-            .collect();
+        let mut v: Vec<usize> = Vec::new();
+        let st = self.sh(t);
+        let ty_key = if is_var(st) { u32::MAX } else { crate::ty::ty_head_key(&self.s.tcx, st) };
+        let mut cur = self.s.impls.first_for(tr);
+        while cur != u32::MAX {
+            let i = cur as usize;
+            let (next, hk) = self.s.impls.link_of(i);
+            cur = next;
+            if ty_key != u32::MAX && hk != 0 && hk != ty_key {
+                continue;
+            }
+            // (the head first: a library impl decodes only if it may apply)
+            if self.may_match(self.s.impls.self_ty(i), t) && self.s.impls[i].trait_args.iter().zip(args.iter()).all(|(&p, &a)| self.may_match(p, a)) {
+                v.push(i);
+            }
+        }
         // (not one whose bounds fail for a known `t`: a blanket impl
         // beside a type's own, or beside a parameter's bound)
         if !self.inf.has_vars(&self.s.tcx, t) {
@@ -2193,8 +2140,16 @@ impl<'a> Ck<'a> {
     /// know every compiler-known impl, derive(Hash)'s, of an ADT's bound).
     fn blanket_fails(&self, i: usize, t: TyId) -> bool {
         let st = self.s.impls.self_ty(i);
-        let mut binds = alloc::vec![None; self.s.impls.generics(i) as usize];
-        if !self.may_bind(st, t, &mut binds) {
+        let n = self.s.impls.generics(i) as usize;
+        let mut stack_binds = [None; 8];
+        let mut heap_binds = Vec::new();
+        let binds: &mut [Option<TyId>] = if n <= 8 {
+            &mut stack_binds[..n]
+        } else {
+            heap_binds.resize(n, None);
+            &mut heap_binds
+        };
+        if !self.may_bind(st, t, binds) {
             return false;
         }
         // (G220: any self type, `impl<I: Marker> It for Box<I>` at
@@ -2218,16 +2173,36 @@ impl<'a> Ck<'a> {
         if tr == super::traits::COPY || s.compiler_known(tr) || self.env.iter().any(|e| e.tr == tr) {
             return true;
         }
-        (0..s.impls.len()).any(|j| {
-            if s.impls.tr(j) != tr {
-                return false;
+        let st = self.sh(t);
+        let ty_key = if is_var(st) { u32::MAX } else { crate::ty::ty_head_key(&s.tcx, st) };
+        let mut cur = s.impls.first_for(tr);
+        while cur != u32::MAX {
+            let j = cur as usize;
+            let (next, hk) = s.impls.link_of(j);
+            cur = next;
+            if ty_key != u32::MAX && hk != 0 && hk != ty_key {
+                continue;
             }
-            let mut binds = alloc::vec![None; s.impls.generics(j) as usize];
-            self.may_bind(s.impls.self_ty(j), t, &mut binds) && (depth == 0 || s.impls[j].bounds.iter().all(|b| match *s.tcx.kind(b.ty) {
-                TyKind::Param(q) => binds.get(q as usize).copied().flatten().is_none_or(|bt| self.may_hold(b.tr, bt, depth - 1)),
-                _ => true,
-            }))
-        })
+            let n = s.impls.generics(j) as usize;
+            let mut stack_binds = [None; 8];
+            let mut heap_binds = Vec::new();
+            let binds: &mut [Option<TyId>] = if n <= 8 {
+                &mut stack_binds[..n]
+            } else {
+                heap_binds.resize(n, None);
+                &mut heap_binds
+            };
+            if self.may_bind(s.impls.self_ty(j), t, binds)
+                && (depth == 0
+                    || s.impls[j].bounds.iter().all(|b| match *s.tcx.kind(b.ty) {
+                        TyKind::Param(q) => binds.get(q as usize).copied().flatten().is_none_or(|bt| self.may_hold(b.tr, bt, depth - 1)),
+                        _ => true,
+                    }))
+            {
+                return true;
+            }
+        }
+        false
     }
 
     /// may_match, binding the impl parameters of `pat` (below
@@ -2239,9 +2214,9 @@ impl<'a> Ck<'a> {
             }
             return true;
         }
-        let Some(kt) = self.kind_of(t) else { return self.may_match(pat, t) };
-        match (self.s.tcx.kind(pat).clone(), kt) {
-            (TyKind::Ref(m, x), TyKind::Ref(n, y)) | (TyKind::RawPtr(m, x), TyKind::RawPtr(n, y)) => m == n && self.may_bind(x, y, binds),
+        let Some(kt) = self.kind_ref(t) else { return self.may_match(pat, t) };
+        match (self.s.tcx.kind(pat), kt) {
+            (&TyKind::Ref(m, x), &TyKind::Ref(n, y)) | (&TyKind::RawPtr(m, x), &TyKind::RawPtr(n, y)) => m == n && self.may_bind(x, y, binds),
             (TyKind::Adt(a, xs), TyKind::Adt(b, ys)) => a == b && xs.iter().zip(ys.iter()).all(|(&x, &y)| self.may_bind(x, y, binds)),
             _ => self.may_match(pat, t),
         }
@@ -2273,17 +2248,25 @@ impl<'a> Ck<'a> {
     /// trait arguments with `args` (as many as there are). The variables,
     /// the trait arguments, and whether all unified.
     fn impl_at(&mut self, i: usize, t: TyId, args: &[TyId]) -> (Vec<TyId>, Vec<TyId>, bool) {
-        let mut iv: Vec<TyId> = (0..self.s.impls[i].generics).map(|_| self.inf.new_var(VarKind::Gen)).collect();
+        let ng = self.s.impls[i].generics as usize;
+        let mut iv: Vec<TyId> = (0..ng).map(|_| self.inf.new_var(VarKind::Gen)).collect();
         // its const parameters first (plan 3.9: a length is no variable)
-        let mut lens = alloc::vec![None; iv.len()];
-        self.bind_lens(self.s.impls[i].self_ty, t, &mut lens);
-        for (&p, &a) in self.s.impls[i].trait_args.clone().iter().zip(args) {
-            self.bind_lens(p, a, &mut lens);
+        let mut slens = [None; 8];
+        let mut hlens = Vec::new();
+        let lens: &mut [Option<TyId>] = if ng <= 8 {
+            &mut slens[..ng]
+        } else {
+            hlens.resize(ng, None);
+            &mut hlens
+        };
+        self.bind_lens(self.s.impls[i].self_ty, t, lens);
+        for (&p, &a) in self.s.impls[i].trait_args.iter().zip(args) {
+            self.bind_lens(p, a, lens);
         }
         // a const parameter whose array is still a variable: the types
         // with its length are left to that variable
         let mut open = 0u64;
-        for (j, (v, l)) in iv.iter_mut().zip(lens).enumerate() {
+        for (j, (v, &l)) in iv.iter_mut().zip(lens.iter()).enumerate() {
             match l {
                 Some(c) => *v = c,
                 None => open |= 1u64 << j.min(63),
@@ -2296,8 +2279,10 @@ impl<'a> Ck<'a> {
             let st = self.s.tcx.subst(pat, &iv);
             self.unify(st, t)
         };
-        let mut ta = Vec::new();
-        for (j, x) in self.s.impls[i].trait_args.clone().into_iter().enumerate() {
+        let nta = self.s.impls[i].trait_args.len();
+        let mut ta = Vec::with_capacity(nta);
+        for j in 0..nta {
+            let x = self.s.impls[i].trait_args[j];
             let a = args.get(j).copied().unwrap_or_else(|| self.inf.new_var(VarKind::Gen));
             if super::traits::any_marker(&self.s.tcx, x, open) {
                 ok &= self.may_match(x, a);
@@ -2344,7 +2329,7 @@ impl<'a> Ck<'a> {
             }
             (&TyKind::Ref(_, x) | &TyKind::RawPtr(_, x) | &TyKind::Slice(x), &TyKind::Ref(_, y) | &TyKind::RawPtr(_, y) | &TyKind::Slice(y)) => self.bind_lens(x, y, out),
             (TyKind::Adt(_, xs) | TyKind::Tuple(xs), TyKind::Adt(_, ys) | TyKind::Tuple(ys)) => {
-                for (&x, &y) in xs.clone().iter().zip(ys.clone().iter()) {
+                for (&x, &y) in xs.iter().zip(ys.iter()) {
                     self.bind_lens(x, y, out);
                 }
             }
@@ -2544,7 +2529,7 @@ impl<'a> Ck<'a> {
                 }
                 _ => ("E0605", cat(&["non-primitive cast: `", &self.tys(from), "` as `", &self.tys(to), "`"])),
             };
-            if code == "E0606" && matches!(self.kind_of(to), Some(TyKind::Char)) {
+            if code == "E0606" && matches!(self.kind_ref(to), Some(TyKind::Char)) {
                 self.err(self.ast[e].sp, "E0604", String::from("only `u8` can be cast as `char`, not this type"));
             } else {
                 self.err(self.ast[e].sp, code, m);
@@ -2966,7 +2951,18 @@ impl<'a> Ck<'a> {
 
     /// Whether some impl of `tr`, or a bound, may be for `t`.
     fn has_impl_of(&self, tr: u32, t: TyId) -> bool {
-        self.env.iter().any(|b| b.ty == t && b.tr == tr) || (0..self.s.impls.len()).any(|i| self.s.impls.tr(i) == tr && self.may_match(self.s.impls.self_ty(i), t))
+        if self.env.iter().any(|b| b.ty == t && b.tr == tr) {
+            return true;
+        }
+        let mut cur = self.s.impls.first_for(tr);
+        while cur != u32::MAX {
+            let i = cur as usize;
+            cur = self.s.impls.next_for(i);
+            if self.may_match(self.s.impls.self_ty(i), t) {
+                return true;
+            }
+        }
+        false
     }
 
     /// `e` (a place) is used mutably, and so are the places it is made of
@@ -2978,7 +2974,7 @@ impl<'a> Ck<'a> {
                 ExprKind::Paren(x) | ExprKind::Field(x, _) | ExprKind::Index(x, _) => x,
                 // through a reference the referent's place isn't the
                 // reference's (`*r = 1` doesn't need `r` mutable)
-                ExprKind::Unary(AU::Deref, x) if !matches!(self.kind_of(self.t.ty[x.index()]), Some(TyKind::Ref(..) | TyKind::RawPtr(..))) => x,
+                ExprKind::Unary(AU::Deref, x) if !matches!(self.kind_ref(self.t.ty[x.index()]), Some(TyKind::Ref(..) | TyKind::RawPtr(..))) => x,
                 _ => return,
             };
         }
@@ -3129,7 +3125,7 @@ impl<'a> Ck<'a> {
                     }
                 }
                 Some(TyKind::Str) | Some(TyKind::Slice(_)) | Some(TyKind::Array(..)) => {
-                    let is_str = matches!(self.kind_of(st), Some(TyKind::Str));
+                    let is_str = matches!(self.kind_ref(st), Some(TyKind::Str));
                     let b = match self.s.sy.get(mc.name) {
                         b"len" => Some(Builtin::Len),
                         b"is_empty" => Some(Builtin::IsEmpty),
@@ -3137,7 +3133,7 @@ impl<'a> Ck<'a> {
                         _ => None,
                     };
                     if let Some(b) = b {
-                        let unsize = matches!(self.kind_of(st), Some(TyKind::Array(..)));
+                        let unsize = matches!(self.kind_ref(st), Some(TyKind::Array(..)));
                         self.t.adj[mc.recv.index()] = Adjust { derefs: i as u8, autoref: 1, unsize, ..Adjust::default() };
                         self.t.res[e.index()] = Res::Builtin(b);
                         self.args(e, &[], &args, "method");
@@ -3887,7 +3883,7 @@ impl<'a> Ck<'a> {
                     Some(TyKind::Ref(m, x)) => {
                         // a str literal pattern stops at &str
                         if let PatKind::Lit(_) = pt.kind {
-                            if matches!(self.kind_of(x), Some(TyKind::Str)) {
+                            if matches!(self.kind_ref(x), Some(TyKind::Str)) {
                                 break;
                             }
                         }
@@ -3984,7 +3980,7 @@ impl<'a> Ck<'a> {
                     }
                 }
                 let ts = self.sh(t);
-                let ok = self.inf.var_kind(ts).is_some() || matches!(self.kind_of(ts), Some(TyKind::Int(_) | TyKind::Char));
+                let ok = self.inf.var_kind(ts).is_some() || matches!(self.kind_ref(ts), Some(TyKind::Int(_) | TyKind::Char));
                 if !ok {
                     self.err(sp, "E0029", String::from("only `char` and numeric types are allowed in range patterns"));
                 }
@@ -4125,7 +4121,7 @@ impl<'a> Ck<'a> {
     fn str_lit_needs_peel(&self, t: TyId) -> bool {
         // `&&str` against `"x"`: peel to `&str`
         match self.kind_of(t) {
-            Some(TyKind::Ref(_, x)) => matches!(self.kind_of(x), Some(TyKind::Ref(..))),
+            Some(TyKind::Ref(_, x)) => matches!(self.kind_ref(x), Some(TyKind::Ref(..))),
             _ => false,
         }
     }
@@ -4454,17 +4450,17 @@ impl<'a> Ck<'a> {
 
     fn is_int(&self, t: TyId) -> bool {
         let t = self.deref_all(t);
-        self.inf.var_kind(t) == Some(VarKind::Int) || matches!(self.kind_of(t), Some(TyKind::Int(_)))
+        self.inf.var_kind(t) == Some(VarKind::Int) || matches!(self.kind_ref(t), Some(TyKind::Int(_)))
     }
 
     fn is_num(&self, t: TyId) -> bool {
         let t = self.deref_all(t);
-        matches!(self.inf.var_kind(t), Some(VarKind::Int | VarKind::Float)) || matches!(self.kind_of(t), Some(TyKind::Int(_) | TyKind::Float(_)))
+        matches!(self.inf.var_kind(t), Some(VarKind::Int | VarKind::Float)) || matches!(self.kind_ref(t), Some(TyKind::Int(_) | TyKind::Float(_)))
     }
 
     fn deref_all(&self, t: TyId) -> TyId {
         let mut t = self.sh(t);
-        while let Some(TyKind::Ref(_, x)) = self.kind_of(t) {
+        while let Some(&TyKind::Ref(_, x)) = self.kind_ref(t) {
             t = self.sh(x);
         }
         t
@@ -4479,10 +4475,10 @@ impl<'a> Ck<'a> {
     /// cost 176 B).
     fn write_dst(&mut self, dst: ExprId, t: TyId) -> TyId {
         let mut x = t;
-        while let Some(TyKind::Ref(Mutbl::Mut, y)) = self.kind_of(x) {
+        while let Some(&TyKind::Ref(Mutbl::Mut, y)) = self.kind_ref(x) {
             x = y;
         }
-        let string = matches!(self.kind_of(x), Some(TyKind::Adt(a, _)) if Some(a) == self.s.lang_string);
+        let string = matches!(self.kind_ref(x), Some(&TyKind::Adt(a, _)) if Some(a) == self.s.lang_string);
         if string || !self.is_formatter_ref(t) {
             let io = self.s.io_lang[0].filter(|&w| !string && self.has_impl_of(w, x));
             let fin = self.s.adapter_fn(b"finish");
@@ -4576,23 +4572,27 @@ impl<'a> Ck<'a> {
     }
 
     fn select_pending(&mut self) {
+        if self.obligs.is_empty() {
+            return;
+        }
         let mut list: Vec<(TyId, u32, Vec<TyId>)> = self.obligs.iter().map(|o| (o.1, o.2, o.3.clone())).collect();
         let mut tried = alloc::vec![false; list.len()];
         loop {
             let mut progress = false;
             let mut k = 0;
             while k < list.len() {
-                let (t, tr, args) = list[k].clone();
                 if tried[k] {
                     k += 1;
                     continue;
                 }
+                let (t, tr) = (list[k].0, list[k].1);
                 let st = self.sh(t);
                 if is_var(st) {
                     // `{integer}: Tr` with Tr's one impl that may apply for
                     // an integer type (rustc's: `let y = 7; y.twice()`, impl
                     // for i64 only, makes y an i64); then as any other
                     if self.inf.var_kind(st).is_some_and(|v| matches!(v, VarKind::Int | VarKind::Float)) {
+                        let args = list[k].2.clone();
                         let hits = self.impls_for(tr, st, &args);
                         if let [i] = self.unifying(hits, t, &args)[..] {
                             let iv = self.impl_at(i, t, &args).0;
@@ -4610,6 +4610,7 @@ impl<'a> Ck<'a> {
                     continue;
                 }
                 tried[k] = true;
+                let args = core::mem::take(&mut list[k].2);
                 k += 1;
                 // an array's IntoIterator is its equivalent's (G3a): `[{integer}; 3]`
                 // as `Vec<{integer}>`
@@ -4676,7 +4677,7 @@ impl<'a> Ck<'a> {
                 // derived `PartialOrd<S>`) is beside the one written impl
                 // (`From<T> for T`, `PartialOrd<u16> for S`), so that one
                 // isn't the only one (from-run)
-                let scalar = matches!(self.kind_of(st), Some(TyKind::Int(_) | TyKind::Float(_) | TyKind::Char));
+                let scalar = matches!(self.kind_ref(st), Some(TyKind::Int(_) | TyKind::Float(_) | TyKind::Char));
                 let from = Some(tr) == self.s.from_trait;
                 // `Vec::from([1, 2])`: the array's element is the Vec's T
                 let elem = if from { self.s.from_array_elem(st) } else { None };
@@ -4745,11 +4746,11 @@ impl<'a> Ck<'a> {
         }
         // (From's: only the lossless scalar ones, an array into a collection)
         let known = if Some(tr) == self.s.from_trait {
-            matches!(self.kind_of(st), Some(TyKind::Int(_) | TyKind::Float(_) | TyKind::Char)) || self.s.from_array_elem(st).is_some()
+            matches!(self.kind_ref(st), Some(TyKind::Int(_) | TyKind::Float(_) | TyKind::Char)) || self.s.from_array_elem(st).is_some()
         } else {
             self.s.compiler_known(tr)
         };
-        if known || self.env.iter().any(|e| e.tr == tr) || matches!(self.kind_of(st), Some(TyKind::Dyn(..) | TyKind::Param(_) | TyKind::Closure(..))) {
+        if known || self.env.iter().any(|e| e.tr == tr) || matches!(self.kind_ref(st), Some(TyKind::Dyn(..) | TyKind::Param(_) | TyKind::Closure(..))) {
             return true;
         }
         let hits = self.impls_for(tr, st, args);
@@ -4797,8 +4798,8 @@ impl<'a> Ck<'a> {
     /// Whether impl pattern `pat` (its `Param`s wildcards) may match `t`
     /// (its unbound inference variables wildcards too).
     fn may_match(&self, pat: TyId, t: TyId) -> bool {
-        let kp = self.s.tcx.kind(pat).clone();
-        let Some(kt) = self.kind_of(t) else {
+        let kp = self.s.tcx.kind(pat);
+        let Some(kt) = self.kind_ref(t) else {
             // an integer (float) literal's type is an integer (float) type
             let st = self.inf.shallow(t);
             return match self.inf.var_kind(st) {
@@ -4809,9 +4810,9 @@ impl<'a> Ck<'a> {
         };
         match (kp, kt) {
             (TyKind::Param(_), _) => true,
-            (TyKind::Ref(m, x), TyKind::Ref(n, y)) | (TyKind::RawPtr(m, x), TyKind::RawPtr(n, y)) => m == n && self.may_match(x, y),
-            (TyKind::Array(x, n), TyKind::Array(y, k)) => (n == k || n.max(k) >= crate::ty::LENP) && self.may_match(x, y),
-            (TyKind::Slice(x), TyKind::Slice(y)) => self.may_match(x, y),
+            (&TyKind::Ref(m, x), &TyKind::Ref(n, y)) | (&TyKind::RawPtr(m, x), &TyKind::RawPtr(n, y)) => m == n && self.may_match(x, y),
+            (&TyKind::Array(x, n), &TyKind::Array(y, k)) => (n == k || n.max(k) >= crate::ty::LENP) && self.may_match(x, y),
+            (&TyKind::Slice(x), &TyKind::Slice(y)) => self.may_match(x, y),
             (TyKind::Tuple(xs), TyKind::Tuple(ys)) => xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(&x, &y)| self.may_match(x, y)),
             (TyKind::Adt(a, xs), TyKind::Adt(b, ys)) => a == b && xs.iter().zip(ys.iter()).all(|(&x, &y)| self.may_match(x, y)),
             (TyKind::Dyn(a, xs), TyKind::Dyn(b, ys)) => a == b && xs.iter().zip(ys.iter()).all(|(&x, &y)| self.may_match(x, y)),
@@ -4871,11 +4872,15 @@ impl<'a> Ck<'a> {
                 }
             }
         }
-        for tr in 0..self.s.traits.len() as u32 {
+        self.s.ensure_trait_item_index();
+        let mut node = self.s.first_trait_item(name);
+        while node != u32::MAX {
+            let (tr, i, next_node) = self.s.trait_item_nodes[node as usize];
+            node = next_node;
+            let i = i as usize;
             if out.iter().any(|c| c.0 == tr) {
                 continue;
             }
-            let Some(i) = self.s.traits[tr as usize].items.iter().position(|x| x.name == name) else { continue };
             let tname = self.s.traits[tr as usize].name;
             if self.own_trait != Some(tr) && self.s.lookup(self.scope, tname, Ns::Type) != Some(Def::Trait(tr)) {
                 continue;
@@ -4883,9 +4888,17 @@ impl<'a> Ck<'a> {
             // (an impl whose bounds fail for a known `st` is no candidate:
             // `impl<I: Tr> Tr for &mut I` at `&mut [T]`)
             let known_st = (!self.inf.has_vars(&self.s.tcx, st)).then(|| self.inf.resolve(&mut self.s.tcx, st, st));
+            let ty_key = if is_var(st) { u32::MAX } else { crate::ty::ty_head_key(&self.s.tcx, st) };
             let mut hit = false;
-            for k in 0..self.s.impls.len() {
-                if self.s.impls.tr(k) != tr || !self.may_match(self.s.impls.self_ty(k), st) {
+            let mut cur = self.s.impls.first_for(tr);
+            while cur != u32::MAX {
+                let k = cur as usize;
+                let (next, hk) = self.s.impls.link_of(k);
+                cur = next;
+                if ty_key != u32::MAX && hk != 0 && hk != ty_key {
+                    continue;
+                }
+                if !self.may_match(self.s.impls.self_ty(k), st) {
                     continue;
                 }
                 // (or an inferred one's: G121, a trait's `as_ref` beside
@@ -4949,7 +4962,7 @@ impl<'a> Ck<'a> {
     }
 
     fn derived_head(&self, tr: u32, t: TyId) -> bool {
-        let Some(TyKind::Adt(a, _)) = self.kind_of(t) else { return false };
+        let Some(&TyKind::Adt(a, _)) = self.kind_ref(t) else { return false };
         let info = &self.s.adtinfo[a.0 as usize];
         let (s, t) = (&self.s, Some(tr));
         t == s.clone_trait && info.derive_clone
@@ -5091,7 +5104,7 @@ impl<'a> Ck<'a> {
             0 => {
                 let k = [&b"len"[..], b"is_empty", b"as_bytes"].iter().position(|&n| n == self.s.sy.get(s1.name));
                 if let (Some(TyKind::Str), Some(k)) = (self.kind_of(ty), k) {
-                    let f = crate::ir::build::str_fn(self.s, k as u8);
+                    let f = self.s.str_builtin_fn(k as u8);
                     self.t.res[e.index()] = Res::Fn(f);
                     return Some(self.mk(TyKind::FnDef(f, Vec::new())));
                 }

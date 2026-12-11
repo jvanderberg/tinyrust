@@ -33,7 +33,7 @@ use alloc::vec::Vec;
 use super::facts::{Facts, Q};
 use super::lir::{AddrK, Base, Func, Lab, To, B2, I, V};
 use super::{
-    elem_ty, elided, INLINE_COPY, err, forward_plan, hoist_plan, hoistable, is_cmp, is_pow2, op_ty, ovf_kind, place_ty, plain_local, pointee, same, use_counts, Cx, Ret,
+    elem_ty, elided_into, INLINE_COPY, err, hoist_plan_into, hoistable, is_cmp, is_pow2, op_ty, ovf_kind, place_ty, plain_local, pointee, same, Abi, Cx, Ret,
     WLoc, L, OV_DIV_ZERO, OV_NEG, OV_REM_ZERO, R,
 };
 use crate::codegen::layout::Class;
@@ -225,13 +225,92 @@ enum CmpRes {
     Val(V),
 }
 
+/// Working memory for instruction selection, reused from body to body.
+#[derive(Default)]
+pub struct Scratch {
+    homes: Vec<Option<Home>>,
+    labs: Vec<Lab>,
+    after: Vec<usize>,
+    order: Vec<usize>,
+    placed: Vec<bool>,
+    cold: Vec<Cold>,
+    ovf_ix: Vec<(u64, Lab)>,
+    uses: Vec<u32>,
+    preds: Vec<u32>,
+    fwd: Vec<bool>,
+    elided: Vec<bool>,
+    ltys: Vec<TyId>,
+    fdest: Vec<u32>,
+    skip: Vec<bool>,
+    hoist: Vec<(Const, usize)>,
+    hoist_seen: Vec<(Const, u32)>,
+    thread: Vec<Option<(Local, Bb, Bb)>>,
+    ztest: Vec<bool>,
+    addr: Vec<bool>,
+    params: Vec<TyId>,
+    ls: Vec<(u32, L)>,
+    facts_pred: Vec<u32>,
+    facts_def: Vec<(u32, u32)>,
+    abi: Abi,
+    call_params: Vec<TyId>,
+    pack_words: Vec<Option<V>>,
+    regw: Vec<(u32, Option<V>)>,
+    stackw: Vec<(u32, V)>,
+}
+
+/// Cap on instruction-selection scratch retained between bodies so a giant
+/// function does not add to the LIR allocator's peak on the board.
+const BIG_ISEL: usize = 24 * 1024;
+
+impl Scratch {
+    fn bytes(&self) -> usize {
+        use core::mem::size_of;
+        self.homes.capacity() * size_of::<Option<Home>>()
+            + self.labs.capacity() * size_of::<Lab>()
+            + (self.after.capacity() + self.order.capacity()) * size_of::<usize>()
+            + (self.placed.capacity()
+                + self.fwd.capacity()
+                + self.elided.capacity()
+                + self.skip.capacity()
+                + self.ztest.capacity()
+                + self.addr.capacity())
+                * size_of::<bool>()
+            + self.cold.capacity() * size_of::<Cold>()
+            + self.ovf_ix.capacity() * size_of::<(u64, Lab)>()
+            + (self.uses.capacity() + self.preds.capacity() + self.fdest.capacity() + self.facts_pred.capacity())
+                * size_of::<u32>()
+            + (self.ltys.capacity() + self.params.capacity()) * size_of::<TyId>()
+            + self.hoist.capacity() * size_of::<(Const, usize)>()
+            + self.hoist_seen.capacity() * size_of::<(Const, u32)>()
+            + self.thread.capacity() * size_of::<Option<(Local, Bb, Bb)>>()
+            + self.ls.capacity() * size_of::<(u32, L)>()
+            + self.facts_def.capacity() * size_of::<(u32, u32)>()
+            + self.abi.bytes()
+            + self.call_params.capacity() * size_of::<TyId>()
+            + self.pack_words.capacity() * size_of::<Option<V>>()
+            + self.regw.capacity() * size_of::<(u32, Option<V>)>()
+            + self.stackw.capacity() * size_of::<(u32, V)>()
+    }
+
+    pub fn trim(&mut self) {
+        // Release any nested heap allocations (e.g. Lv::Heap, ConstKind::Bytes).
+        self.homes.clear();
+        self.hoist.clear();
+        self.hoist_seen.clear();
+        self.cold.clear();
+        if self.bytes() > BIG_ISEL {
+            *self = Scratch::default();
+        }
+    }
+}
+
 struct Sel<'a, 't> {
     cx: &'a mut Cx<'t>,
     body: &'a Body,
     f: Func,
     homes: Vec<Option<Home>>,
     labs: Vec<Lab>,
-    /// per block, the block emitted after it ([`block_order`])
+    /// per block, the block emitted after it ([`block_order_into`])
     after: Vec<usize>,
     ret: Lab,
     cold: Vec<Cold>,
@@ -247,28 +326,36 @@ struct Sel<'a, 't> {
     /// each local's type: the body's, then the pseudo-locals'
     ltys: Vec<TyId>,
     /// the forwarding rewrites ([`super::forward_checked`]), made as the
-    /// blocks are selected: the place a rewritten block's last statement
-    /// assigns instead, and whether a block's first statement is gone
-    fdest: Vec<Option<Place>>,
+    /// blocks are selected: the target block index whose first statement
+    /// holds the destination place (`u32::MAX` when none), and whether a
+    /// block's first statement is gone
+    fdest: Vec<u32>,
     skip: Vec<bool>,
     /// hoisted constants and their pseudo-locals
     hoist: Vec<(Const, usize)>,
     /// per block: a switch on a bool that only its predecessors' last
-    /// statements define ([`thread_plan`]): (the bool, where true goes,
+    /// statements define ([`thread_plan_into`]): (the bool, where true goes,
     /// where false goes)
     thread: Vec<Option<(Local, Bb, Bb)>>,
-    /// per local: compared with 0 somewhere ([`zero_tested`])
+    /// per local: compared with 0 somewhere ([`zero_tested_into`])
     ztest: Vec<bool>,
     /// the checks that can't fail
     facts: Facts<'a>,
+    /// reusable call/pack scratch buffers
+    abi: Abi,
+    call_params: Vec<TyId>,
+    pack_words: Vec<Option<V>>,
+    regw: Vec<(u32, Option<V>)>,
+    stackw: Vec<(u32, V)>,
 }
 
 /// The locals that a statement compares with 0 (`t == 0`, `t != 0`) or a
 /// switch tests for 0 alone (or for 0 and 1, all it can be): a `t = x %
 /// 2^k` used only there can be a mask, whatever x's sign; a niche enum's
 /// discriminant (G57) its niche value less `start`.
-fn zero_tested(body: &Body) -> Vec<bool> {
-    let mut z = alloc::vec![false; body.locals.len()];
+fn zero_tested_into(body: &Body, z: &mut Vec<bool>) {
+    z.clear();
+    z.resize(body.locals.len(), false);
     let zero = |o: &Operand| matches!(o, Operand::Const(c) if matches!(c.kind, ConstKind::Int(0)));
     for b in &body.blocks {
         for s in &b.stmts {
@@ -290,7 +377,6 @@ fn zero_tested(body: &Body) -> Vec<bool> {
             }
         }
     }
-    z
 }
 
 /// The blocks that are just `switchInt(t)` on a bool t whose every
@@ -298,9 +384,10 @@ fn zero_tested(body: &Body) -> Vec<bool> {
 /// `||`, a condition's `if`): such a block's predecessor can branch to
 /// the switch's targets itself (its compare's flags, its constant), and t
 /// needn't be made.
-fn thread_plan(cx: &Cx, body: &Body, uses: &[u32]) -> Vec<Option<(Local, Bb, Bb)>> {
+fn thread_plan_into(cx: &Cx, body: &Body, uses: &[u32], defs: &mut Vec<u32>, t: &mut Vec<Option<(Local, Bb, Bb)>>) {
     let nb = body.blocks.len();
-    let mut defs = vec![0u32; nb];
+    defs.clear();
+    defs.resize(nb, 0);
     for b in &body.blocks {
         let TermKind::Goto(to) = b.term.kind else { continue };
         let Some(Stmt { kind: StmtKind::Assign(p, _), .. }) = b.stmts.last() else { continue };
@@ -311,7 +398,8 @@ fn thread_plan(cx: &Cx, body: &Body, uses: &[u32]) -> Vec<Option<(Local, Bb, Bb)
             }
         }
     }
-    let mut t = vec![None; nb];
+    t.clear();
+    t.resize(nb, None);
     for (i, b) in body.blocks.iter().enumerate() {
         if !b.stmts.is_empty() || defs[i] == 0 {
             continue;
@@ -328,13 +416,13 @@ fn thread_plan(cx: &Cx, body: &Body, uses: &[u32]) -> Vec<Option<(Local, Bb, Bb)
             _ => None,
         };
     }
-    t
 }
 
 /// Locals whose own memory is referenced: a `Ref` or `Subslice` of a
 /// place that doesn't go through a pointer.
-fn addressed(cx: &Cx, body: &Body) -> Vec<bool> {
-    let mut a = vec![false; body.locals.len()];
+fn addressed_into(cx: &Cx, body: &Body, nlocals: usize, a: &mut Vec<bool>) {
+    a.clear();
+    a.resize(nlocals, false);
     for b in &body.blocks {
         // a drop with glue passes the place's address (a field of a
         // local: its address, whatever the local's type)
@@ -354,7 +442,6 @@ fn addressed(cx: &Cx, body: &Body) -> Vec<bool> {
             }
         }
     }
-    a
 }
 
 /// The leaves in [lo, hi), at offsets from lo.
@@ -375,10 +462,12 @@ fn unreachable_blk(body: &Body, b: Bb) -> bool {
 /// call's, a switch's otherwise, or its last target when otherwise is
 /// unreachable), when that isn't placed yet, so the branch costs
 /// nothing; the rest in IR order. Per block, the block after it.
-fn block_order(body: &Body) -> (Vec<usize>, Vec<usize>) {
+fn block_order_into(body: &Body, placed: &mut Vec<bool>, order: &mut Vec<usize>, after: &mut Vec<usize>) {
     let n = body.blocks.len();
-    let mut placed = vec![false; n];
-    let mut order = Vec::with_capacity(n);
+    placed.clear();
+    placed.resize(n, false);
+    order.clear();
+    order.reserve(n);
     for start in 0..n {
         let mut b = start;
         while !placed[b] {
@@ -399,11 +488,53 @@ fn block_order(body: &Body) -> (Vec<usize>, Vec<usize>) {
             }
         }
     }
-    let mut after = vec![usize::MAX; n];
+    after.clear();
+    after.resize(n, usize::MAX);
     for w in order.windows(2) {
         after[w[0]] = w[1];
     }
-    (order, after)
+}
+
+/// Compute forwarding rewrites directly into `fwd`, `fdest`, `skip`,
+/// updating `uses` in place.
+fn forward_plan_into(body: &Body, uses: &mut [u32], preds: &[u32], fwd: &mut Vec<bool>, fdest: &mut Vec<u32>, skip: &mut Vec<bool>) {
+    let nb = body.blocks.len();
+    fwd.clear();
+    fwd.resize(nb, false);
+    fdest.clear();
+    fdest.resize(nb, u32::MAX);
+    skip.clear();
+    skip.resize(nb, false);
+    for i in 0..nb {
+        let (t, target) = {
+            let b = &body.blocks[i];
+            let Some(Stmt { kind: StmtKind::Assign(tp, Rvalue::CheckedBinOp(..)), .. }) = b.stmts.last() else { continue };
+            let TermKind::Assert { cond: Operand::Copy(cp) | Operand::Move(cp), expected: false, target, .. } = &b.term.kind else {
+                continue;
+            };
+            if !tp.proj.is_empty() || cp.local != tp.local || cp.proj != [Proj::Field(1)] {
+                continue;
+            }
+            (tp.local, *target)
+        };
+        let ti = target.0 as usize;
+        if ti == i || ti >= nb || preds[ti] != 1 || uses[t.0 as usize] != 3 {
+            continue;
+        }
+        let ok = matches!(
+            body.blocks[ti].stmts.first(),
+            Some(Stmt { kind: StmtKind::Assign(z, Rvalue::Use(Operand::Copy(s) | Operand::Move(s))), .. })
+                if s.local == t && s.proj == [Proj::Field(0)] && z.local != t
+        );
+        if !ok {
+            continue;
+        }
+        // t loses its definition and the read in B's first statement
+        uses[t.0 as usize] -= 2;
+        fwd[i] = true;
+        skip[ti] = true;
+        fdest[i] = ti as u32;
+    }
 }
 
 /// Where a call goes: an IR callee, or a vtable slot (the vtable's
@@ -422,224 +553,283 @@ fn is_agg(cx: &Cx, t: TyId) -> bool {
     matches!(cx.tcx.kind(t), TyKind::Adt(..) | TyKind::Tuple(_) | TyKind::Array(..) | TyKind::Closure(..))
 }
 
-/// Select instructions for one body.
-pub fn select(cx: &mut Cx, body: &Body) -> R<Func> {
+/// Select instructions for one body, reusing `f`'s and `cx.isel`'s allocations.
+pub fn select_into(cx: &mut Cx, body: &Body, f: Func) -> R<Func> {
+    let mut sc = core::mem::take(&mut cx.isel);
+    let r = select_with(cx, body, f, &mut sc);
+    sc.trim();
+    cx.isel = sc;
+    r
+}
+
+fn select_with(cx: &mut Cx, body: &Body, mut f: Func, sc: &mut Scratch) -> R<Func> {
+    let ret_ty = body.locals.first().ok_or_else(|| err("a body without a return place"))?.ty;
+    f.reset(body.file);
     // the forwarding rewrites and the hoisted constants, as overlays on
     // the body (it is not copied): the use counts are what they would
     // be after both
-    let mut uses = use_counts(body);
-    let nb = body.blocks.len();
-    let mut fwd = alloc::vec![false; nb];
-    let mut fdest: Vec<Option<Place>> = alloc::vec![None; nb];
-    let mut skip = alloc::vec![false; nb];
-    for (i, f) in forward_plan(body, &uses).into_iter().enumerate() {
-        if let Some(f) = f {
-            // t loses its definition and the read in B's first statement
-            uses[f.t.0 as usize] -= 2;
-            fwd[i] = true;
-            skip[f.target] = true;
-            fdest[i] = Some(f.z);
-        }
+    let facts_pred = core::mem::take(&mut sc.facts_pred);
+    let facts_def = core::mem::take(&mut sc.facts_def);
+    let facts = Facts::build_with_counts(body, &mut sc.uses, &mut sc.preds, facts_pred, facts_def);
+    forward_plan_into(body, &mut sc.uses, &sc.preds, &mut sc.fwd, &mut sc.fdest, &mut sc.skip);
+    sc.ltys.clear();
+    sc.ltys.extend(body.locals.iter().map(|d| d.ty));
+    sc.hoist.clear();
+    hoist_plan_into(cx, body, &mut sc.hoist_seen);
+    for (c, n) in sc.hoist_seen.drain(..) {
+        let ty = c.ty;
+        sc.hoist.push((c, sc.ltys.len()));
+        sc.ltys.push(ty);
+        sc.uses.push(n);
     }
-    let mut ltys: Vec<TyId> = body.locals.iter().map(|d| d.ty).collect();
-    let mut konst: Vec<Option<Const>> = alloc::vec![None; ltys.len()];
-    let mut hoist = Vec::new();
-    for (c, n) in hoist_plan(cx, body) {
-        hoist.push((c.clone(), ltys.len()));
-        ltys.push(c.ty);
-        konst.push(Some(c));
-        uses.push(n);
+    thread_plan_into(cx, body, &sc.uses, &mut sc.preds, &mut sc.thread);
+    if let Err(e) = elided_into(cx, body, &sc.uses, &sc.fwd, sc.ltys.len(), &mut sc.elided) {
+        let (fp, fd) = facts.into_vecs();
+        sc.facts_pred = fp;
+        sc.facts_def = fd;
+        return Err(e);
     }
-    let thread = thread_plan(cx, body, &uses);
-    let mut el = elided(cx, body, &uses, &fwd)?;
-    el.resize(ltys.len(), false);
-    let ret_ty = body.locals.first().ok_or_else(|| err("a body without a return place"))?.ty;
-    let params: Vec<TyId> = (1..=body.arg_count).map(|i| body.locals[i as usize].ty).collect();
-    let abi = cx.abi(&params, ret_ty, false);
-    let ret_ind = abi.ret == Ret::Indirect;
-    let mut addr = addressed(cx, body);
-    addr.resize(ltys.len(), false);
+    sc.params.clear();
+    sc.params.extend((1..=body.arg_count).map(|i| body.locals[i as usize].ty));
+    cx.abi_into(&sc.params, ret_ty, false, &mut sc.abi);
+    addressed_into(cx, body, sc.ltys.len(), &mut sc.addr);
+    zero_tested_into(body, &mut sc.ztest);
+    block_order_into(body, &mut sc.placed, &mut sc.order, &mut sc.after);
+    sc.homes.clear();
+    sc.labs.clear();
+    sc.cold.clear();
+    sc.ovf_ix.clear();
     let mut s = Sel {
         cx,
         body,
-        f: Func::new(body.file),
-        homes: Vec::new(),
-        labs: Vec::new(),
-        after: Vec::new(),
+        f,
+        homes: core::mem::take(&mut sc.homes),
+        labs: core::mem::take(&mut sc.labs),
+        after: core::mem::take(&mut sc.after),
         ret: Lab(0),
-        cold: Vec::new(),
-        ovf_ix: Vec::new(),
-        uses,
-        fwd,
-        elided: el,
-        ltys,
-        fdest,
-        skip,
-        hoist,
-        thread,
-        ztest: zero_tested(body),
-        facts: Facts::new(body),
+        cold: core::mem::take(&mut sc.cold),
+        ovf_ix: core::mem::take(&mut sc.ovf_ix),
+        uses: core::mem::take(&mut sc.uses),
+        fwd: core::mem::take(&mut sc.fwd),
+        elided: core::mem::take(&mut sc.elided),
+        ltys: core::mem::take(&mut sc.ltys),
+        fdest: core::mem::take(&mut sc.fdest),
+        skip: core::mem::take(&mut sc.skip),
+        hoist: core::mem::take(&mut sc.hoist),
+        thread: core::mem::take(&mut sc.thread),
+        ztest: core::mem::take(&mut sc.ztest),
+        facts,
+        abi: core::mem::take(&mut sc.abi),
+        call_params: core::mem::take(&mut sc.call_params),
+        pack_words: core::mem::take(&mut sc.pack_words),
+        regw: core::mem::take(&mut sc.regw),
+        stackw: core::mem::take(&mut sc.stackw),
     };
-    for i in 0..s.ltys.len() {
-        let ty = s.ltys[i];
-        if s.elided[i] {
-            s.homes.push(None);
-            continue;
+    let res = s.select_body(ret_ty, &sc.addr, &sc.order, &mut sc.ls);
+    let (fp, fd) = s.facts.into_vecs();
+    sc.facts_pred = fp;
+    sc.facts_def = fd;
+    sc.homes = s.homes;
+    sc.labs = s.labs;
+    sc.after = s.after;
+    sc.cold = s.cold;
+    sc.ovf_ix = s.ovf_ix;
+    sc.uses = s.uses;
+    sc.fwd = s.fwd;
+    sc.elided = s.elided;
+    sc.ltys = s.ltys;
+    sc.fdest = s.fdest;
+    sc.skip = s.skip;
+    sc.hoist = s.hoist;
+    sc.thread = s.thread;
+    sc.ztest = s.ztest;
+    sc.abi = s.abi;
+    sc.call_params = s.call_params;
+    sc.pack_words = s.pack_words;
+    sc.regw = s.regw;
+    sc.stackw = s.stackw;
+    res.map(|()| s.f)
+}
+
+impl<'a, 't> Sel<'a, 't> {
+    fn select_body(&mut self, ret_ty: TyId, addr: &[bool], order: &[usize], ls: &mut Vec<(u32, L)>) -> R<()> {
+        let body = self.body;
+        let ret_abi = self.abi.ret;
+        let ret_ind = ret_abi == Ret::Indirect;
+        let nhomes = self.ltys.len();
+        self.homes.reserve(nhomes);
+        for i in 0..nhomes {
+            let ty = self.ltys[i];
+            if self.elided[i] {
+                self.homes.push(None);
+                continue;
+            }
+            if i == 0 && ret_ind {
+                let p = self.f.v();
+                self.homes.push(Some(Home::Mem(Base::R(p))));
+                continue;
+            }
+            ls.clear();
+            if !addr[i] && self.flat(ty, 0, ls)? {
+                let leaves = ls
+                    .iter()
+                    .map(|&(off, l)| {
+                        let w0 = self.f.v();
+                        let w1 = if l.size > 4 { self.f.v() } else { w0 };
+                        Leaf { off, l: Ll::of(&l), w: [w0, w1] }
+                    })
+                    .collect();
+                self.homes.push(Some(Home::Regs(leaves)));
+                continue;
+            }
+            // an argument wholly on the stack stays where the caller put it
+            if i >= 1 && i <= body.arg_count as usize {
+                let locs = self.abi.arg(i - 1);
+                if let Some(&WLoc::Stack(so)) = locs.first() {
+                    if locs.iter().enumerate().all(|(k, w)| *w == WLoc::Stack(so + 4 * k as u32)) {
+                        self.homes.push(Some(Home::Mem(Base::In(so / 4))));
+                        continue;
+                    }
+                }
+            }
+            let l = self.l(ty);
+            let slot = self.f.slot(l.size, l.align);
+            self.homes.push(Some(Home::Mem(Base::Slot(slot))));
         }
-        if i == 0 && ret_ind {
-            let p = s.f.v();
-            s.homes.push(Some(Home::Mem(Base::R(p))));
-            continue;
+        self.labs.reserve(body.blocks.len());
+        for _ in 0..body.blocks.len() {
+            let l = self.f.lab();
+            self.labs.push(l);
         }
-        let mut ls = Vec::new();
-        if !addr[i] && s.flat(ty, 0, &mut ls)? {
-            let leaves = ls
-                .into_iter()
-                .map(|(off, l)| {
-                    let w0 = s.f.v();
-                    let w1 = if l.size > 4 { s.f.v() } else { w0 };
-                    Leaf { off, l: Ll::of(&l), w: [w0, w1] }
-                })
-                .collect();
-            s.homes.push(Some(Home::Regs(leaves)));
-            continue;
+        self.ret = self.f.lab();
+        if ret_ind {
+            if let Some(Home::Mem(Base::R(p))) = self.homes[0] {
+                self.f.push(I::Copy { rd: p, rs: V(0) });
+            }
         }
-        // an argument wholly on the stack stays where the caller put it
-        if i >= 1 && i <= body.arg_count as usize {
-            let locs = &abi.args[i - 1];
-            if let Some(&WLoc::Stack(so)) = locs.first() {
-                if locs.iter().enumerate().all(|(k, w)| *w == WLoc::Stack(so + 4 * k as u32)) {
-                    s.homes.push(Some(Home::Mem(Base::In(so / 4))));
+        // arguments; a scalar's words go straight to its registers
+        let entry_abi = core::mem::take(&mut self.abi);
+        for i in 0..entry_abi.nargs() {
+            let locs = entry_abi.arg(i);
+            let Some(home) = self.homes[i + 1].clone() else { continue };
+            let home = match home {
+                Home::Regs(h) => h,
+                Home::Mem(Base::In(_)) => continue,
+                Home::Mem(b) => {
+                    // split between registers and the stack: the register
+                    // words, then the stack ones (as a block when many)
+                    let l = self.l(body.locals[i + 1].ty);
+                    let nst = locs.iter().filter(|w| matches!(w, WLoc::Stack(_))).count();
+                    // (memcpy takes any alignment, and the stack's words are
+                    // the value's bytes in order)
+                    let block = nst > 8;
+                    let mut words = Vec::with_capacity(locs.len());
+                    let mut first = None;
+                    for (w, loc) in locs.iter().enumerate() {
+                        words.push(match *loc {
+                            WLoc::Reg(r) => V(r as u32),
+                            WLoc::Stack(so) if block => {
+                                first = Some((w as u32, so));
+                                break;
+                            }
+                            WLoc::Stack(so) => {
+                                let t = self.f.v();
+                                self.f.push(I::Ld { m: Mem::W, rt: t, base: Base::In(so / 4), off: 0 });
+                                t
+                            }
+                        });
+                    }
+                    self.store_words(b, 0, l.size, l.align, &words);
+                    if let Some((w0, so0)) = first {
+                        let d = self.addr(b, 4 * w0 as i32);
+                        let src = self.addr(Base::In(so0 / 4), 0);
+                        let c = self.f.v();
+                        self.f.push(I::Imm { rd: c, v: l.size - 4 * w0 });
+                        self.rt_call("memcpy", &[d, src, c], 0);
+                    }
+                    continue;
+                }
+            };
+            let padded = is_agg(self.cx, body.locals[i + 1].ty);
+            if let [lf] = &home[..] {
+                // a scalar, or an aggregate with one word-sized leaf
+                if lf.off == 0 && lf.words() == locs.len() && (lf.l.size >= 4 || !padded) {
+                    for (k, loc) in locs.iter().enumerate() {
+                        match *loc {
+                            WLoc::Reg(r) => self.f.push(I::Copy { rd: lf.w[k], rs: V(r as u32) }),
+                            WLoc::Stack(so) => self.f.push(I::Ld { m: Mem::W, rt: lf.w[k], base: Base::In(so / 4), off: 0 }),
+                        }
+                    }
                     continue;
                 }
             }
-        }
-        let l = s.l(ty);
-        let slot = s.f.slot(l.size, l.align);
-        s.homes.push(Some(Home::Mem(Base::Slot(slot))));
-    }
-    s.labs = (0..body.blocks.len()).map(|_| s.f.lab()).collect();
-    s.ret = s.f.lab();
-    if ret_ind {
-        if let Some(Home::Mem(Base::R(p))) = s.homes[0].clone() {
-            s.f.push(I::Copy { rd: p, rs: V(0) });
-        }
-    }
-    // arguments; a scalar's words go straight to its registers
-    for (i, locs) in abi.args.iter().enumerate() {
-        let Some(home) = s.homes[i + 1].clone() else { continue };
-        let home = match home {
-            Home::Regs(h) => h,
-            Home::Mem(Base::In(_)) => continue,
-            Home::Mem(b) => {
-                // split between registers and the stack: the register
-                // words, then the stack ones (as a block when many)
-                let l = s.l(body.locals[i + 1].ty);
-                let nst = locs.iter().filter(|w| matches!(w, WLoc::Stack(_))).count();
-                // (memcpy takes any alignment, and the stack's words are
-                // the value's bytes in order)
-                let block = nst > 8;
-                let mut words = Vec::new();
-                let mut first = None;
-                for (w, loc) in locs.iter().enumerate() {
-                    words.push(match *loc {
-                        WLoc::Reg(r) => V(r as u32),
-                        WLoc::Stack(so) if block => {
-                            first = Some((w as u32, so));
-                            break;
-                        }
-                        WLoc::Stack(so) => {
-                            let t = s.f.v();
-                            s.f.push(I::Ld { m: Mem::W, rt: t, base: Base::In(so / 4), off: 0 });
-                            t
-                        }
-                    });
-                }
-                s.store_words(b, 0, l.size, l.align, &words);
-                if let Some((w0, so0)) = first {
-                    let d = s.addr(b, 4 * w0 as i32);
-                    let src = s.addr(Base::In(so0 / 4), 0);
-                    let c = s.f.v();
-                    s.f.push(I::Imm { rd: c, v: l.size - 4 * w0 });
-                    s.rt_call("memcpy", &[d, src, c], 0);
-                }
-                continue;
+            let mut words = Vec::with_capacity(locs.len());
+            for loc in locs {
+                words.push(match *loc {
+                    WLoc::Reg(r) => V(r as u32),
+                    WLoc::Stack(so) => {
+                        let t = self.f.v();
+                        self.f.push(I::Ld { m: Mem::W, rt: t, base: Base::In(so / 4), off: 0 });
+                        t
+                    }
+                });
             }
-        };
-        let padded = is_agg(s.cx, body.locals[i + 1].ty);
-        if let [lf] = &home[..] {
-            // a scalar, or an aggregate with one word-sized leaf
-            if lf.off == 0 && lf.words() == locs.len() && (lf.l.size >= 4 || !padded) {
-                for (k, loc) in locs.iter().enumerate() {
-                    match *loc {
-                        WLoc::Reg(r) => s.f.push(I::Copy { rd: lf.w[k], rs: V(r as u32) }),
-                        WLoc::Stack(so) => s.f.push(I::Ld { m: Mem::W, rt: lf.w[k], base: Base::In(so / 4), off: 0 }),
+            self.unpack(&words, &home, padded);
+        }
+        self.abi = entry_abi;
+        // constant addresses used more than once, defined at entry
+        let nhoist = self.hoist.len();
+        for k in 0..nhoist {
+            let i = self.hoist[k].1;
+            let Some(Some(Home::Regs(home))) = self.homes.get(i) else { continue };
+            let Some(d) = home.first().map(|lf| lf.w[0]) else { continue };
+            let c = self.hoist[k].0.clone();
+            let v = self.konst_raw(&c)?;
+            if let Some(src) = v.first() {
+                self.f.push(I::Copy { rd: d, rs: src.w[0] });
+            }
+        }
+        for &i in order {
+            let l = self.labs[i];
+            self.f.push(I::Bind(l));
+            self.block(i)?;
+        }
+        // the return
+        self.f.push(I::Bind(self.ret));
+        if ret_ind {
+            if let Some(Home::Mem(Base::R(p))) = self.homes[0] {
+                self.f.push(I::Copy { rd: V(0), rs: p });
+            }
+            self.f.push(I::Ret { n: 1 });
+        } else {
+            let n = match ret_abi {
+                Ret::Regs(n) => n as usize,
+                _ => 0,
+            };
+            if n > 0 {
+                let mut words = core::mem::take(&mut self.pack_words);
+                match self.homes[0].clone().ok_or_else(|| err("a dead return place"))? {
+                    Home::Regs(h) => self.pack_into(&h, n, &mut words),
+                    Home::Mem(b) => {
+                        let l = self.l(ret_ty);
+                        words.clear();
+                        for w in 0..n as u32 {
+                            words.push(Some(self.mem_word(b, 0, l.size, l.align, w)));
+                        }
                     }
                 }
-                continue;
+                for (k, w) in words.iter().enumerate() {
+                    match w {
+                        Some(v) => self.f.push(I::Copy { rd: V(k as u32), rs: *v }),
+                        None => self.f.push(I::Imm { rd: V(k as u32), v: 0 }),
+                    }
+                }
+                self.pack_words = words;
             }
+            self.f.push(I::Ret { n: n as u8 });
         }
-        let mut words = Vec::new();
-        for loc in locs {
-            words.push(match *loc {
-                WLoc::Reg(r) => V(r as u32),
-                WLoc::Stack(so) => {
-                    let t = s.f.v();
-                    s.f.push(I::Ld { m: Mem::W, rt: t, base: Base::In(so / 4), off: 0 });
-                    t
-                }
-            });
-        }
-        s.unpack(&words, &home, padded);
+        self.cold_blocks()
     }
-    // constant addresses used more than once, defined at entry
-    for (i, k) in konst.iter().enumerate() {
-        let Some(c) = k else { continue };
-        let Some(Some(Home::Regs(home))) = s.homes.get(i) else { continue };
-        let Some(d) = home.first().map(|lf| lf.w[0]) else { continue };
-        let v = s.konst_raw(c)?;
-        if let Some(src) = v.first() {
-            s.f.push(I::Copy { rd: d, rs: src.w[0] });
-        }
-    }
-    let (order, after) = block_order(body);
-    s.after = after;
-    for i in order {
-        let l = s.labs[i];
-        s.f.push(I::Bind(l));
-        s.block(i)?;
-    }
-    // the return
-    s.f.push(I::Bind(s.ret));
-    if ret_ind {
-        if let Some(Home::Mem(Base::R(p))) = s.homes[0].clone() {
-            s.f.push(I::Copy { rd: V(0), rs: p });
-        }
-        s.f.push(I::Ret { n: 1 });
-    } else {
-        let n = match abi.ret {
-            Ret::Regs(n) => n as usize,
-            _ => 0,
-        };
-        if n > 0 {
-            let words: Vec<Option<V>> = match s.homes[0].clone().ok_or_else(|| err("a dead return place"))? {
-                Home::Regs(h) => s.pack(&h, n),
-                Home::Mem(b) => {
-                    let l = s.l(ret_ty);
-                    (0..n as u32).map(|w| Some(s.mem_word(b, 0, l.size, l.align, w))).collect()
-                }
-            };
-            for (k, w) in words.iter().enumerate() {
-                match w {
-                    Some(v) => s.f.push(I::Copy { rd: V(k as u32), rs: *v }),
-                    None => s.f.push(I::Imm { rd: V(k as u32), v: 0 }),
-                }
-            }
-        }
-        s.f.push(I::Ret { n: n as u8 });
-    }
-    s.cold_blocks()?;
-    Ok(s.f)
 }
 
 fn scalar_mem(size: u32, signed: bool) -> Mem {
@@ -706,12 +896,12 @@ impl<'a, 't> Sel<'a, 't> {
                 }
                 // an enum in a niche: its dataful variant's fields
                 let var = self.cx.enc(t).map(|e| e.dataful);
-                let n = match self.cx.tcx.kind(t).clone() {
+                let n = match self.cx.tcx.kind(t) {
                     TyKind::Tuple(ts) => ts.len(),
                     // an environment, as the tuple of its upvars
                     TyKind::Closure(c, _) => self.cx.tcx.closures[c.0 as usize].upvars.len(),
                     TyKind::Adt(a, _) => {
-                        let d = self.cx.tcx.adt(a);
+                        let d = self.cx.tcx.adt(*a);
                         // (an enum in a niche: up to 8 bytes, as a tagged one;
                         // G176: a union's fields overlap, in memory)
                         if d.variants.len() != 1 && (var.is_none() || l.size > 8) || d.kind == crate::ty::AdtKind::Union {
@@ -837,20 +1027,29 @@ impl<'a, 't> Sel<'a, 't> {
         }
     }
 
-    /// The words of a value (`n` of them); None for a word that is all
-    /// padding.
-    fn pack(&mut self, leaves: &[Leaf], n: usize) -> Vec<Option<V>> {
-        let mut words: Vec<Option<V>> = vec![None; n];
+    /// The words of a value (`n` of them) into `words`; None for a word that
+    /// is all padding.
+    fn pack_into(&mut self, leaves: &[Leaf], n: usize, words: &mut Vec<Option<V>>) {
+        words.clear();
+        words.resize(n, None);
+        let dummy = Leaf { off: 0, l: Ll { size: 0, class: Class::Zst }, w: [V(0); 2] };
+        let mut here = [dummy; 4];
         for k in 0..n {
-            let mut acc: Option<V> = None;
-            let mut first = true;
-            let here: Vec<Leaf> = leaves.iter().copied().filter(|lf| (lf.off / 4) as usize == k).collect();
             if let Some(lf) = leaves.iter().find(|lf| lf.words() == 2 && (lf.off / 4) as usize + 1 == k) {
                 words[k] = Some(lf.w[1]);
                 continue;
             }
-            let alone = here.len() == 1;
-            for lf in &here {
+            let mut nh = 0usize;
+            for &lf in leaves {
+                if (lf.off / 4) as usize == k {
+                    here[nh] = lf;
+                    nh += 1;
+                }
+            }
+            let mut acc: Option<V> = None;
+            let mut first = true;
+            let alone = nh == 1;
+            for lf in &here[..nh] {
                 if lf.words() == 2 {
                     acc = Some(lf.w[0]);
                     break;
@@ -885,7 +1084,6 @@ impl<'a, 't> Sel<'a, 't> {
             }
             words[k] = acc;
         }
-        words
     }
 
     // ------------------------------------------------------------------
@@ -2794,10 +2992,16 @@ impl<'a, 't> Sel<'a, 't> {
         let body = self.body;
         let blk = &body.blocks[i];
         let stmts = &blk.stmts[self.skip[i] as usize..];
-        let fdest = self.fdest[i].clone();
+        let fdest: Option<&Place> = if self.fdest[i] == u32::MAX {
+            None
+        } else if let Some(Stmt { kind: StmtKind::Assign(z, _), .. }) = body.blocks[self.fdest[i] as usize].stmts.first() {
+            Some(z)
+        } else {
+            None
+        };
         if let Some((last, init)) = stmts.split_last() {
             if let StmtKind::Assign(p, rv) = &last.kind {
-                let p = fdest.as_ref().unwrap_or(p);
+                let p = fdest.unwrap_or(p);
                 match &blk.term.kind {
                     TermKind::Assert { cond: Operand::Copy(cp) | Operand::Move(cp), expected, msg, target } => {
                         let copy = matches!(blk.term.kind, TermKind::Assert { cond: Operand::Copy(_), .. });
@@ -3189,25 +3393,29 @@ impl<'a, 't> Sel<'a, 't> {
     /// a fn pointer is: `ldr rX, [vt, #12 + 4k]`, `blx rX`. One
     /// `emit_call` site, which keeps it inlined here.
     fn call(&mut self, func: &Callee, args: &[Operand], dest: &Place, target: Option<Bb>) -> R<()> {
-        let (params, ret, ext, self_v, args, tgt) = match (func, args.split_first()) {
-            (Callee::Virtual(k, _), Some((recv, rest))) => {
+        let mut params = core::mem::take(&mut self.call_params);
+        let res = match (func, args.split_first()) {
+            (Callee::Virtual(k, _), Some((recv, rest))) => (|| -> R<_> {
                 let (data, vt) = self.reg2(recv)?;
                 let u8t = self.cx.tcx.intern(TyKind::Int(IntTy::U8));
-                let mut ps = vec![self.cx.tcx.intern(TyKind::RawPtr(crate::ty::Mutbl::Not, u8t))];
+                params.clear();
+                params.push(self.cx.tcx.intern(TyKind::RawPtr(crate::ty::Mutbl::Not, u8t)));
                 for a in rest {
-                    ps.push(self.op_ty(a)?);
+                    params.push(self.op_ty(a)?);
                 }
-                (ps, self.place_ty(dest)?, false, Some(data), rest, Tgt::Slot(vt, VT_METHODS + 4 * k))
-            }
-            _ => {
-                let (p, r, e, _) = self.cx.sig(self.body, func)?;
-                if p.len() != args.len() {
+                let r = self.place_ty(dest)?;
+                self.emit_call(&params, r, false, Some(data), rest, Tgt::Slot(vt, VT_METHODS + 4 * k), dest, target)
+            })(),
+            _ => (|| -> R<_> {
+                let (r, e, _) = self.cx.sig_into(self.body, func, &mut params)?;
+                if params.len() != args.len() {
                     return Err(err("call: wrong argument count"));
                 }
-                (p, r, e, None, args, Tgt::Callee(func))
-            }
+                self.emit_call(&params, r, e, None, args, Tgt::Callee(func), dest, target)
+            })(),
         };
-        self.emit_call(&params, ret, ext, self_v, args, tgt, dest, target)
+        self.call_params = params;
+        res
     }
 
     /// The drop of a `Box<dyn Trait>` (data, vtable): rsrt's
@@ -3222,151 +3430,161 @@ impl<'a, 't> Sel<'a, 't> {
     /// pointer) and `args` the rest.
     #[allow(clippy::too_many_arguments)]
     fn emit_call(&mut self, params: &[TyId], ret: TyId, ext: bool, self_v: Option<V>, args: &[Operand], tgt: Tgt, dest: &Place, target: Option<Bb>) -> R<()> {
-        let abi = self.cx.abi(params, ret, ext);
-        let dead = dest.proj.is_empty() && self.elided[dest.local.0 as usize];
-        let mut regw: Vec<(u32, Option<V>)> = Vec::new();
-        let mut stackw: Vec<(u32, V)> = Vec::new();
-        // a result through memory: the destination's address, or a
-        // scratch slot's (copied to the destination afterwards)
-        let mut via: Option<(u32, TyId)> = None;
-        if abi.ret == Ret::Indirect {
-            let rt = self.place_ty(dest)?;
-            let a = match if dead { None } else { Some(self.place(dest)?) } {
-                Some(Pl::Mem { base, off, .. }) => self.addr(base, off),
-                _ => {
-                    let l = self.l(rt);
-                    let slot = self.f.slot(l.size, l.align);
-                    via = Some((slot, rt));
-                    self.addr(Base::Slot(slot), 0)
-                }
-            };
-            regw.push((0, Some(a)));
-        }
-        let first = self_v.is_some() as usize;
-        if let Some(v) = self_v {
-            for loc in &abi.args[0] {
-                match *loc {
-                    WLoc::Reg(r) => regw.push((r as u32, Some(v))),
-                    WLoc::Stack(so) => stackw.push((so, v)),
+        let mut abi = core::mem::take(&mut self.abi);
+        self.cx.abi_into(params, ret, ext, &mut abi);
+        let mut regw = core::mem::take(&mut self.regw);
+        regw.clear();
+        let mut stackw = core::mem::take(&mut self.stackw);
+        stackw.clear();
+        let mut pack_words = core::mem::take(&mut self.pack_words);
+        let res = (|| -> R<()> {
+            let dead = dest.proj.is_empty() && self.elided[dest.local.0 as usize];
+            // a result through memory: the destination's address, or a
+            // scratch slot's (copied to the destination afterwards)
+            let mut via: Option<(u32, TyId)> = None;
+            if abi.ret == Ret::Indirect {
+                let rt = self.place_ty(dest)?;
+                let a = match if dead { None } else { Some(self.place(dest)?) } {
+                    Some(Pl::Mem { base, off, .. }) => self.addr(base, off),
+                    _ => {
+                        let l = self.l(rt);
+                        let slot = self.f.slot(l.size, l.align);
+                        via = Some((slot, rt));
+                        self.addr(Base::Slot(slot), 0)
+                    }
+                };
+                regw.push((0, Some(a)));
+            }
+            let first = self_v.is_some() as usize;
+            if let Some(v) = self_v {
+                for loc in abi.arg(0) {
+                    match *loc {
+                        WLoc::Reg(r) => regw.push((r as u32, Some(v))),
+                        WLoc::Stack(so) => stackw.push((so, v)),
+                    }
                 }
             }
-        }
-        for (i, op) in args.iter().enumerate() {
-            let locs = &abi.args[i + first];
-            if locs.is_empty() {
-                continue;
-            }
-            match self.operand_v(op)? {
-                Value::Flat(val) => {
-                    let words = self.pack(&val, locs.len());
-                    for (w, loc) in locs.iter().enumerate() {
-                        match *loc {
-                            WLoc::Reg(r) => regw.push((r as u32, words[w])),
-                            WLoc::Stack(so) => {
-                                if let Some(v) = words[w] {
-                                    stackw.push((so, v));
+            for (i, op) in args.iter().enumerate() {
+                let locs = abi.arg(i + first);
+                if locs.is_empty() {
+                    continue;
+                }
+                match self.operand_v(op)? {
+                    Value::Flat(val) => {
+                        self.pack_into(&val, locs.len(), &mut pack_words);
+                        for (w, loc) in locs.iter().enumerate() {
+                            match *loc {
+                                WLoc::Reg(r) => regw.push((r as u32, pack_words[w])),
+                                WLoc::Stack(so) => {
+                                    if let Some(v) = pack_words[w] {
+                                        stackw.push((so, v));
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                Value::Mem { base, off, ty } => {
-                    let l = self.l(ty);
-                    let st: Vec<(u32, u32)> = locs
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(w, loc)| match *loc {
-                            WLoc::Stack(so) => Some((w as u32, so)),
-                            _ => None,
-                        })
-                        .collect();
-                    if st.len() > 8 {
-                        // the stack words as a block (any alignment)
-                        let (w0, so0) = st[0];
-                        let d = self.addr(Base::Out, so0 as i32);
-                        let s = self.addr(base, off + 4 * w0 as i32);
-                        let c = self.v();
-                        self.push(I::Imm { rd: c, v: l.size - 4 * w0 });
-                        self.rt_call("memcpy", &[d, s, c], 0);
-                    } else {
-                        for &(w, so) in &st {
-                            let t = self.mem_word(base, off, l.size, l.align, w);
-                            stackw.push((so, t));
+                    Value::Mem { base, off, ty } => {
+                        let l = self.l(ty);
+                        let st: Vec<(u32, u32)> = locs
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(w, loc)| match *loc {
+                                WLoc::Stack(so) => Some((w as u32, so)),
+                                _ => None,
+                            })
+                            .collect();
+                        if st.len() > 8 {
+                            // the stack words as a block (any alignment)
+                            let (w0, so0) = st[0];
+                            let d = self.addr(Base::Out, so0 as i32);
+                            let s = self.addr(base, off + 4 * w0 as i32);
+                            let c = self.v();
+                            self.push(I::Imm { rd: c, v: l.size - 4 * w0 });
+                            self.rt_call("memcpy", &[d, s, c], 0);
+                        } else {
+                            for &(w, so) in &st {
+                                let t = self.mem_word(base, off, l.size, l.align, w);
+                                stackw.push((so, t));
+                            }
                         }
-                    }
-                    for (w, loc) in locs.iter().enumerate() {
-                        if let WLoc::Reg(r) = *loc {
-                            let t = self.mem_word(base, off, l.size, l.align, w as u32);
-                            regw.push((r as u32, Some(t)));
-                        }
-                    }
-                }
-            }
-        }
-        let to = match tgt {
-            Tgt::Callee(Callee::Fn(f)) => To::Sym(self.cx.fn_sym(*f)?),
-            Tgt::Callee(Callee::Ptr(op)) => match op {
-                Operand::Const(Const { kind: ConstKind::FnAddr(f), .. }) => {
-                    To::Sym(self.cx.fn_sym(*f)?)
-                }
-                _ => To::R(self.reg(op)?),
-            },
-            Tgt::Callee(Callee::Generic(..) | Callee::Trait(..) | Callee::Virtual(..)) => return Err(err("a generic call reached codegen")),
-            Tgt::Slot(vt, off) => {
-                let r = self.v();
-                self.push(I::Ld { m: Mem::W, rt: r, base: Base::R(vt), off: off as i32 });
-                To::R(r)
-            }
-        };
-        for (so, v) in stackw {
-            self.push(I::St { m: Mem::W, rt: v, base: Base::Out, off: so as i32 });
-        }
-        self.f.out = self.f.out.max(abi.stack);
-        let mut mask = 0u8;
-        for (r, w) in regw {
-            match w {
-                Some(v) => self.push(I::Copy { rd: V(r), rs: v }),
-                None => self.push(I::Imm { rd: V(r), v: 0 }),
-            }
-            mask |= 1 << r;
-        }
-        self.push(I::Call { to, uses: mask, noret: target.is_none() });
-        if let Some((slot, rt)) = via {
-            if !dead {
-                let v = Value::Mem { base: Base::Slot(slot), off: 0, ty: rt };
-                self.write_v(dest, v)?;
-            }
-        }
-        if let (Ret::Regs(n), false) = (abi.ret, dead) {
-            let rt = self.place_ty(dest)?;
-            let words: Vec<V> = (0..n).map(V).collect();
-            match self.place(dest)? {
-                Pl::Regs(ls) => {
-                    let padded = is_agg(self.cx, rt);
-                    self.unpack(&words, &ls, padded);
-                    if ext {
-                        if let [lf] = &ls[..] {
-                            if lf.l.size < 4 {
-                                self.norm(lf.w[0], rt);
+                        for (w, loc) in locs.iter().enumerate() {
+                            if let WLoc::Reg(r) = *loc {
+                                let t = self.mem_word(base, off, l.size, l.align, w as u32);
+                                regw.push((r as u32, Some(t)));
                             }
                         }
                     }
                 }
-                Pl::Mem { base, off, .. } => {
-                    let l = self.l(rt);
-                    self.store_words(base, off, l.size, l.align, &words);
+            }
+            let to = match tgt {
+                Tgt::Callee(Callee::Fn(f)) => To::Sym(self.cx.fn_sym(*f)?),
+                Tgt::Callee(Callee::Ptr(op)) => match op {
+                    Operand::Const(Const { kind: ConstKind::FnAddr(f), .. }) => To::Sym(self.cx.fn_sym(*f)?),
+                    _ => To::R(self.reg(op)?),
+                },
+                Tgt::Callee(Callee::Generic(..) | Callee::Trait(..) | Callee::Virtual(..)) => return Err(err("a generic call reached codegen")),
+                Tgt::Slot(vt, off) => {
+                    let r = self.v();
+                    self.push(I::Ld { m: Mem::W, rt: r, base: Base::R(vt), off: off as i32 });
+                    To::R(r)
+                }
+            };
+            for (so, v) in stackw.iter().copied() {
+                self.push(I::St { m: Mem::W, rt: v, base: Base::Out, off: so as i32 });
+            }
+            self.f.out = self.f.out.max(abi.stack);
+            let mut mask = 0u8;
+            for (r, w) in regw.iter().copied() {
+                match w {
+                    Some(v) => self.push(I::Copy { rd: V(r), rs: v }),
+                    None => self.push(I::Imm { rd: V(r), v: 0 }),
+                }
+                mask |= 1 << r;
+            }
+            self.push(I::Call { to, uses: mask, noret: target.is_none() });
+            if let Some((slot, rt)) = via {
+                if !dead {
+                    let v = Value::Mem { base: Base::Slot(slot), off: 0, ty: rt };
+                    self.write_v(dest, v)?;
                 }
             }
-        }
-        if let Some(b) = target {
-            self.goto(b)?;
-        }
-        Ok(())
+            if let (Ret::Regs(n), false) = (abi.ret, dead) {
+                let rt = self.place_ty(dest)?;
+                let words = [V(0), V(1)];
+                let words = &words[..n as usize];
+                match self.place(dest)? {
+                    Pl::Regs(ls) => {
+                        let padded = is_agg(self.cx, rt);
+                        self.unpack(words, &ls, padded);
+                        if ext {
+                            if let [lf] = &ls[..] {
+                                if lf.l.size < 4 {
+                                    self.norm(lf.w[0], rt);
+                                }
+                            }
+                        }
+                    }
+                    Pl::Mem { base, off, .. } => {
+                        let l = self.l(rt);
+                        self.store_words(base, off, l.size, l.align, words);
+                    }
+                }
+            }
+            if let Some(b) = target {
+                self.goto(b)?;
+            }
+            Ok(())
+        })();
+        self.abi = abi;
+        self.regw = regw;
+        self.stackw = stackw;
+        self.pack_words = pack_words;
+        res
     }
 
     fn cold_blocks(&mut self) -> R<()> {
-        let cold = core::mem::take(&mut self.cold);
-        for c in cold {
+        let mut cold = core::mem::take(&mut self.cold);
+        for c in cold.drain(..) {
             self.push(I::Bind(c.lab));
             match c.kind {
                 Ck::Ovf(k) => {
@@ -3388,6 +3606,7 @@ impl<'a, 't> Sel<'a, 't> {
                 }
             }
         }
+        self.cold = cold;
         Ok(())
     }
 }

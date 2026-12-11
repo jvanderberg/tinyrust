@@ -828,3 +828,35 @@ fn interner_reserve() {
         }
     }
 }
+
+/// A failed `Win::need` refill must invalidate `len` so subsequent reads on
+/// the same `Win` return `Err` rather than panicking on a shrunken `buf`.
+#[test]
+fn win_need_error_does_not_leave_stale_len() {
+    use super::leb::{Fill, Win};
+    struct FlakyFill;
+    impl Fill for FlakyFill {
+        fn fill_into(&self, off: u32, len: u32, buf: &mut Vec<u8>) -> R<()> {
+            if off == 0 {
+                buf.clear();
+                buf.resize(len as usize, 1);
+                buf[4094] = 0x80; // multi-byte varint forces need(5) when pos == 4094
+                Ok(())
+            } else {
+                // Mimic read_in_into resizing `buf` to a smaller tail before I/O fails.
+                buf.resize(len as usize, 0);
+                Err(super::Error::Truncated)
+            }
+        }
+    }
+    let src = FlakyFill;
+    let mut w = Win::over(&src, 4112);
+    // Prime the 4096-byte window, then advance to pos=4094 so need(5) triggers a tail refill.
+    assert_eq!(w.u32().unwrap(), 1);
+    w.skip(4093);
+    assert!(w.u32().is_err());
+    // Subsequent reads after error must not panic on stale `self.pos < self.len`.
+    assert!(w.u32().is_err());
+    assert!(w.u().is_err());
+    assert!(w.bytes().is_err());
+}
