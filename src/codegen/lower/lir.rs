@@ -802,6 +802,16 @@ fn operands(s: &mut Scratch, code: &[I], n: usize, has_loop: bool) {
 
 fn cfg(s: &mut Scratch, code: &[I], nlab: u32) {
     s.blocks.clear();
+    if nlab == 0 {
+        s.succ.clear();
+        s.succ_at.clear();
+        s.succ_at.push(0);
+        if !code.is_empty() {
+            s.blocks.push((0, code.len() as u32));
+            s.succ_at.push(0);
+        }
+        return;
+    }
     let mut start = 0;
     for (i, ins) in code.iter().enumerate() {
         if let I::Bind(_) = ins {
@@ -921,13 +931,27 @@ fn ranges(s: &mut Scratch, nv: u32) -> bool {
                 }
             }
             csr(&s.pairs, ng, &mut s.du_at, &mut s.du);
-            s.pairs.clear();
+            s.pred_at.clear();
+            s.pred_at.resize(nb + 1, 0);
+            for &x in &s.succ {
+                s.pred_at[x as usize + 1] += 1;
+            }
+            for k in 0..nb {
+                s.pred_at[k + 1] += s.pred_at[k];
+            }
+            s.pred.clear();
+            s.pred.resize(s.succ.len(), 0);
             for bi in 0..nb {
                 for &x in &s.succ[s.succ_at[bi] as usize..s.succ_at[bi + 1] as usize] {
-                    s.pairs.push((x as u64) << 32 | bi as u64);
+                    let k = x as usize;
+                    s.pred[s.pred_at[k] as usize] = bi as u32;
+                    s.pred_at[k] += 1;
                 }
             }
-            csr(&s.pairs, nb, &mut s.pred_at, &mut s.pred);
+            for k in (0..nb).rev() {
+                s.pred_at[k + 1] = s.pred_at[k];
+            }
+            s.pred_at[0] = 0;
             s.mark.clear();
             s.mark.resize(3 * nb, NONE);
             s.pairs.clear();
@@ -1097,6 +1121,9 @@ fn meet(a: &[(u32, u32)], b: &[(u32, u32)]) -> bool {
 /// linear order (a branch to an earlier label). Returns whether any back
 /// edge exists (if false, `s.dep` is skipped and every depth is 0).
 fn depths(s: &mut Scratch, code: &[I], nlab: u32) -> bool {
+    if nlab == 0 {
+        return false;
+    }
     s.lab_at.clear();
     s.lab_at.resize(nlab as usize, NONE);
     for (i, ins) in code.iter().enumerate() {
@@ -1158,8 +1185,14 @@ pub const POOL: [Reg; 13] = [
 /// instruction goes (control falls through), and so do labels nothing
 /// branches to and code nothing reaches. Fewer, longer blocks for
 /// liveness, and the forwarding blocks' own branches leave the code.
-fn tidy(f: &mut Func, s: &mut Scratch) -> bool {
+fn tidy(f: &mut Func, s: &mut Scratch) -> (bool, bool) {
     let nl = f.nlab as usize;
+    if nl == 0 {
+        if let Some(i) = f.code.iter().position(|ins| !ins.falls()) {
+            f.code.truncate(i + 1);
+        }
+        return (false, false);
+    }
     // where a block that is only `Bind(l); B(m)` sends control
     let fwd = &mut s.lab_at;
     fwd.clear();
@@ -1191,6 +1224,7 @@ fn tidy(f: &mut Func, s: &mut Scratch) -> bool {
     // compact in place: what stays moves down to `out`
     let mut out = 0;
     let mut dead = false;
+    let mut has_bind = false;
     for i in 0..code.len() {
         let keep = match code[i] {
             I::Bind(l) => {
@@ -1198,6 +1232,7 @@ fn tidy(f: &mut Func, s: &mut Scratch) -> bool {
                     false
                 } else {
                     dead = false;
+                    has_bind = true;
                     true
                 }
             }
@@ -1212,7 +1247,9 @@ fn tidy(f: &mut Func, s: &mut Scratch) -> bool {
             }
         };
         if keep {
-            code.swap(out, i);
+            if out != i {
+                code.swap(out, i);
+            }
             out += 1;
         }
     }
@@ -1230,7 +1267,7 @@ fn tidy(f: &mut Func, s: &mut Scratch) -> bool {
             }
         }
     }
-    any
+    (any, has_bind)
 }
 
 /// An instruction to delete: a copy to itself, which [`coalesce`] drops.
@@ -1417,7 +1454,8 @@ pub fn allocate_into(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<()> 
         }
     }
     let pool = &pool[..np];
-    let g = tidy(f, s);
+    let (g, has_bind) = tidy(f, s);
+    let nlab = if has_bind { f.nlab } else { 0 };
     reg_counts(&f.code, f.nv as usize, &mut s.nx);
     let g = dce(f, &mut s.nx) | g;
     let g = fuse_index(f, &mut s.nx) | g;
@@ -1426,13 +1464,12 @@ pub fn allocate_into(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<()> 
         f.code.shrink_to_fit();
     }
     for _round in 0..32 {
-        let has_loop = depths(s, &f.code, f.nlab);
+        let has_loop = depths(s, &f.code, nlab);
         operands(s, &f.code, f.nv as usize, has_loop);
-        cfg(s, &f.code, f.nlab);
+        cfg(s, &f.code, nlab);
         let big = ranges(s, f.nv);
         s.after_ranges(big);
         let n = f.nv as usize;
-        f.tiny.resize(n, false);
         let (seg, at) = (&s.seg, &s.at);
         let rs = |v: usize| &seg[at[v] as usize..at[v + 1] as usize];
         let (weight, partner) = (&mut s.weight, &s.partner);
@@ -1444,8 +1481,7 @@ pub fn allocate_into(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<()> 
             reg[p] = Some(Reg(p as u8));
         }
         let (order, inact, heap, spilled, nx) = (&mut s.order, &mut s.inact, &mut s.heap, &mut s.spilled, &mut s.nx);
-        nx.clear();
-        nx.resize(n, 0);
+        let mut nx_ready = false;
         // the intervals by start, then number
         order.clear();
         let mut prev = 0u64;
@@ -1470,15 +1506,19 @@ pub fn allocate_into(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<()> 
         // expire lazily via `act_one`/`act_end`; multi-segment intervals
         // use the heap for their end (2 * (end + 1)) and next-start
         // (2 * start + 1) transitions.
-        let mut act = [usize::MAX; 16];
+        let mut act = [NONE; 16];
         let mut act_end = [0u32; 16];
         let mut act_one = 0u16;
         let mut inact_mask = 0u16;
+        let mut phys_mask = 0u16;
         let mut pcur = [0u32; 16];
         let mut pend = [0u32; 16];
         for k in 0..16 {
             pcur[k] = at[k];
             pend[k] = at[k + 1];
+            if pcur[k] < pend[k] {
+                phys_mask |= 1u16 << k;
+            }
         }
         for x in inact.iter_mut() {
             x.clear();
@@ -1497,7 +1537,7 @@ pub fn allocate_into(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<()> 
                 let a = a as usize;
                 let Some(r) = reg[a] else { continue }; // spilled since
                 let r = r.0 as usize;
-                let was = act[r] == a;
+                let was = act[r] == a as u32;
                 let ra = rs(a);
                 let i = if ra.len() == 1 {
                     usize::from(ra[0].1 < pos)
@@ -1507,7 +1547,7 @@ pub fn allocate_into(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<()> 
                 if i == ra.len() {
                     // ended
                     if was {
-                        act[r] = usize::MAX;
+                        act[r] = NONE;
                     } else if let Some(k) = inact[r].iter().position(|&x| x == a) {
                         inact[r].swap_remove(k);
                         if inact[r].is_empty() {
@@ -1522,14 +1562,14 @@ pub fn allocate_into(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<()> 
                                 inact_mask &= !(1u16 << r);
                             }
                         }
-                        act[r] = a;
+                        act[r] = a as u32;
                         act_one &= !(1u16 << r);
                     }
                     nx[a] = ra[i].1;
                     heap.push(Reverse((2 * (ra[i].1 + 1), a as u32)));
                 } else {
                     if was {
-                        act[r] = usize::MAX;
+                        act[r] = NONE;
                         inact[r].push(a);
                         inact_mask |= 1u16 << r;
                     }
@@ -1539,28 +1579,31 @@ pub fn allocate_into(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<()> 
             }
             // r is free for cur when no range of its own meets cur, no
             // active interval holds it, and no inactive one meets cur
-            let mut free = |r: Reg, act: &mut [usize; 16], act_one: &mut u16, inact: &[Vec<usize>; 16], nx: &[u32]| {
+            let mut free = |r: Reg, act: &mut [u32; 16], act_one: &mut u16, phys_mask: &mut u16, inact: &[Vec<usize>; 16], nx: &[u32]| {
                 let k = r.0 as usize;
-                if act[k] != usize::MAX {
-                    if *act_one & (1u16 << k) != 0 && act_end[k] < pos {
-                        act[k] = usize::MAX;
-                        *act_one &= !(1u16 << k);
+                let bit = 1u16 << k;
+                if act[k] != NONE {
+                    if *act_one & bit != 0 && act_end[k] < pos {
+                        act[k] = NONE;
+                        *act_one &= !bit;
                     } else {
                         return false;
                     }
                 }
-                let mut p = pcur[k] as usize;
-                let pe = pend[k] as usize;
-                if p < pe {
+                if *phys_mask & bit != 0 {
+                    let mut p = pcur[k] as usize;
+                    let pe = pend[k] as usize;
                     while p < pe && seg[p].1 < pos {
                         p += 1;
                     }
                     pcur[k] = p as u32;
-                    if p < pe && seg[p].0 <= cend && (cr.len() == 1 || meet(&seg[p..pe], cr)) {
+                    if p == pe {
+                        *phys_mask &= !bit;
+                    } else if seg[p].0 <= cend && (cr.len() == 1 || meet(&seg[p..pe], cr)) {
                         return false;
                     }
                 }
-                if inact_mask & (1u16 << k) == 0 {
+                if inact_mask & bit == 0 {
                     return true;
                 }
                 !inact[k].iter().any(|&a| nx[a] <= cend && meet(rs(a), cr))
@@ -1572,30 +1615,40 @@ pub fn allocate_into(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<()> 
             };
             let mut pick = None;
             if let Some(h) = hint {
-                if pool_mask & (1u16 << h.0) != 0 && free(h, &mut act, &mut act_one, inact, nx) {
+                if pool_mask & (1u16 << h.0) != 0 && free(h, &mut act, &mut act_one, &mut phys_mask, inact, nx) {
                     pick = Some(h);
                 }
             }
             if pick.is_none() {
-                pick = pool.iter().copied().find(|&r| free(r, &mut act, &mut act_one, inact, nx));
+                pick = pool.iter().copied().find(|&r| free(r, &mut act, &mut act_one, &mut phys_mask, inact, nx));
             }
             if let Some(r) = pick {
                 let k = r.0 as usize;
                 reg[cur] = Some(r);
-                act[k] = cur;
+                act[k] = cur as u32;
                 if cr.len() == 1 {
                     act_end[k] = cr[0].1;
                     act_one |= 1u16 << k;
                 } else {
                     act_one &= !(1u16 << k);
+                    if !nx_ready {
+                        nx.clear();
+                        nx.resize(n, 0);
+                        nx_ready = true;
+                    }
                     nx[cur] = cr[0].1;
                     heap.push(Reverse((2 * (cr[0].1 + 1), cur as u32)));
                 }
                 continue;
             }
             // spill (rare): out of the loop
+            if !nx_ready && cr.len() > 1 {
+                nx.clear();
+                nx.resize(n, 0);
+                nx_ready = true;
+            }
             spill_choice(
-                Sp { cur, cr, cend, pool, seg, at, tiny: &f.tiny },
+                Sp { cur, n, cr, cend, pool, seg, at, tiny: &f.tiny },
                 weight,
                 &mut weights_ready,
                 &mut act,
@@ -1620,6 +1673,7 @@ pub fn allocate_into(f: &mut Func, reserve_r12: bool, s: &mut Scratch) -> R<()> 
 /// The interval the scan is at, for [`spill_choice`].
 struct Sp<'a> {
     cur: usize,
+    n: usize,
     cr: &'a [(u32, u32)],
     cend: u32,
     pool: &'a [Reg],
@@ -1638,7 +1692,7 @@ fn spill_choice(
     p: Sp,
     weight: &mut [u64],
     weights_ready: &mut bool,
-    act: &mut [usize; 16],
+    act: &mut [u32; 16],
     act_end: &mut [u32; 16],
     act_one: &mut u16,
     inact: &mut [Vec<usize>; 16],
@@ -1648,16 +1702,17 @@ fn spill_choice(
     spilled: &mut Vec<usize>,
     heap: &mut BinaryHeap<Reverse<(u32, u32)>>,
 ) -> R<()> {
-    let Sp { cur, cr, cend, pool, seg, at, tiny } = p;
+    let Sp { cur, n, cr, cend, pool, seg, at, tiny } = p;
     let rs = |v: usize| &seg[at[v] as usize..at[v + 1] as usize];
+    let is_tiny = |v: usize| tiny.get(v).copied().unwrap_or(false);
     if !*weights_ready {
         *weights_ready = true;
         // what keeping each interval in a register is worth: its uses
         // (by loop depth) per position it holds the register; spilling a
         // short one frees nothing, so the long and sparse go first
-        for v in NPHYS as usize..tiny.len() {
+        for v in NPHYS as usize..n {
             let r = rs(v);
-            weight[v] = if tiny[v] || r.is_empty() {
+            weight[v] = if is_tiny(v) || r.is_empty() {
                 u64::MAX
             } else {
                 let len: u64 = r.iter().map(|r| (r.1 - r.0 + 1) as u64).sum();
@@ -1672,7 +1727,7 @@ fn spill_choice(
         if meet(rs(k), cr) {
             continue;
         }
-        let mut cost = if act[k] != usize::MAX { weight[act[k]] } else { 0 };
+        let mut cost = if act[k] != NONE { weight[act[k] as usize] } else { 0 };
         for &a in &inact[k] {
             if meets(a, nx) {
                 cost = cost.saturating_add(weight[a]);
@@ -1685,10 +1740,11 @@ fn spill_choice(
     match best {
         Some((cost, r)) if cost < weight[cur] => {
             let k = r.0 as usize;
-            if act[k] != usize::MAX {
-                reg[act[k]] = None;
-                spilled.push(act[k]);
-                act[k] = usize::MAX;
+            if act[k] != NONE {
+                let a = act[k] as usize;
+                reg[a] = None;
+                spilled.push(a);
+                act[k] = NONE;
                 *act_one &= !(1u16 << k);
             }
             let mut j = 0;
@@ -1706,7 +1762,7 @@ fn spill_choice(
                 *inact_mask &= !(1u16 << k);
             }
             reg[cur] = Some(r);
-            act[k] = cur;
+            act[k] = cur as u32;
             if cr.len() == 1 {
                 act_end[k] = cr[0].1;
                 *act_one |= 1u16 << k;
@@ -1718,7 +1774,7 @@ fn spill_choice(
             Ok(())
         }
         _ => {
-            if tiny[cur] {
+            if is_tiny(cur) {
                 return Err(err("lir: no registers for spill code"));
             }
             spilled.push(cur);
