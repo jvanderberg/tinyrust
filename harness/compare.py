@@ -261,8 +261,21 @@ def verdict(status, stderr):
     return ",".join(codes_of(stderr)) or "reject"
 
 
+def load_known_misses(tdir):
+    txt = read(os.path.join(tdir, "known-misses.txt"))
+    if txt is None:
+        return set()
+    out = set()
+    for line in txt.splitlines():
+        s = line.split("#", 1)[0].strip()
+        if s:
+            out.add(s)
+    return out
+
+
 def borrowck(out, tdir, only):
-    fails = false_rejects = missed = skipped = passed = agreed = known = 0
+    fails = false_rejects = false_accepts = missed = skipped = passed = agreed = known = 0
+    known_misses = load_known_misses(tdir)
     for n in tests(tdir, only):
         src = read(os.path.join(tdir, n + ".rs"))
         m = EXPECT_RE.search(src)
@@ -301,21 +314,31 @@ def borrowck(out, tdir, only):
                 known += 1
             continue
         if cv == want:
-            print("PASS %s (%s)" % (n, want))
-            passed += 1
+            if n in known_misses:
+                print("FIXED %s (%s): remove from known-misses.txt" % (n, want))
+                passed += 1
+                fails += 1
+            else:
+                print("PASS %s (%s)" % (n, want))
+                passed += 1
         elif want == "accept":
             print("FAIL %s: FALSE REJECT: tinyrust says %s" % (n, cv))
             false_rejects += 1
             fails += 1
         elif cv == "accept":
-            print("MISS %s: tinyrust accepts, rustc says %s" % (n, want))
-            missed += 1
+            if n in known_misses:
+                print("MISS %s: tinyrust accepts, rustc says %s" % (n, want))
+                missed += 1
+            else:
+                print("FAIL %s: FALSE ACCEPT: tinyrust accepts, rustc says %s (not in known-misses.txt)" % (n, want))
+                false_accepts += 1
+                fails += 1
         else:
             print("FAIL %s: tinyrust says %s, rustc says %s" % (n, cv, want))
             fails += 1
-    print("borrowck: the oracle agrees on %d; candidate %d passed, %d failed (%d false rejects), "
+    print("borrowck: the oracle agrees on %d; candidate %d passed, %d failed (%d false rejects, %d false accepts), "
           "%d missed errors, %d known, %d skipped (tinyrust can't check yet)"
-          % (agreed, passed, fails, false_rejects, missed, known, skipped))
+          % (agreed, passed, fails, false_rejects, false_accepts, missed, known, skipped))
     return fails
 
 

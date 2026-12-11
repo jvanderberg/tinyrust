@@ -26,6 +26,11 @@ use crate::syntax::intern::Sym;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TyId(pub u32);
 
+#[cfg(test)]
+const UNSIZED_FAST_DEPTH: u32 = 2;
+#[cfg(not(test))]
+const UNSIZED_FAST_DEPTH: u32 = 16;
+
 /// High bit set on inference variables during semantic analysis.
 pub const VAR_BIT: u32 = 1 << 31;
 
@@ -1138,7 +1143,7 @@ impl Tcx {
     /// Conservative: returns `true` past the fast-path depth limit so the exact
     /// `unsized_tail` walk decides deeply nested struct chains.
     fn adt_maybe_unsized(&self, a: AdtId, depth: u32) -> bool {
-        if depth > 16 {
+        if depth > UNSIZED_FAST_DEPTH {
             return true;
         }
         if self.adt(a).kind != AdtKind::Struct {

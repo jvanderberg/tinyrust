@@ -25,6 +25,11 @@ pub const STATIC: u32 = 0;
 /// which only makes the check more permissive).
 pub const NONE: u32 = u32::MAX;
 
+#[cfg(test)]
+const INLINE_FRAMES: usize = 2;
+#[cfg(not(test))]
+const INLINE_FRAMES: usize = 16;
+
 pub fn nregions(tcx: &Tcx, t: TyId) -> u32 {
     match tcx.kind(t) {
         TyKind::Ref(_, x) => 1 + nregions(tcx, *x),
@@ -35,7 +40,7 @@ pub fn nregions(tcx: &Tcx, t: TyId) -> u32 {
         TyKind::Dyn(..) => 1,
         TyKind::Closure(c, ts) => {
             let Some(d) = tcx.closures.get(c.0 as usize) else { return 0 };
-            let mut frames: [&[TyId]; 16] = [&[]; 16];
+            let mut frames: [&[TyId]; INLINE_FRAMES] = [&[]; INLINE_FRAMES];
             frames[0] = ts.as_slice();
             let mut extra: Vec<&[TyId]> = Vec::new();
             let mut sum = 0;
@@ -56,7 +61,7 @@ pub fn nregions(tcx: &Tcx, t: TyId) -> u32 {
 fn nregions_in<'a>(
     tcx: &'a Tcx,
     t: TyId,
-    frames: &mut [&'a [TyId]; 16],
+    frames: &mut [&'a [TyId]; INLINE_FRAMES],
     extra: &mut Vec<&'a [TyId]>,
     nframes: usize,
 ) -> u32 {
@@ -154,9 +159,12 @@ pub fn ref_outlives(tcx: &Tcx, t: TyId, off: u32, out: &mut Vec<(u32, u32, u32)>
         }
         TyKind::Closure(c, args) => {
             let mut o = off;
-            for x in upvar_tys(tcx, *c, args).unwrap_or_default() {
-                ref_outlives(tcx, x, o, out);
-                o += nregions(tcx, x);
+            if let Some(tys) = upvar_tys(tcx, *c, args) {
+                for x in tys {
+                    ref_outlives(tcx, x, o, out);
+                    o += nregions(tcx, x);
+                }
+                debug_assert_eq!(o - off, nregions(tcx, t));
             }
         }
         TyKind::Adt(a, ts) => {

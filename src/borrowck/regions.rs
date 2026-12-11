@@ -25,6 +25,11 @@ use super::{Config, Cx, Report, VarianceRef, UNCHECKED_SIG, UNCHECKED_TYPE};
 use crate::ir::{AggKind, Body, BorrowKind, Callee, CastKind, Local, Operand, Place, Proj, Rvalue, StmtKind, TermKind};
 use crate::ty::{Tcx, TyId, TyKind};
 
+#[cfg(test)]
+const INLINE_DEREFS: usize = 2;
+#[cfg(not(test))]
+const INLINE_DEREFS: usize = 8;
+
 fn slots_of(tcx: &Tcx, sig_tys: &[crate::ty::TyId]) -> u32 {
     sig_tys.iter().map(|&t| places::nregions(tcx, t)).sum()
 }
@@ -319,28 +324,43 @@ impl<'a> Gen<'_, 'a> {
         // outlives the loan; a `&'q` ends the walk (plan 5.2 item 2).
         let base = self.cx.local_rty[q.local.0 as usize];
         let mut ignored = false;
-        // The derefs on the way, innermost last (no allocation: places
-        // with more than 8 derefs keep only the first 8, which can only
-        // drop constraints).
-        let mut found = [(NONE, crate::ty::Mutbl::Not); 8];
+        // The derefs on the way, innermost last: zero allocation up to
+        // INLINE_DEREFS, spilling to a Vec past that so deep deref chains
+        // never silently drop reborrow constraints.
+        let mut found = [(NONE, crate::ty::Mutbl::Not); INLINE_DEREFS];
         let mut nfound = 0;
+        let mut extra: Vec<(u32, crate::ty::Mutbl)> = Vec::new();
         places::deref_kinds(tcx, base, &q.proj, |_, k, pt| {
+            let entry = match k {
+                TyKind::Ref(m, _) => (pt.r.region(&self.cx.pool, 0), *m),
+                _ => (NONE, crate::ty::Mutbl::Not),
+            };
             if nfound < found.len() {
-                found[nfound] = match k {
-                    TyKind::Ref(m, _) => (pt.r.region(&self.cx.pool, 0), *m),
-                    _ => (NONE, crate::ty::Mutbl::Not),
-                };
+                found[nfound] = entry;
                 nfound += 1;
+            } else {
+                extra.push(entry);
             }
             true
         });
-        for &(r, m) in found[..nfound].iter().rev() {
+        for &(r, m) in extra.iter().rev() {
             if r != NONE && r != region {
                 self.out.cons.push((r, region));
             }
             if m == crate::ty::Mutbl::Not {
                 ignored = true;
                 break;
+            }
+        }
+        if !ignored {
+            for &(r, m) in found[..nfound].iter().rev() {
+                if r != NONE && r != region {
+                    self.out.cons.push((r, region));
+                }
+                if m == crate::ty::Mutbl::Not {
+                    ignored = true;
+                    break;
+                }
             }
         }
         if qt.is_none() && q.proj.contains(&Proj::Deref) {
